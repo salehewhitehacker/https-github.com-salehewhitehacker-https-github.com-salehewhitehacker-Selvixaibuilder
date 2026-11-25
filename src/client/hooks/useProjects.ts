@@ -1,0 +1,425 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  AIFileMutation,
+  AIUsageRecord,
+  ConversationMessage,
+  FileLanguage,
+  GeneratedFile,
+  LinkAccessPermission,
+  Project,
+  ProjectCollaborator,
+  ProjectVersion,
+  ProjectVisibility,
+  TemplateDefinition,
+  UserProfile,
+} from '../../shared/types/models.ts';
+import {
+  localProjectStorage,
+  type WorkspaceSettings,
+} from '../services/projectStorage.ts';
+
+export function slugifySubdomain(name: string): string {
+  const cleaned = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return cleaned || 'selvix-app';
+}
+
+function inferLanguage(path: string): FileLanguage {
+  if (path.endsWith('.tsx')) return 'tsx';
+  if (path.endsWith('.ts')) return 'typescript';
+  if (path.endsWith('.css')) return 'css';
+  if (path.endsWith('.html')) return 'html';
+  if (path.endsWith('.json')) return 'json';
+  if (path.endsWith('.md')) return 'markdown';
+  return 'javascript';
+}
+
+function createEmptyStarterFiles(projectName: string): Record<string, GeneratedFile> {
+  const now = new Date().toISOString();
+  return {
+    'src/index.css': {
+      path: 'src/index.css',
+      language: 'css',
+      updatedAt: now,
+      content: `body {\n  background-color: #f8fafc;\n  color: #0f172a;\n}\n`,
+    },
+    'src/App.tsx': {
+      path: 'src/App.tsx',
+      language: 'tsx',
+      updatedAt: now,
+      content: `import React from 'react';
+import { Layers } from 'lucide-react';
+
+export default function App() {
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-6">
+      <div className="max-w-lg w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
+        <div className="w-12 h-12 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center mx-auto">
+          <Layers className="w-6 h-6" />
+        </div>
+        <h1 className="text-2xl font-bold tracking-tight">${projectName}</h1>
+        <p className="text-sm text-slate-600">
+          Describe what you want to build in the Selvix AI chat panel, or edit src/App.tsx directly in the Monaco editor.
+        </p>
+      </div>
+    </div>
+  );
+}
+`,
+    },
+  };
+}
+
+export function useProjects() {
+  const [projects, setProjects] = useState<Project[]>(() => localProjectStorage.getProjects());
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(() => {
+    const initial = localProjectStorage.getProjects();
+    const savedId = localProjectStorage.getActiveProjectId();
+    if (savedId && initial.some((p) => p.id === savedId)) {
+      return savedId;
+    }
+    return initial[0]?.id ?? null;
+  });
+  const [usageRecords, setUsageRecords] = useState<AIUsageRecord[]>(() =>
+    localProjectStorage.getUsageRecords()
+  );
+  const [userProfile, setUserProfile] = useState<UserProfile>(() =>
+    localProjectStorage.getUserProfile()
+  );
+  const [settings, setSettings] = useState<WorkspaceSettings>(() =>
+    localProjectStorage.getSettings()
+  );
+
+  useEffect(() => {
+    localProjectStorage.saveProjects(projects);
+  }, [projects]);
+
+  useEffect(() => {
+    localProjectStorage.saveActiveProjectId(activeProjectId);
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    localProjectStorage.saveUsageRecords(usageRecords);
+  }, [usageRecords]);
+
+  useEffect(() => {
+    localProjectStorage.saveUserProfile(userProfile);
+  }, [userProfile]);
+
+  useEffect(() => {
+    localProjectStorage.saveSettings(settings);
+  }, [settings]);
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) ?? null,
+    [projects, activeProjectId]
+  );
+
+  const createBlankProject = useCallback(
+    (name = 'Untitled App', description = 'Custom React application'): Project => {
+      const now = new Date().toISOString();
+      const files = createEmptyStarterFiles(name);
+      const newProject: Project = {
+        id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        userId: userProfile.id,
+        name,
+        description,
+        subdomainSlug: `${slugifySubdomain(name)}-${Math.random().toString(36).slice(2, 5)}`,
+        visibility: 'private',
+        linkAccess: 'view',
+        collaborators: [],
+        files,
+        messages: [],
+        versions: [
+          {
+            id: `ver-${Date.now()}`,
+            label: 'Initial project',
+            source: 'manual',
+            createdAt: now,
+            files: structuredClone(files),
+          },
+        ],
+        starred: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setProjects((prev) => [newProject, ...prev]);
+      setActiveProjectId(newProject.id);
+      return newProject;
+    },
+    [userProfile.id]
+  );
+
+  const createProjectFromTemplate = useCallback(
+    (template: TemplateDefinition): Project => {
+      const now = new Date().toISOString();
+      const files = structuredClone(template.files);
+      const newProject: Project = {
+        id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        userId: userProfile.id,
+        name: template.name,
+        description: template.description,
+        templateId: template.id,
+        previewImage: template.previewImage,
+        subdomainSlug: `${slugifySubdomain(template.name)}-${Math.random().toString(36).slice(2, 5)}`,
+        visibility: 'private',
+        linkAccess: 'view',
+        collaborators: [],
+        files,
+        messages: [
+          {
+            id: `msg-tpl-${Date.now()}`,
+            role: 'assistant',
+            content: `Initialized "${template.name}" starter template. You can customize layouts, copy, or add features using natural language prompts or edit any file in the code editor.`,
+            createdAt: now,
+          },
+        ],
+        versions: [
+          {
+            id: `ver-${Date.now()}`,
+            label: `Template: ${template.name}`,
+            source: 'template',
+            createdAt: now,
+            files: structuredClone(files),
+          },
+        ],
+        starred: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setProjects((prev) => [newProject, ...prev]);
+      setActiveProjectId(newProject.id);
+      return newProject;
+    },
+    [userProfile.id]
+  );
+
+  const updateProjectFiles = useCallback(
+    (
+      projectId: string,
+      mutations: AIFileMutation[],
+      snapshotLabel?: string,
+      source: 'ai' | 'manual' = 'manual'
+    ) => {
+      const now = new Date().toISOString();
+      setProjects((prev) =>
+        prev.map((proj) => {
+          if (proj.id !== projectId) return proj;
+          const nextFiles = { ...proj.files };
+          for (const m of mutations) {
+            if (m.action === 'delete') {
+              delete nextFiles[m.path];
+            } else {
+              nextFiles[m.path] = {
+                path: m.path,
+                content: m.content,
+                language: inferLanguage(m.path),
+                updatedAt: now,
+              };
+            }
+          }
+
+          const nextVersions: ProjectVersion[] = snapshotLabel
+            ? [
+                {
+                  id: `ver-${Date.now()}`,
+                  label: snapshotLabel,
+                  source,
+                  createdAt: now,
+                  files: structuredClone(nextFiles),
+                },
+                ...proj.versions,
+              ].slice(0, 20)
+            : proj.versions;
+
+          return {
+            ...proj,
+            files: nextFiles,
+            versions: nextVersions,
+            updatedAt: now,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const saveSingleFile = useCallback(
+    (projectId: string, path: string, content: string, createSnapshot = false) => {
+      updateProjectFiles(
+        projectId,
+        [{ path, action: 'update', content }],
+        createSnapshot ? `Saved ${path}` : undefined,
+        'manual'
+      );
+    },
+    [updateProjectFiles]
+  );
+
+  const deleteSingleFile = useCallback(
+    (projectId: string, path: string) => {
+      updateProjectFiles(projectId, [{ path, action: 'delete', content: '' }], `Deleted ${path}`, 'manual');
+    },
+    [updateProjectFiles]
+  );
+
+  const appendMessages = useCallback((projectId: string, newMessages: ConversationMessage[]) => {
+    const now = new Date().toISOString();
+    setProjects((prev) =>
+      prev.map((proj) => {
+        if (proj.id !== projectId) return proj;
+        const lastUserMsg = [...newMessages].reverse().find((m) => m.role === 'user');
+        return {
+          ...proj,
+          messages: [...proj.messages, ...newMessages],
+          lastPrompt: lastUserMsg ? lastUserMsg.content : proj.lastPrompt,
+          updatedAt: now,
+        };
+      })
+    );
+  }, []);
+
+  const restoreVersion = useCallback((projectId: string, versionId: string) => {
+    const now = new Date().toISOString();
+    setProjects((prev) =>
+      prev.map((proj) => {
+        if (proj.id !== projectId) return proj;
+        const target = proj.versions.find((v) => v.id === versionId);
+        if (!target) return proj;
+        const restoredFiles = structuredClone(target.files);
+        return {
+          ...proj,
+          files: restoredFiles,
+          versions: [
+            {
+              id: `ver-${Date.now()}`,
+              label: `Restored: ${target.label}`,
+              source: 'manual' as const,
+              createdAt: now,
+              files: structuredClone(restoredFiles),
+            },
+            ...proj.versions,
+          ].slice(0, 20),
+          updatedAt: now,
+        };
+      })
+    );
+  }, []);
+
+  const renameProject = useCallback((projectId: string, newName: string) => {
+    const clean = newName.trim();
+    if (!clean) return;
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId ? { ...p, name: clean, updatedAt: new Date().toISOString() } : p
+      )
+    );
+  }, []);
+
+  const toggleStarProject = useCallback((projectId: string) => {
+    setProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? { ...p, starred: !p.starred } : p))
+    );
+  }, []);
+
+  const deleteProject = useCallback(
+    (projectId: string) => {
+      setProjects((prev) => {
+        const next = prev.filter((p) => p.id !== projectId);
+        if (activeProjectId === projectId) {
+          setActiveProjectId(next[0]?.id ?? null);
+        }
+        return next;
+      });
+    },
+    [activeProjectId]
+  );
+
+  const logAIUsage = useCallback((record: Omit<AIUsageRecord, 'id' | 'userId' | 'createdAt'>) => {
+    const entry: AIUsageRecord = {
+      ...record,
+      id: `usage-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      userId: userProfile.id,
+      createdAt: new Date().toISOString(),
+    };
+    setUsageRecords((prev) => [entry, ...prev].slice(0, 100));
+  }, [userProfile.id]);
+
+  const updateProjectSharing = useCallback(
+    (
+      projectId: string,
+      updates: {
+        visibility?: ProjectVisibility;
+        linkAccess?: LinkAccessPermission;
+        collaborators?: ProjectCollaborator[];
+      }
+    ) => {
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                ...updates,
+                updatedAt: new Date().toISOString(),
+              }
+            : p
+        )
+      );
+    },
+    []
+  );
+
+  const updateProjectSubdomain = useCallback((projectId: string, slug: string) => {
+    const cleanSlug = slugifySubdomain(slug);
+    const now = new Date().toISOString();
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              subdomainSlug: cleanSlug,
+              publishedAt: now,
+              updatedAt: now,
+            }
+          : p
+      )
+    );
+  }, []);
+
+  const clearAllLocalData = useCallback(() => {
+    localStorage.clear();
+    const fresh = localProjectStorage.getProjects();
+    setProjects(fresh);
+    setActiveProjectId(fresh[0]?.id ?? null);
+    setUsageRecords([]);
+  }, []);
+
+  return {
+    projects,
+    activeProject,
+    activeProjectId,
+    setActiveProjectId,
+    usageRecords,
+    userProfile,
+    setUserProfile,
+    settings,
+    setSettings,
+    createBlankProject,
+    createProjectFromTemplate,
+    updateProjectFiles,
+    saveSingleFile,
+    deleteSingleFile,
+    appendMessages,
+    restoreVersion,
+    renameProject,
+    toggleStarProject,
+    deleteProject,
+    updateProjectSharing,
+    updateProjectSubdomain,
+    logAIUsage,
+    clearAllLocalData,
+  };
+}

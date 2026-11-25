@@ -1,0 +1,6 @@
+{
+  "name": "SELVIX AI BUILDER",
+  "description": "Describe It. Build It. Launch It. AI-powered full-stack React and TypeScript application builder by Selvix Technology.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,552 @@
+import type {
+  AIConfigSummary,
+  AdminAnalyticsDTO,
+  AdminDeploymentRecord,
+  AdminSessionInfo,
+  AdminUserRecord,
+  AnalyticsDateRange,
+  AuditLogEntry,
+  IntegrationConfigSummary,
+  PaymentTransactionDTO,
+  PlanConfigDTO,
+  PlatformRole,
+  PlatformTemplateSummary,
+  ReferralRecordDTO,
+  ReferralSettingsDTO,
+  WatermarkOverride,
+} from '../../shared/types/models.ts';
+
+export async function fetchPublicCatalog(): Promise<{
+  templates: PlatformTemplateSummary[];
+  plans: PlanConfigDTO[];
+}> {
+  const res = await fetch('/api/public/catalog');
+  if (!res.ok) throw new Error('Failed to load platform catalog.');
+  return res.json();
+}
+
+export async function syncWorkspaceUser(params: {
+  uid: string;
+  email: string;
+  fullName: string;
+  workspaceName?: string;
+  region?: string;
+}): Promise<{ ok: boolean; role: PlatformRole }> {
+  const res = await fetch('/api/auth/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to sync user profile.');
+  return data;
+}
+
+export async function getAdminAuthStatus(): Promise<{
+  needsBootstrap: boolean;
+  twoFactorEnabled: boolean;
+  configuredUsername: string;
+  ownerEmailHint: string;
+}> {
+  const res = await fetch('/api/admin/auth/status');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Unable to check admin status.');
+  return data;
+}
+
+export async function bootstrapOwnerAdmin(params: {
+  username: string;
+  password: string;
+  ownerEmail: string;
+}): Promise<{ token: string; user: AdminSessionInfo }> {
+  const res = await fetch('/api/admin/auth/bootstrap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Owner bootstrap failed.');
+  return data;
+}
+
+export async function loginAdminWithPassword(params: {
+  username: string;
+  password: string;
+  totpCode?: string;
+}): Promise<{
+  token?: string;
+  user?: AdminSessionInfo;
+  requiresTwoFactor?: boolean;
+  message?: string;
+}> {
+  const res = await fetch('/api/admin/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Admin login failed.');
+  return data;
+}
+
+export async function loginAdminWithFirebase(
+  idToken: string
+): Promise<{ token: string; user: AdminSessionInfo }> {
+  const res = await fetch('/api/admin/auth/firebase-login', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ idToken }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Admin verification failed.');
+  return data;
+}
+
+export async function fetchAdminMe(token: string): Promise<{ user: AdminSessionInfo }> {
+  const res = await fetch('/api/admin/auth/me', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Unauthorized.');
+  return data;
+}
+
+export async function logoutAdmin(token: string): Promise<void> {
+  await fetch('/api/admin/auth/logout', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => {});
+}
+
+export async function setupTwoFactor(token: string): Promise<{
+  secret: string;
+  otpauthUri: string;
+  qrDataUrl: string;
+}> {
+  const res = await fetch('/api/admin/auth/2fa/setup', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to start 2FA setup.');
+  return data;
+}
+
+export async function verifyTwoFactor(token: string, code: string): Promise<void> {
+  const res = await fetch('/api/admin/auth/2fa/verify', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ code }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to verify 2FA code.');
+}
+
+export async function disableTwoFactor(token: string): Promise<void> {
+  const res = await fetch('/api/admin/auth/2fa/disable', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to disable 2FA.');
+}
+
+export async function changeAdminPassword(token: string, newPassword: string): Promise<void> {
+  const res = await fetch('/api/admin/auth/change-password', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ newPassword }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update password.');
+}
+
+export async function fetchAdminOverview(token: string): Promise<{
+  totalUsers: number;
+  activeUsers: number;
+  totalCreditsPool: number;
+  activeTemplates: number;
+  totalPlans: number;
+  roleCounts: Record<PlatformRole, number>;
+  recentAudits: AuditLogEntry[];
+  aiConfig: AIConfigSummary;
+}> {
+  const res = await fetch('/api/admin/overview', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load admin overview.');
+  return data;
+}
+
+export async function fetchAdminUsers(token: string): Promise<AdminUserRecord[]> {
+  const res = await fetch('/api/admin/users', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load users.');
+  return data.users;
+}
+
+export async function createAdminUser(
+  token: string,
+  payload: {
+    email: string;
+    fullName: string;
+    role: PlatformRole;
+    planTier: string;
+    creditsBalance: number;
+  }
+): Promise<void> {
+  const res = await fetch('/api/admin/users', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to create user.');
+}
+
+export async function updateAdminUserCredits(
+  token: string,
+  uid: string,
+  payload: { delta?: number; creditsBalance?: number; planTier?: string; reason?: string }
+): Promise<void> {
+  const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/credits`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update credits.');
+}
+
+export async function updateAdminUserRole(
+  token: string,
+  uid: string,
+  role: PlatformRole
+): Promise<void> {
+  const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/role`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ role }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update role.');
+}
+
+export async function updateAdminUserStatus(
+  token: string,
+  uid: string,
+  status: 'active' | 'suspended'
+): Promise<void> {
+  const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/status`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ status }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update status.');
+}
+
+export async function updateAdminUserWatermark(
+  token: string,
+  uid: string,
+  watermarkOverride: WatermarkOverride
+): Promise<void> {
+  const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/watermark`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ watermarkOverride }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update watermark override.');
+}
+
+export async function fetchAdminTemplates(token: string): Promise<PlatformTemplateSummary[]> {
+  const res = await fetch('/api/admin/templates', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load templates.');
+  return data.templates;
+}
+
+export async function updateAdminTemplate(
+  token: string,
+  id: string,
+  patch: Partial<PlatformTemplateSummary>
+): Promise<PlatformTemplateSummary> {
+  const res = await fetch(`/api/admin/templates/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update template.');
+  return data.template;
+}
+
+export async function fetchAdminPlans(token: string): Promise<PlanConfigDTO[]> {
+  const res = await fetch('/api/admin/plans', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load plans.');
+  return data.plans;
+}
+
+export async function updateAdminPlan(
+  token: string,
+  id: string,
+  patch: Partial<PlanConfigDTO>
+): Promise<PlanConfigDTO> {
+  const res = await fetch(`/api/admin/plans/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update plan.');
+  return data.plan;
+}
+
+export async function fetchAdminAIConfig(token: string): Promise<AIConfigSummary> {
+  const res = await fetch('/api/admin/ai-config', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load AI settings.');
+  return data.config;
+}
+
+export async function updateAdminAIConfig(
+  token: string,
+  patch: {
+    activeModel?: string;
+    fallbackModel?: string;
+    freeTierModel?: string;
+    proTierModel?: string;
+    architectModel?: string;
+    coderModel?: string;
+    debuggerModel?: string;
+    multiAgentEnabled?: boolean;
+    defaultWatermarkEnabled?: boolean;
+    apiKeyOverride?: string;
+    clearApiKeyOverride?: boolean;
+    openrouterApiKey?: string;
+    clearOpenrouterKey?: boolean;
+    deepseekApiKey?: string;
+    clearDeepseekKey?: boolean;
+    groqApiKey?: string;
+    clearGroqKey?: boolean;
+    maxTokensPerRequest?: number;
+    dailyFreeCredits?: number;
+    maintenanceMode?: boolean;
+  }
+): Promise<AIConfigSummary> {
+  const res = await fetch('/api/admin/ai-config', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update AI settings.');
+  return data.config;
+}
+
+export async function testAdminAIConfig(token: string): Promise<{
+  ok: boolean;
+  model?: string;
+  latencyMs?: number;
+  reply?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/admin/ai-config/test', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'AI connection test failed.');
+  return data;
+}
+
+export async function fetchAdminDeployments(token: string): Promise<AdminDeploymentRecord[]> {
+  const res = await fetch('/api/admin/deployments', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load published subdomains.');
+  return data.deployments;
+}
+
+export async function moderateAdminDeployment(
+  token: string,
+  slug: string,
+  patch: { status?: 'active' | 'suspended'; isFeatured?: boolean; showWatermark?: boolean }
+): Promise<void> {
+  const res = await fetch(`/api/admin/deployments/${encodeURIComponent(slug)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update deployment.');
+}
+
+export async function fetchAdminIntegrations(token: string): Promise<IntegrationConfigSummary> {
+  const res = await fetch('/api/admin/integrations', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load integrations.');
+  return data.integrations;
+}
+
+export async function updateAdminIntegrations(
+  token: string,
+  patch: Record<string, unknown>
+): Promise<IntegrationConfigSummary> {
+  const res = await fetch('/api/admin/integrations', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save integrations.');
+  return data.integrations;
+}
+
+export async function fetchAdminTransactions(token: string): Promise<PaymentTransactionDTO[]> {
+  const res = await fetch('/api/admin/transactions', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load payment transactions.');
+  return data.transactions;
+}
+
+export async function updateAdminTransactionStatus(
+  token: string,
+  id: number,
+  status: 'completed' | 'failed'
+): Promise<PaymentTransactionDTO> {
+  const res = await fetch(`/api/admin/transactions/${id}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ status }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update transaction.');
+  return data.transaction;
+}
+
+export async function fetchAdminAuditLogs(token: string): Promise<AuditLogEntry[]> {
+  const res = await fetch('/api/admin/audit-logs', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load audit logs.');
+  return data.logs;
+}
+
+export async function fetchAdminAnalytics(
+  token: string,
+  range: AnalyticsDateRange = '30d'
+): Promise<AdminAnalyticsDTO> {
+  const res = await fetch(`/api/admin/analytics?range=${encodeURIComponent(range)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load admin analytics.');
+  return data.analytics;
+}
+
+export async function fetchAdminReferrals(token: string): Promise<{
+  settings: ReferralSettingsDTO;
+  referrals: ReferralRecordDTO[];
+}> {
+  const res = await fetch('/api/admin/referrals', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load referrals.');
+  return data;
+}
+
+export async function updateAdminReferralSettings(
+  token: string,
+  patch: Partial<ReferralSettingsDTO>
+): Promise<ReferralSettingsDTO> {
+  const res = await fetch('/api/admin/referrals/settings', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update referral settings.');
+  return data.settings;
+}
+
+export async function updateAdminReferralStatus(
+  token: string,
+  id: number,
+  status: 'blocked' | 'pending' | 'rewarded'
+): Promise<ReferralRecordDTO> {
+  const res = await fetch(`/api/admin/referrals/${id}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ status }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update referral status.');
+  return data.referral;
+}

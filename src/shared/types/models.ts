@@ -1,0 +1,505 @@
+export type FileLanguage =
+  | 'typescript'
+  | 'tsx'
+  | 'css'
+  | 'html'
+  | 'json'
+  | 'markdown'
+  | 'javascript';
+
+export type PlanTier =
+  | 'Free'
+  | 'Pay-As-You-Go'
+  | 'Pro'
+  | 'Business'
+  | 'White-Label'
+  | 'Enterprise'
+  | 'MVP Free'
+  | 'Builder Pro';
+
+export type WatermarkOverride = 'auto' | 'force_on' | 'force_off';
+
+export interface SelectedPreviewElement {
+  tagName: string;
+  textSnippet: string;
+  selector: string;
+  className?: string;
+}
+
+export type CollaboratorRole = 'owner' | 'admin' | 'editor' | 'viewer';
+export type ProjectVisibility = 'private' | 'workspace' | 'public';
+export type LinkAccessPermission = 'none' | 'view' | 'edit';
+
+export interface ProjectCollaborator {
+  id: string;
+  name: string;
+  email: string;
+  role: CollaboratorRole;
+  addedAt: string;
+}
+
+export interface UserProfile {
+  id: string;
+  fullName: string;
+  email: string;
+  workspaceName: string;
+  role: string;
+  region: string;
+  planTier: PlanTier;
+  monthlyCreditsLimit?: number;
+  topUpCredits?: number;
+  billingCycle?: 'monthly' | 'annual';
+  createdAt: string;
+}
+
+export interface GeneratedFile {
+  path: string;
+  content: string;
+  language: FileLanguage;
+  updatedAt: string;
+}
+
+export type AttachmentCategory = 'image' | 'screenshot' | 'document' | 'code';
+
+export interface PromptAttachment {
+  id: string;
+  name: string;
+  category: AttachmentCategory;
+  mimeType: string;
+  sizeBytes: number;
+  base64Data?: string;
+  extractedText?: string;
+  previewUrl?: string;
+  scanStatus: 'scanning' | 'verified' | 'error';
+  securityNote?: string;
+}
+
+export interface ConversationMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  mode?: 'build' | 'plan' | 'fix';
+  attachments?: PromptAttachment[];
+  plan?: string[];
+  modifiedFiles?: Array<{
+    path: string;
+    action: 'create' | 'update' | 'delete';
+  }>;
+  errorDetail?: string;
+  tokensUsed?: number;
+  creditsCharged?: number;
+  agentPipeline?: {
+    architectModel: string;
+    coderModel: string;
+    debuggerModel: string;
+    autoFixed: boolean;
+  };
+  createdAt: string;
+}
+
+export interface ProjectVersion {
+  id: string;
+  label: string;
+  source: 'ai' | 'manual' | 'template';
+  createdAt: string;
+  files: Record<string, GeneratedFile>;
+}
+
+export interface Project {
+  id: string;
+  userId: string;
+  name: string;
+  description: string;
+  templateId?: string;
+  previewImage?: string;
+  subdomainSlug?: string;
+  publishedAt?: string;
+  visibility?: ProjectVisibility;
+  linkAccess?: LinkAccessPermission;
+  collaborators?: ProjectCollaborator[];
+  files: Record<string, GeneratedFile>;
+  messages: ConversationMessage[];
+  versions: ProjectVersion[];
+  starred: boolean;
+  lastPrompt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AIUsageRecord {
+  id: string;
+  userId: string;
+  projectId: string;
+  projectName: string;
+  model: string;
+  mode: 'build' | 'plan' | 'fix';
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  creditsUsed: number;
+  status: 'success' | 'error';
+  createdAt: string;
+}
+
+export interface TemplateDefinition {
+  id: string;
+  name: string;
+  category: string;
+  tagline: string;
+  description: string;
+  targetUseCase: string;
+  previewImage?: string;
+  files: Record<string, GeneratedFile>;
+}
+
+export interface AIBuildAttachmentInput {
+  id: string;
+  name: string;
+  category: AttachmentCategory;
+  mimeType: string;
+  base64Data?: string;
+  extractedText?: string;
+}
+
+export interface AIBuildRequest {
+  userId?: string;
+  userPlanTier?: string;
+  prompt: string;
+  mode: 'build' | 'plan' | 'fix';
+  projectName: string;
+  existingFiles: Array<{ path: string; content: string }>;
+  conversationHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
+  attachments?: AIBuildAttachmentInput[];
+  selectedElement?: SelectedPreviewElement;
+  errorContext?: string;
+}
+
+export interface AIFileMutation {
+  path: string;
+  action: 'create' | 'update' | 'delete';
+  content: string;
+}
+
+export interface AIBuildResponse {
+  assistantMessage: string;
+  plan: string[];
+  projectTitle?: string;
+  files: AIFileMutation[];
+  creditsCharged?: number;
+  agentPipeline?: {
+    architectModel: string;
+    coderModel: string;
+    debuggerModel: string;
+    autoFixed: boolean;
+  };
+  usage: {
+    model: string;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+  };
+}
+
+export interface PreviewBundleResult {
+  success: boolean;
+  code?: string;
+  css?: string;
+  errors?: Array<{
+    text: string;
+    file?: string;
+    line?: number;
+    column?: number;
+  }>;
+}
+
+export type AppRoute =
+  | 'dashboard'
+  | 'builder'
+  | 'projects'
+  | 'analytics'
+  | 'templates'
+  | 'usage'
+  | 'plans'
+  | 'settings'
+  | 'help'
+  | 'profile'
+  | 'admin-login'
+  | 'admin';
+
+export type PlatformRole = 'super_admin' | 'admin' | 'support' | 'user';
+
+export interface AdminUserRecord {
+  id: number;
+  uid: string;
+  email: string;
+  fullName: string;
+  workspaceName: string;
+  region: string;
+  planTier: string;
+  creditsBalance: number;
+  monthlyCreditsLimit: number;
+  topUpCredits: number;
+  status: 'active' | 'suspended';
+  watermarkOverride: WatermarkOverride;
+  role: PlatformRole;
+  lastActiveAt: string | null;
+  createdAt: string | null;
+}
+
+export interface PlanTierEntry {
+  credits: number;
+  monthlyUsd: number;
+}
+
+export interface PlanConfigDTO {
+  id: string;
+  name: string;
+  subtitle: string;
+  monthlyPriceUsd: number;
+  defaultMonthlyCredits: number;
+  features: string[];
+  tiers: PlanTierEntry[];
+  highlighted: boolean;
+  updatedAt?: string | null;
+}
+
+export interface PlatformTemplateSummary {
+  id: string;
+  name: string;
+  category: string;
+  tagline: string;
+  description: string;
+  targetUseCase: string;
+  previewImage: string;
+  isActive: boolean;
+  updatedAt?: string | null;
+}
+
+export interface AIConfigSummary {
+  activeModel: string;
+  fallbackModel: string;
+  freeTierModel: string;
+  proTierModel: string;
+  architectModel: string;
+  coderModel: string;
+  debuggerModel: string;
+  multiAgentEnabled: boolean;
+  defaultWatermarkEnabled: boolean;
+  hasEnvKey: boolean;
+  hasOverrideKey: boolean;
+  keySource: 'database_override' | 'environment_secret' | 'unconfigured';
+  maskedKey: string;
+  hasOpenrouterKey: boolean;
+  maskedOpenrouterKey: string;
+  hasDeepseekKey: boolean;
+  maskedDeepseekKey: string;
+  hasGroqKey: boolean;
+  maskedGroqKey: string;
+  maxTokensPerRequest: number;
+  dailyFreeCredits: number;
+  maintenanceMode: boolean;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  details: Record<string, unknown>;
+  ipAddress: string | null;
+  createdAt: string;
+}
+
+export interface AdminSessionInfo {
+  uid: string;
+  email: string;
+  fullName: string;
+  role: PlatformRole;
+  authMethod: 'firebase_oauth' | 'admin_password';
+  twoFactorEnabled: boolean;
+}
+
+export type AnalyticsDateRange = '7d' | '30d' | '90d' | 'custom';
+
+export interface AnalyticsOverviewDTO {
+  dataMode: 'live' | 'demo_preview';
+  range: AnalyticsDateRange;
+  projectId: string;
+  totalVisits: number;
+  uniqueVisitors: number;
+  pageViews: number;
+  avgDurationSec: number;
+  bounceRatePct: number;
+  deltas: {
+    visitsPct: number;
+    uniquePct: number;
+    pageViewsPct: number;
+    durationPct: number;
+    bouncePct: number;
+  };
+  series: {
+    daily: Array<{ label: string; visits: number; unique: number }>;
+    weekly: Array<{ label: string; visits: number; unique: number }>;
+    monthly: Array<{ label: string; visits: number; unique: number }>;
+  };
+  sources: Array<{ name: string; visitors: number; percentage: number; color: string }>;
+  topPages: Array<{ url: string; views: number; percentage: number }>;
+  devices: Array<{ name: string; count: number; percentage: number; color: string }>;
+  countries: Array<{ code: string; name: string; flag: string; visitors: number; percentage: number }>;
+  liveVisitors: {
+    onlineNow: number;
+    activitySeries: Array<{ label: string; active: number }>;
+  };
+  platformSummary: {
+    totalRegisteredUsers: number;
+    totalPublishedProjects: number;
+    platformVisits: number;
+    estimatedMrrUsd: number;
+  };
+}
+
+export interface AdminAnalyticsDTO {
+  totalUsers: number;
+  activeUsers: number;
+  newRegistrations: number;
+  projectsCreated: number;
+  publishedProjects: number;
+  aiGenerations: number;
+  apiUsageTokens: number;
+  subscriptionRevenueUsd: number;
+  mrrUsd: number;
+  totalReferralsRewarded: number;
+  totalReferralCreditsIssued: number;
+  growthSeries: Array<{ label: string; users: number; visits: number; revenueUsd: number }>;
+  planBreakdown: Array<{ plan: string; users: number; mrrUsd: number }>;
+  recentDeployments: Array<{
+    slug: string;
+    title: string;
+    ownerUid: string;
+    visitsCount: number;
+    publishedAt: string;
+  }>;
+}
+
+export interface PublishedDeploymentDTO {
+  slug: string;
+  projectId: string;
+  title: string;
+  livePath: string;
+  subdomainAlias: string;
+  filesCount: number;
+  visitsCount: number;
+  status: 'active' | 'suspended';
+  isFeatured: boolean;
+  deployEngine: 'selvix_cloud' | 'vercel' | 'netlify';
+  externalUrl?: string | null;
+  customDomain?: string | null;
+  showWatermark: boolean;
+  publishedAt: string;
+  updatedAt: string;
+}
+
+export interface AdminDeploymentRecord extends PublishedDeploymentDTO {
+  ownerUid: string;
+  ownerEmail?: string;
+  sourceFiles?: Array<{ path: string; content: string }> | null;
+}
+
+export interface IntegrationConfigSummary {
+  azampayEnabled: boolean;
+  hasAzampayKey: boolean;
+  maskedAzampayKey: string;
+  selcomEnabled: boolean;
+  hasSelcomKey: boolean;
+  maskedSelcomKey: string;
+  flutterwaveEnabled: boolean;
+  hasFlutterwaveKey: boolean;
+  maskedFlutterwaveKey: string;
+  stripeEnabled: boolean;
+  hasStripeKey: boolean;
+  maskedStripeKey: string;
+  paypalEnabled: boolean;
+  hasPaypalKey: boolean;
+  maskedPaypalKey: string;
+  whatsappMerchantPhone: string;
+  vercelEnabled: boolean;
+  hasVercelToken: boolean;
+  maskedVercelToken: string;
+  netlifyEnabled: boolean;
+  hasNetlifyToken: boolean;
+  maskedNetlifyToken: string;
+  hasGithubOauth: boolean;
+  maskedGithubOauth: string;
+  hasSupabaseOauth: boolean;
+  maskedSupabaseOauth: string;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface PublicPaymentMethodsDTO {
+  azampayEnabled: boolean;
+  selcomEnabled: boolean;
+  flutterwaveEnabled: boolean;
+  stripeEnabled: boolean;
+  paypalEnabled: boolean;
+  whatsappMerchantPhone: string;
+  externalCloudAvailable: boolean;
+}
+
+export interface PaymentTransactionDTO {
+  id: number;
+  userUid: string;
+  userEmail: string;
+  market: 'local_tz' | 'international';
+  provider: string;
+  currency: string;
+  amount: number;
+  planTier: string;
+  creditsAdded: number;
+  phoneNumber?: string | null;
+  status: 'pending' | 'completed' | 'failed';
+  reference: string;
+  createdAt: string;
+}
+
+export interface ReferralSettingsDTO {
+  enabled: boolean;
+  referrerRewardCredits: number;
+  inviteeBonusCredits: number;
+  requireFirstAiUse: boolean;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface ReferralRecordDTO {
+  id: number;
+  referralCode: string;
+  referrerUid: string;
+  referredUid: string;
+  referredEmail: string;
+  status: 'pending' | 'rewarded' | 'blocked';
+  rewardCredits: number;
+  inviteeBonusGranted: number;
+  fraudFlag?: string | null;
+  createdAt: string;
+  qualifiedAt?: string | null;
+  rewardedAt?: string | null;
+}
+
+export interface ReferralSummaryDTO {
+  code: string;
+  settings: ReferralSettingsDTO;
+  stats: {
+    totalInvitations: number;
+    successfulReferrals: number;
+    pendingReferrals: number;
+    earnedCredits: number;
+  };
+  history: ReferralRecordDTO[];
+}
+

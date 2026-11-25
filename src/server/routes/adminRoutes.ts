@@ -1,0 +1,1470 @@
+import { Router } from 'express';
+import { desc, eq, sql } from 'drizzle-orm';
+import { withRlsContext } from '../../db/index.ts';
+import {
+  aiSystemSettings,
+  auditLogs,
+  paymentTransactions,
+  planConfigs,
+  platformIntegrations,
+  platformTemplates,
+  publishedDeployments,
+  userRoles,
+  users,
+} from '../../db/schema.ts';
+import type {
+  AdminDeploymentRecord,
+  AdminUserRecord,
+  AnalyticsDateRange,
+  PlatformRole,
+  WatermarkOverride,
+} from '../../shared/types/models.ts';
+import {
+  AdminRequest,
+  isValidPlatformRole,
+  requireAdminAuth,
+  requireAdminRole,
+} from '../middleware/adminAuth.ts';
+import { getAdminPlatformAnalytics } from '../services/admin/analyticsService.ts';
+import { recordAuditLog } from '../services/admin/auditService.ts';
+import { encryptSecret } from '../services/admin/cryptoSecurity.ts';
+import {
+  ensurePlatformCatalogSeeded,
+  getEffectiveGeminiRuntimeConfig,
+  getSafeAIConfigSummary,
+  getSafeIntegrationsSummary,
+} from '../services/admin/platformCatalogService.ts';
+import {
+  getAllReferralsAdmin,
+  updateReferralSettingsAdmin,
+  updateReferralStatusAdmin,
+} from '../services/admin/referralService.ts';
+import { createGeminiClientWithKey } from '../services/ai/geminiClient.ts';
+
+export const adminRouter = Router();
+
+// Every single route under /api/admin requires verified backend authentication & admin-tier RBAC role
+adminRouter.use(requireAdminAuth);
+adminRouter.use(requireAdminRole(['super_admin', 'admin', 'support']));
+
+function isSafeImageSrc(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/src/assets/') || trimmed.startsWith('/assets/')) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return true;
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * GET /api/admin/overview
+ */
+adminRouter.get('/overview', async (req: AdminRequest, res) => {
+  try {
+    await ensurePlatformCatalogSeeded();
+    const actor = req.adminUser!;
+    const data = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      const [userRows, roleRows, tplRows, planRows, recentAudits] = await Promise.all([
+        tx.select().from(users),
+        tx.select().from(userRoles),
+        tx.select().from(platformTemplates),
+        tx.select().from(planConfigs),
+        tx.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(10),
+      ]);
+
+      const roleCounts = { super_admin: 0, admin: 0, support: 0, user: 0 };
+      for (const r of roleRows) {
+        if (r.role in roleCounts) {
+          roleCounts[r.role as PlatformRole] += 1;
+        }
+      }
+
+      const totalCreditsPool = userRows.reduce((sum, u) => sum + u.creditsBalance, 0);
+
+      return {
+        totalUsers: userRows.length,
+        activeUsers: userRows.filter((u) => u.status === 'active').length,
+        totalCreditsPool,
+        activeTemplates: tplRows.filter((t) => t.isActive).length,
+        totalPlans: planRows.length,
+        roleCounts,
+        recentAudits: recentAudits.map((a) => ({
+          ...a,
+          createdAt: a.createdAt.toISOString(),
+        })),
+      };
+    });
+
+    const aiConfig = await getSafeAIConfigSummary(actor.uid, actor.role);
+    res.json({ ...data, aiConfig });
+  } catch (err) {
+    console.error('[Admin Overview Error]', err);
+    res.status(500).json({ error: 'Failed to load admin overview.' });
+  }
+});
+
+/**
+ * GET /api/admin/users
+ */
+adminRouter.get('/users', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const list: AdminUserRecord[] = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      const [userRows, roleRows] = await Promise.all([
+        tx.select().from(users).orderBy(desc(users.createdAt)),
+        tx.select().from(userRoles),
+      ]);
+
+      const roleByUserId = new Map<number, PlatformRole>();
+      for (const r of roleRows) {
+        roleByUserId.set(
+          r.userId,
+          isValidPlatformRole(r.role) ? r.role : 'user'
+        );
+      }
+
+      return userRows.map((u) => ({
+        id: u.id,
+        uid: u.uid,
+        email: u.email,
+        fullName: u.fullName,
+        workspaceName: u.workspaceName,
+        region: u.region,
+        planTier: u.planTier,
+        creditsBalance: u.creditsBalance,
+        monthlyCreditsLimit: u.monthlyCreditsLimit,
+        topUpCredits: u.topUpCredits,
+        status: u.status === 'suspended' ? 'suspended' : 'active',
+        watermarkOverride:
+          u.watermarkOverride === 'force_on'
+            ? 'force_on'
+            : u.watermarkOverride === 'force_off'
+            ? 'force_off'
+            : 'auto',
+        role: roleByUserId.get(u.id) ?? 'user',
+        lastActiveAt: u.lastActiveAt ? u.lastActiveAt.toISOString() : null,
+        createdAt: u.createdAt ? u.createdAt.toISOString() : null,
+      }));
+    });
+
+    res.json({ users: list });
+  } catch (err) {
+    console.error('[Admin Users List Error]', err);
+    res.status(500).json({ error: 'Failed to load user directory.' });
+  }
+});
+
+/**
+ * POST /api/admin/users
+ * Admin / Super Admin only: Create or onboard a user with validated RBAC checks.
+ */
+adminRouter.post(
+  '/users',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
+      const planTier = typeof body.planTier === 'string' ? body.planTier.trim() : 'Free';
+      const initialCredits =
+        typeof body.creditsBalance === 'number' && Number.isFinite(body.creditsBalance)
+          ? Math.max(0, Math.round(body.creditsBalance))
+          : 30;
+      const requestedRole = isValidPlatformRole(body.role) ? body.role : 'user';
+
+      if (!email || !email.includes('@')) {
+        res.status(400).json({ error: 'Valid email is required.' });
+        return;
+      }
+
+      if (actor.role !== 'super_admin' && (requestedRole === 'super_admin' || requestedRole === 'admin')) {
+        await recordAuditLog(
+          actor,
+          'PRIVILEGE_ESCALATION_BLOCKED',
+          'user',
+          email,
+          { attemptedRole: requestedRole },
+          actor.ipAddress
+        );
+        res.status(403).json({
+          error: 'Forbidden: Only Super Admin can create Admin or Super Admin accounts.',
+        });
+        return;
+      }
+
+      const created = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const existing = await tx.select().from(users).where(eq(users.email, email));
+        if (existing[0]) {
+          throw new Error('USER_EXISTS');
+        }
+        const uid = `usr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const inserted = await tx
+          .insert(users)
+          .values({
+            uid,
+            email,
+            fullName: fullName || email.split('@')[0],
+            workspaceName: `${fullName || email.split('@')[0]}'s Workspace`,
+            planTier,
+            creditsBalance: initialCredits,
+            monthlyCreditsLimit: initialCredits,
+            topUpCredits: 0,
+            status: 'active',
+          })
+          .returning();
+
+        await tx.insert(userRoles).values({
+          userId: inserted[0].id,
+          role: requestedRole,
+          assignedByUid: actor.uid,
+        });
+
+        return inserted[0];
+      });
+
+      await recordAuditLog(
+        actor,
+        'USER_CREATED',
+        'user',
+        created.uid,
+        { email, role: requestedRole, creditsBalance: initialCredits, planTier },
+        actor.ipAddress
+      );
+
+      res.status(201).json({ ok: true, uid: created.uid });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'USER_EXISTS') {
+        res.status(409).json({ error: 'A user with this email already exists.' });
+        return;
+      }
+      console.error('[Admin Create User Error]', err);
+      res.status(500).json({ error: 'Failed to create user.' });
+    }
+  }
+);
+
+/**
+ * PATCH /api/admin/users/:uid/credits
+ * Add, subtract, or set exact credits for any user.
+ */
+adminRouter.patch('/users/:uid/credits', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const targetUid = req.params.uid;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const delta =
+      typeof body.delta === 'number' && Number.isFinite(body.delta)
+        ? Math.round(body.delta)
+        : undefined;
+    const exactCredits =
+      typeof body.creditsBalance === 'number' && Number.isFinite(body.creditsBalance)
+        ? Math.max(0, Math.round(body.creditsBalance))
+        : undefined;
+    const planTier =
+      typeof body.planTier === 'string' && body.planTier.trim() ? body.planTier.trim() : undefined;
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 200) : 'Admin adjustment';
+
+    if (delta === undefined && exactCredits === undefined && !planTier) {
+      res.status(400).json({ error: 'Provide delta, creditsBalance, or planTier.' });
+      return;
+    }
+
+    const updated = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      const rows = await tx.select().from(users).where(eq(users.uid, targetUid));
+      if (!rows[0]) return null;
+      const current = rows[0];
+
+      const nextBalance =
+        exactCredits !== undefined
+          ? exactCredits
+          : Math.max(0, current.creditsBalance + (delta ?? 0));
+
+      const nextTopUp =
+        delta !== undefined && delta > 0
+          ? current.topUpCredits + delta
+          : current.topUpCredits;
+
+      const saved = await tx
+        .update(users)
+        .set({
+          creditsBalance: nextBalance,
+          topUpCredits: nextTopUp,
+          planTier: planTier ?? current.planTier,
+        })
+        .where(eq(users.id, current.id))
+        .returning();
+
+      return { previous: current, next: saved[0] };
+    });
+
+    if (!updated) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+
+    await recordAuditLog(
+      actor,
+      'USER_CREDITS_UPDATED',
+      'user',
+      targetUid,
+      {
+        email: updated.next.email,
+        previousCredits: updated.previous.creditsBalance,
+        newCredits: updated.next.creditsBalance,
+        delta: delta ?? null,
+        planTier: updated.next.planTier,
+        reason,
+      },
+      actor.ipAddress
+    );
+
+    res.json({ ok: true, user: updated.next });
+  } catch (err) {
+    console.error('[Admin Update Credits Error]', err);
+    res.status(500).json({ error: 'Failed to update user credits.' });
+  }
+});
+
+/**
+ * PATCH /api/admin/users/:uid/role
+ * Change a user's RBAC role in `user_roles` with strict escalation protection.
+ */
+adminRouter.patch(
+  '/users/:uid/role',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const targetUid = req.params.uid;
+      const nextRole = req.body?.role;
+
+      if (!isValidPlatformRole(nextRole)) {
+        res.status(400).json({ error: 'Invalid role. Must be super_admin, admin, support, or user.' });
+        return;
+      }
+
+      if (actor.role !== 'super_admin' && (nextRole === 'super_admin' || nextRole === 'admin')) {
+        await recordAuditLog(
+          actor,
+          'PRIVILEGE_ESCALATION_BLOCKED',
+          'user',
+          targetUid,
+          { attemptedRole: nextRole },
+          actor.ipAddress
+        );
+        res.status(403).json({
+          error: 'Forbidden: Only Super Admin can assign Admin or Super Admin roles.',
+        });
+        return;
+      }
+
+      const result = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const userRows = await tx.select().from(users).where(eq(users.uid, targetUid));
+        if (!userRows[0]) return { error: 'NOT_FOUND' as const };
+        const targetUser = userRows[0];
+
+        const existingRoleRows = await tx
+          .select()
+          .from(userRoles)
+          .where(eq(userRoles.userId, targetUser.id));
+        const previousRole = existingRoleRows[0]?.role ?? 'user';
+
+        if (actor.role !== 'super_admin' && previousRole === 'super_admin') {
+          return { error: 'ESCALATION_BLOCKED' as const };
+        }
+
+        if (previousRole === 'super_admin' && nextRole !== 'super_admin') {
+          const allSupers = await tx
+            .select()
+            .from(userRoles)
+            .where(eq(userRoles.role, 'super_admin'));
+          if (allSupers.length <= 1) {
+            return { error: 'LAST_SUPER_ADMIN' as const };
+          }
+        }
+
+        await tx
+          .insert(userRoles)
+          .values({
+            userId: targetUser.id,
+            role: nextRole,
+            assignedByUid: actor.uid,
+          })
+          .onConflictDoUpdate({
+            target: userRoles.userId,
+            set: {
+              role: nextRole,
+              assignedByUid: actor.uid,
+              updatedAt: new Date(),
+            },
+          });
+
+        return { ok: true as const, email: targetUser.email, previousRole };
+      });
+
+      if ('error' in result) {
+        if (result.error === 'NOT_FOUND') {
+          res.status(404).json({ error: 'User not found.' });
+          return;
+        }
+        if (result.error === 'LAST_SUPER_ADMIN') {
+          res.status(400).json({ error: 'Cannot demote the last remaining Super Admin.' });
+          return;
+        }
+        res.status(403).json({ error: 'Forbidden: Cannot modify a Super Admin role.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'USER_ROLE_CHANGED',
+        'user',
+        targetUid,
+        { email: result.email, previousRole: result.previousRole, newRole: nextRole },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, role: nextRole });
+    } catch (err) {
+      console.error('[Admin Role Change Error]', err);
+      res.status(500).json({ error: 'Failed to update user role.' });
+    }
+  }
+);
+
+/**
+ * PATCH /api/admin/users/:uid/status
+ */
+adminRouter.patch(
+  '/users/:uid/status',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const targetUid = req.params.uid;
+      const status = req.body?.status === 'suspended' ? 'suspended' : 'active';
+
+      if (targetUid === actor.uid && status === 'suspended') {
+        res.status(400).json({ error: 'You cannot suspend your own active admin account.' });
+        return;
+      }
+
+      const updated = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const rows = await tx
+          .update(users)
+          .set({ status })
+          .where(eq(users.uid, targetUid))
+          .returning();
+        return rows[0] ?? null;
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'USER_STATUS_CHANGED',
+        'user',
+        targetUid,
+        { email: updated.email, status },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, status });
+    } catch (err) {
+      console.error('[Admin Status Update Error]', err);
+      res.status(500).json({ error: 'Failed to update user status.' });
+    }
+  }
+);
+
+/**
+ * Templates Management (Edit preview images, names, categories, taglines, active visibility)
+ */
+adminRouter.get('/templates', async (req: AdminRequest, res) => {
+  try {
+    await ensurePlatformCatalogSeeded();
+    const actor = req.adminUser!;
+    const templates = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      return tx.select().from(platformTemplates);
+    });
+    res.json({ templates });
+  } catch (err) {
+    console.error('[Admin Templates Error]', err);
+    res.status(500).json({ error: 'Failed to load templates.' });
+  }
+});
+
+adminRouter.patch(
+  '/templates/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      await ensurePlatformCatalogSeeded();
+      const actor = req.adminUser!;
+      const id = req.params.id;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      if (typeof body.previewImage === 'string' && !isSafeImageSrc(body.previewImage)) {
+        res.status(400).json({
+          error: 'Invalid preview image URL or format. Use a valid HTTPS image URL or upload PNG/JPG/WEBP.',
+        });
+        return;
+      }
+
+      const updated = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const existing = await tx
+          .select()
+          .from(platformTemplates)
+          .where(eq(platformTemplates.id, id));
+        if (!existing[0]) return null;
+
+        const row = existing[0];
+        const saved = await tx
+          .update(platformTemplates)
+          .set({
+            name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : row.name,
+            category:
+              typeof body.category === 'string' && body.category.trim()
+                ? body.category.trim()
+                : row.category,
+            tagline:
+              typeof body.tagline === 'string' && body.tagline.trim()
+                ? body.tagline.trim()
+                : row.tagline,
+            description:
+              typeof body.description === 'string' && body.description.trim()
+                ? body.description.trim()
+                : row.description,
+            targetUseCase:
+              typeof body.targetUseCase === 'string' && body.targetUseCase.trim()
+                ? body.targetUseCase.trim()
+                : row.targetUseCase,
+            previewImage:
+              typeof body.previewImage === 'string' && body.previewImage.trim()
+                ? body.previewImage.trim()
+                : row.previewImage,
+            isActive:
+              typeof body.isActive === 'boolean' ? body.isActive : row.isActive,
+            updatedBy: actor.email,
+            updatedAt: new Date(),
+          })
+          .where(eq(platformTemplates.id, id))
+          .returning();
+        return saved[0];
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'Template not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'TEMPLATE_UPDATED',
+        'template',
+        id,
+        { name: updated.name, isActive: updated.isActive, imageChanged: Boolean(body.previewImage) },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, template: updated });
+    } catch (err) {
+      console.error('[Admin Update Template Error]', err);
+      res.status(500).json({ error: 'Failed to update template.' });
+    }
+  }
+);
+
+/**
+ * Plans & Features Management
+ */
+adminRouter.get('/plans', async (req: AdminRequest, res) => {
+  try {
+    await ensurePlatformCatalogSeeded();
+    const actor = req.adminUser!;
+    const rows = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      return tx.select().from(planConfigs);
+    });
+
+    const plans = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      subtitle: row.subtitle,
+      monthlyPriceUsd: row.monthlyPriceUsd,
+      defaultMonthlyCredits: row.defaultMonthlyCredits,
+      features: row.featuresJson,
+      tiers: row.tiersJson,
+      highlighted: row.highlighted,
+      updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+    }));
+
+    res.json({ plans });
+  } catch (err) {
+    console.error('[Admin Plans Error]', err);
+    res.status(500).json({ error: 'Failed to load plan configurations.' });
+  }
+});
+
+adminRouter.patch(
+  '/plans/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      await ensurePlatformCatalogSeeded();
+      const actor = req.adminUser!;
+      const id = req.params.id;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      const updated = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const existing = await tx.select().from(planConfigs).where(eq(planConfigs.id, id));
+        if (!existing[0]) return null;
+        const row = existing[0];
+
+        const nextFeatures = Array.isArray(body.features)
+          ? body.features.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+          : row.featuresJson;
+
+        const nextTiers = Array.isArray(body.tiers)
+          ? body.tiers
+              .filter(
+                (t): t is { credits: number; monthlyUsd: number } =>
+                  Boolean(t) &&
+                  typeof (t as { credits?: unknown }).credits === 'number' &&
+                  typeof (t as { monthlyUsd?: unknown }).monthlyUsd === 'number'
+              )
+              .map((t) => ({
+                credits: Math.max(0, Math.round(t.credits)),
+                monthlyUsd: Math.max(0, Math.round(t.monthlyUsd)),
+              }))
+          : row.tiersJson;
+
+        const saved = await tx
+          .update(planConfigs)
+          .set({
+            name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : row.name,
+            subtitle:
+              typeof body.subtitle === 'string' && body.subtitle.trim()
+                ? body.subtitle.trim()
+                : row.subtitle,
+            monthlyPriceUsd:
+              typeof body.monthlyPriceUsd === 'number' && Number.isFinite(body.monthlyPriceUsd)
+                ? Math.max(0, Math.round(body.monthlyPriceUsd))
+                : row.monthlyPriceUsd,
+            defaultMonthlyCredits:
+              typeof body.defaultMonthlyCredits === 'number' &&
+              Number.isFinite(body.defaultMonthlyCredits)
+                ? Math.max(0, Math.round(body.defaultMonthlyCredits))
+                : row.defaultMonthlyCredits,
+            featuresJson: nextFeatures,
+            tiersJson: nextTiers,
+            highlighted:
+              typeof body.highlighted === 'boolean' ? body.highlighted : row.highlighted,
+            updatedBy: actor.email,
+            updatedAt: new Date(),
+          })
+          .where(eq(planConfigs.id, id))
+          .returning();
+
+        return saved[0];
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'Plan configuration not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'PLAN_UPDATED',
+        'plan',
+        id,
+        {
+          name: updated.name,
+          monthlyPriceUsd: updated.monthlyPriceUsd,
+          defaultMonthlyCredits: updated.defaultMonthlyCredits,
+          featuresCount: updated.featuresJson.length,
+        },
+        actor.ipAddress
+      );
+
+      res.json({
+        ok: true,
+        plan: {
+          id: updated.id,
+          name: updated.name,
+          subtitle: updated.subtitle,
+          monthlyPriceUsd: updated.monthlyPriceUsd,
+          defaultMonthlyCredits: updated.defaultMonthlyCredits,
+          features: updated.featuresJson,
+          tiers: updated.tiersJson,
+          highlighted: updated.highlighted,
+        },
+      });
+    } catch (err) {
+      console.error('[Admin Update Plan Error]', err);
+      res.status(500).json({ error: 'Failed to update plan package.' });
+    }
+  }
+);
+
+/**
+ * AI API Configuration (View masked key/status, Update models/limits/key override, Test live Gemini)
+ */
+adminRouter.get('/ai-config', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const summary = await getSafeAIConfigSummary(actor.uid, actor.role);
+    res.json({ config: summary });
+  } catch (err) {
+    console.error('[Admin AI Config Get Error]', err);
+    res.status(500).json({ error: 'Failed to load AI configuration.' });
+  }
+});
+
+adminRouter.patch(
+  '/ai-config',
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      await ensurePlatformCatalogSeeded();
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      await withRlsContext(actor.uid, 'super_admin', async (tx) => {
+        const rows = await tx
+          .select()
+          .from(aiSystemSettings)
+          .where(eq(aiSystemSettings.id, 'default'));
+        const row = rows[0];
+
+        let nextEncryptedKey = row?.apiKeyOverrideEncrypted ?? null;
+        if (body.clearApiKeyOverride === true) {
+          nextEncryptedKey = null;
+        } else if (typeof body.apiKeyOverride === 'string' && body.apiKeyOverride.trim()) {
+          nextEncryptedKey = encryptSecret(body.apiKeyOverride.trim());
+        }
+
+        let nextOpenrouterKey = row?.openrouterKeyEncrypted ?? null;
+        if (body.clearOpenrouterKey === true) nextOpenrouterKey = null;
+        else if (typeof body.openrouterApiKey === 'string' && body.openrouterApiKey.trim()) {
+          nextOpenrouterKey = encryptSecret(body.openrouterApiKey.trim());
+        }
+
+        let nextDeepseekKey = row?.deepseekKeyEncrypted ?? null;
+        if (body.clearDeepseekKey === true) nextDeepseekKey = null;
+        else if (typeof body.deepseekApiKey === 'string' && body.deepseekApiKey.trim()) {
+          nextDeepseekKey = encryptSecret(body.deepseekApiKey.trim());
+        }
+
+        let nextGroqKey = row?.groqKeyEncrypted ?? null;
+        if (body.clearGroqKey === true) nextGroqKey = null;
+        else if (typeof body.groqApiKey === 'string' && body.groqApiKey.trim()) {
+          nextGroqKey = encryptSecret(body.groqApiKey.trim());
+        }
+
+        await tx
+          .update(aiSystemSettings)
+          .set({
+            activeModel:
+              typeof body.activeModel === 'string' && body.activeModel.trim()
+                ? body.activeModel.trim()
+                : row?.activeModel ?? 'gemini-4-hydrogen',
+            fallbackModel:
+              typeof body.fallbackModel === 'string' && body.fallbackModel.trim()
+                ? body.fallbackModel.trim()
+                : row?.fallbackModel ?? 'gemini-2.5-flash',
+            freeTierModel:
+              typeof body.freeTierModel === 'string' && body.freeTierModel.trim()
+                ? body.freeTierModel.trim()
+                : row?.freeTierModel ?? 'gemini-2.5-flash',
+            proTierModel:
+              typeof body.proTierModel === 'string' && body.proTierModel.trim()
+                ? body.proTierModel.trim()
+                : row?.proTierModel ?? 'gemini-4-hydrogen',
+            architectModel:
+              typeof body.architectModel === 'string' && body.architectModel.trim()
+                ? body.architectModel.trim()
+                : row?.architectModel ?? 'gemini-2.5-flash',
+            coderModel:
+              typeof body.coderModel === 'string' && body.coderModel.trim()
+                ? body.coderModel.trim()
+                : row?.coderModel ?? 'deepseek/deepseek-chat-v3-0324',
+            debuggerModel:
+              typeof body.debuggerModel === 'string' && body.debuggerModel.trim()
+                ? body.debuggerModel.trim()
+                : row?.debuggerModel ?? 'gemini-2.5-flash',
+            multiAgentEnabled:
+              typeof body.multiAgentEnabled === 'boolean'
+                ? body.multiAgentEnabled
+                : row?.multiAgentEnabled ?? true,
+            defaultWatermarkEnabled:
+              typeof body.defaultWatermarkEnabled === 'boolean'
+                ? body.defaultWatermarkEnabled
+                : row?.defaultWatermarkEnabled ?? true,
+            apiKeyOverrideEncrypted: nextEncryptedKey,
+            openrouterKeyEncrypted: nextOpenrouterKey,
+            deepseekKeyEncrypted: nextDeepseekKey,
+            groqKeyEncrypted: nextGroqKey,
+            maxTokensPerRequest:
+              typeof body.maxTokensPerRequest === 'number' &&
+              Number.isFinite(body.maxTokensPerRequest)
+                ? Math.max(1024, Math.min(128000, Math.round(body.maxTokensPerRequest)))
+                : row?.maxTokensPerRequest ?? 32000,
+            dailyFreeCredits:
+              typeof body.dailyFreeCredits === 'number' && Number.isFinite(body.dailyFreeCredits)
+                ? Math.max(0, Math.round(body.dailyFreeCredits))
+                : row?.dailyFreeCredits ?? 5,
+            maintenanceMode:
+              typeof body.maintenanceMode === 'boolean'
+                ? body.maintenanceMode
+                : row?.maintenanceMode ?? false,
+            updatedBy: actor.email,
+            updatedAt: new Date(),
+          })
+          .where(eq(aiSystemSettings.id, 'default'));
+      });
+
+      const summary = await getSafeAIConfigSummary(actor.uid, actor.role);
+
+      await recordAuditLog(
+        actor,
+        'AI_CONFIG_UPDATED',
+        'ai_config',
+        'default',
+        {
+          activeModel: summary.activeModel,
+          freeTierModel: summary.freeTierModel,
+          proTierModel: summary.proTierModel,
+          coderModel: summary.coderModel,
+          multiAgentEnabled: summary.multiAgentEnabled,
+          defaultWatermarkEnabled: summary.defaultWatermarkEnabled,
+          maintenanceMode: summary.maintenanceMode,
+          keySource: summary.keySource,
+        },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, config: summary });
+    } catch (err) {
+      console.error('[Admin AI Config Update Error]', err);
+      res.status(500).json({ error: 'Failed to update AI system configuration.' });
+    }
+  }
+);
+
+adminRouter.post(
+  '/ai-config/test',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const cfg = await getEffectiveGeminiRuntimeConfig();
+      if (!cfg.apiKey) {
+        res.status(400).json({
+          ok: false,
+          error: 'No Gemini API key configured in environment or Admin override.',
+        });
+        return;
+      }
+
+      const started = Date.now();
+      const client = createGeminiClientWithKey(cfg.apiKey);
+      const ping = await client.models.generateContent({
+        model: cfg.activeModel,
+        contents: 'Reply with OK in one word.',
+      });
+      const latencyMs = Date.now() - started;
+
+      await recordAuditLog(
+        actor,
+        'AI_API_TESTED',
+        'ai_config',
+        cfg.activeModel,
+        { latencyMs, ok: true },
+        actor.ipAddress
+      );
+
+      res.json({
+        ok: true,
+        model: cfg.activeModel,
+        latencyMs,
+        reply: (ping.text ?? 'OK').trim().slice(0, 60),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Gemini test request failed.';
+      res.status(502).json({ ok: false, error: message });
+    }
+  }
+);
+
+/**
+ * Immutable Audit Logs Viewer
+ */
+adminRouter.get('/audit-logs', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const logs = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      return tx.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(150);
+    });
+
+    res.json({
+      logs: logs.map((l) => ({
+        ...l,
+        createdAt: l.createdAt.toISOString(),
+      })),
+    });
+  } catch (err) {
+    console.error('[Admin Audit Logs Error]', err);
+    res.status(500).json({ error: 'Failed to load audit logs.' });
+  }
+});
+
+/**
+ * GET /api/admin/analytics
+ * Server-enforced Admin Analytics across users, projects, AI usage, MRR, and referrals.
+ */
+adminRouter.get('/analytics', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const rawRange = typeof req.query.range === 'string' ? req.query.range : '30d';
+    const range: AnalyticsDateRange =
+      rawRange === '7d' || rawRange === '90d' || rawRange === 'custom' ? rawRange : '30d';
+
+    const analytics = await getAdminPlatformAnalytics(actor.uid, actor.role, range);
+    res.json({ analytics });
+  } catch (err) {
+    console.error('[Admin Analytics Error]', err);
+    res.status(500).json({ error: 'Failed to load admin analytics.' });
+  }
+});
+
+/**
+ * GET /api/admin/referrals
+ * View referral reward offer settings and referral conversion/fraud history.
+ */
+adminRouter.get('/referrals', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const data = await getAllReferralsAdmin(actor.uid, actor.role);
+    res.json(data);
+  } catch (err) {
+    console.error('[Admin Referrals Get Error]', err);
+    res.status(500).json({ error: 'Failed to load referral settings and records.' });
+  }
+});
+
+/**
+ * PATCH /api/admin/referrals/settings
+ * Enable/disable free credit referral offers and configure reward credit amounts.
+ */
+adminRouter.patch(
+  '/referrals/settings',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const settings = await updateReferralSettingsAdmin(actor.uid, actor.role, {
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+        referrerRewardCredits:
+          typeof body.referrerRewardCredits === 'number'
+            ? body.referrerRewardCredits
+            : undefined,
+        inviteeBonusCredits:
+          typeof body.inviteeBonusCredits === 'number' ? body.inviteeBonusCredits : undefined,
+        requireFirstAiUse:
+          typeof body.requireFirstAiUse === 'boolean' ? body.requireFirstAiUse : undefined,
+      });
+
+      await recordAuditLog(
+        actor,
+        'REFERRAL_SETTINGS_UPDATED',
+        'referral_settings',
+        'default',
+        {
+          enabled: settings.enabled,
+          referrerRewardCredits: settings.referrerRewardCredits,
+          inviteeBonusCredits: settings.inviteeBonusCredits,
+          requireFirstAiUse: settings.requireFirstAiUse,
+        },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, settings });
+    } catch (err) {
+      console.error('[Admin Referrals Settings Update Error]', err);
+      res.status(500).json({ error: 'Failed to update referral settings.' });
+    }
+  }
+);
+
+/**
+ * PATCH /api/admin/referrals/:id
+ * Block or unblock a specific referral entry.
+ */
+adminRouter.patch(
+  '/referrals/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const id = Number(req.params.id);
+      const status = req.body?.status;
+      if (!Number.isFinite(id) || (status !== 'blocked' && status !== 'pending' && status !== 'rewarded')) {
+        res.status(400).json({ error: 'Valid referral ID and status are required.' });
+        return;
+      }
+
+      const updated = await updateReferralStatusAdmin(actor.uid, actor.role, id, status);
+      if (!updated) {
+        res.status(404).json({ error: 'Referral record not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'REFERRAL_STATUS_UPDATED',
+        'referral',
+        String(id),
+        { status, referredEmail: updated.referredEmail },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, referral: updated });
+    } catch (err) {
+      console.error('[Admin Referral Status Error]', err);
+      res.status(500).json({ error: 'Failed to update referral status.' });
+    }
+  }
+);
+
+/**
+ * PATCH /api/admin/users/:uid/watermark
+ * Override watermark badge per user ('auto' | 'force_on' | 'force_off').
+ */
+adminRouter.patch(
+  '/users/:uid/watermark',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const targetUid = req.params.uid;
+      const mode: WatermarkOverride =
+        req.body?.watermarkOverride === 'force_on'
+          ? 'force_on'
+          : req.body?.watermarkOverride === 'force_off'
+          ? 'force_off'
+          : 'auto';
+
+      const updated = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const rows = await tx
+          .update(users)
+          .set({ watermarkOverride: mode })
+          .where(eq(users.uid, targetUid))
+          .returning();
+        return rows[0] ?? null;
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'USER_WATERMARK_UPDATED',
+        'user',
+        targetUid,
+        { email: updated.email, watermarkOverride: mode },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, watermarkOverride: mode });
+    } catch (err) {
+      console.error('[Admin Watermark Override Error]', err);
+      res.status(500).json({ error: 'Failed to update user watermark setting.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/deployments
+ * Subdomains & Projects Monitor (*.selvixtech.online) with code inspection.
+ */
+adminRouter.get('/deployments', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const rows: AdminDeploymentRecord[] = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      const [depRows, userRows] = await Promise.all([
+        tx.select().from(publishedDeployments).orderBy(desc(publishedDeployments.updatedAt)).limit(100),
+        tx.select({ uid: users.uid, email: users.email }).from(users),
+      ]);
+      const emailByUid = new Map(userRows.map((u) => [u.uid, u.email]));
+
+      return depRows.map((row) => ({
+        slug: row.slug,
+        projectId: row.projectId,
+        ownerUid: row.ownerUid,
+        ownerEmail: emailByUid.get(row.ownerUid) || row.ownerUid,
+        title: row.title,
+        livePath: `/app/${row.slug}`,
+        subdomainAlias: `${row.slug}.selvixtech.online`,
+        filesCount: row.filesCount,
+        visitsCount: row.visitsCount,
+        status: row.status === 'suspended' ? 'suspended' : 'active',
+        isFeatured: row.isFeatured,
+        deployEngine:
+          row.deployEngine === 'vercel'
+            ? 'vercel'
+            : row.deployEngine === 'netlify'
+            ? 'netlify'
+            : 'selvix_cloud',
+        externalUrl: row.externalUrl ?? null,
+        customDomain: row.customDomain ?? null,
+        showWatermark: row.showWatermark,
+        sourceFiles: Array.isArray(row.sourceFilesJson) ? row.sourceFilesJson : null,
+        publishedAt: row.publishedAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+      }));
+    });
+    res.json({ deployments: rows });
+  } catch (err) {
+    console.error('[Admin Deployments Error]', err);
+    res.status(500).json({ error: 'Failed to load published subdomains.' });
+  }
+});
+
+/**
+ * PATCH /api/admin/deployments/:slug
+ * Suspend/activate subdomain, toggle Featured, or toggle Watermark.
+ */
+adminRouter.patch(
+  '/deployments/:slug',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const slug = req.params.slug;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      const updated = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const rows = await tx
+          .select()
+          .from(publishedDeployments)
+          .where(eq(publishedDeployments.slug, slug));
+        if (!rows[0]) return null;
+        const curr = rows[0];
+        const saved = await tx
+          .update(publishedDeployments)
+          .set({
+            status:
+              body.status === 'suspended'
+                ? 'suspended'
+                : body.status === 'active'
+                ? 'active'
+                : curr.status,
+            isFeatured:
+              typeof body.isFeatured === 'boolean' ? body.isFeatured : curr.isFeatured,
+            showWatermark:
+              typeof body.showWatermark === 'boolean' ? body.showWatermark : curr.showWatermark,
+            customDomain:
+              typeof body.customDomain === 'string'
+                ? body.customDomain.trim() || null
+                : curr.customDomain,
+            updatedAt: new Date(),
+          })
+          .where(eq(publishedDeployments.slug, slug))
+          .returning();
+        return saved[0];
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'Deployment slug not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'DEPLOYMENT_MODERATED',
+        'deployment',
+        slug,
+        {
+          status: updated.status,
+          isFeatured: updated.isFeatured,
+          showWatermark: updated.showWatermark,
+        },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, deployment: updated });
+    } catch (err) {
+      console.error('[Admin Moderate Deployment Error]', err);
+      res.status(500).json({ error: 'Failed to update deployment status.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/integrations
+ * Masked view of Payment Gateways & Hidden External Deploy Engines (Vercel/Netlify/GitHub/Supabase).
+ */
+adminRouter.get('/integrations', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const integrations = await getSafeIntegrationsSummary(actor.uid, actor.role);
+    res.json({ integrations });
+  } catch (err) {
+    console.error('[Admin Integrations Get Error]', err);
+    res.status(500).json({ error: 'Failed to load integrations config.' });
+  }
+});
+
+/**
+ * PATCH /api/admin/integrations
+ * Update Payment Gateways, WhatsApp Phone, and Hidden External Deploy Engines.
+ */
+adminRouter.patch(
+  '/integrations',
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      await ensurePlatformCatalogSeeded();
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      await withRlsContext(actor.uid, 'super_admin', async (tx) => {
+        const rows = await tx
+          .select()
+          .from(platformIntegrations)
+          .where(eq(platformIntegrations.id, 'default'));
+        const row = rows[0];
+
+        const maybeEncrypt = (
+          incoming: unknown,
+          clearFlag: unknown,
+          existing: string | null | undefined
+        ) => {
+          if (clearFlag === true) return null;
+          if (typeof incoming === 'string' && incoming.trim()) {
+            return encryptSecret(incoming.trim());
+          }
+          return existing ?? null;
+        };
+
+        await tx
+          .update(platformIntegrations)
+          .set({
+            azampayEnabled:
+              typeof body.azampayEnabled === 'boolean'
+                ? body.azampayEnabled
+                : row?.azampayEnabled ?? true,
+            azampayKeyEncrypted: maybeEncrypt(
+              body.azampayKey,
+              body.clearAzampayKey,
+              row?.azampayKeyEncrypted
+            ),
+            selcomEnabled:
+              typeof body.selcomEnabled === 'boolean'
+                ? body.selcomEnabled
+                : row?.selcomEnabled ?? true,
+            selcomKeyEncrypted: maybeEncrypt(
+              body.selcomKey,
+              body.clearSelcomKey,
+              row?.selcomKeyEncrypted
+            ),
+            flutterwaveEnabled:
+              typeof body.flutterwaveEnabled === 'boolean'
+                ? body.flutterwaveEnabled
+                : row?.flutterwaveEnabled ?? true,
+            flutterwaveKeyEncrypted: maybeEncrypt(
+              body.flutterwaveKey,
+              body.clearFlutterwaveKey,
+              row?.flutterwaveKeyEncrypted
+            ),
+            stripeEnabled:
+              typeof body.stripeEnabled === 'boolean'
+                ? body.stripeEnabled
+                : row?.stripeEnabled ?? true,
+            stripeKeyEncrypted: maybeEncrypt(
+              body.stripeKey,
+              body.clearStripeKey,
+              row?.stripeKeyEncrypted
+            ),
+            paypalEnabled:
+              typeof body.paypalEnabled === 'boolean'
+                ? body.paypalEnabled
+                : row?.paypalEnabled ?? true,
+            paypalKeyEncrypted: maybeEncrypt(
+              body.paypalKey,
+              body.clearPaypalKey,
+              row?.paypalKeyEncrypted
+            ),
+            whatsappMerchantPhone:
+              typeof body.whatsappMerchantPhone === 'string' && body.whatsappMerchantPhone.trim()
+                ? body.whatsappMerchantPhone.trim().slice(0, 32)
+                : row?.whatsappMerchantPhone ?? '+255755000000',
+            vercelEnabled:
+              typeof body.vercelEnabled === 'boolean'
+                ? body.vercelEnabled
+                : row?.vercelEnabled ?? false,
+            vercelTokenEncrypted: maybeEncrypt(
+              body.vercelToken,
+              body.clearVercelToken,
+              row?.vercelTokenEncrypted
+            ),
+            netlifyEnabled:
+              typeof body.netlifyEnabled === 'boolean'
+                ? body.netlifyEnabled
+                : row?.netlifyEnabled ?? false,
+            netlifyTokenEncrypted: maybeEncrypt(
+              body.netlifyToken,
+              body.clearNetlifyToken,
+              row?.netlifyTokenEncrypted
+            ),
+            githubOauthEncrypted: maybeEncrypt(
+              body.githubOauth,
+              body.clearGithubOauth,
+              row?.githubOauthEncrypted
+            ),
+            supabaseOauthEncrypted: maybeEncrypt(
+              body.supabaseOauth,
+              body.clearSupabaseOauth,
+              row?.supabaseOauthEncrypted
+            ),
+            updatedBy: actor.email,
+            updatedAt: new Date(),
+          })
+          .where(eq(platformIntegrations.id, 'default'));
+      });
+
+      const integrations = await getSafeIntegrationsSummary(actor.uid, actor.role);
+
+      await recordAuditLog(
+        actor,
+        'INTEGRATIONS_UPDATED',
+        'gateway',
+        'default',
+        {
+          azampayEnabled: integrations.azampayEnabled,
+          selcomEnabled: integrations.selcomEnabled,
+          flutterwaveEnabled: integrations.flutterwaveEnabled,
+          stripeEnabled: integrations.stripeEnabled,
+          paypalEnabled: integrations.paypalEnabled,
+          vercelEnabled: integrations.vercelEnabled,
+          netlifyEnabled: integrations.netlifyEnabled,
+        },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, integrations });
+    } catch (err) {
+      console.error('[Admin Integrations Update Error]', err);
+      res.status(500).json({ error: 'Failed to update payment & deploy integrations.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/transactions
+ */
+adminRouter.get('/transactions', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const transactions = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      const rows = await tx
+        .select()
+        .from(paymentTransactions)
+        .orderBy(desc(paymentTransactions.createdAt))
+        .limit(100);
+      return rows.map((r) => ({
+        ...r,
+        market: r.market === 'international' ? 'international' : 'local_tz',
+        status: r.status === 'failed' ? 'failed' : r.status === 'pending' ? 'pending' : 'completed',
+        createdAt: r.createdAt.toISOString(),
+      }));
+    });
+    res.json({ transactions });
+  } catch (err) {
+    console.error('[Admin Transactions Error]', err);
+    res.status(500).json({ error: 'Failed to load payment transactions.' });
+  }
+});
+
+/**
+ * PATCH /api/admin/transactions/:id
+ * Approve a pending WhatsApp / Mobile Money order & credit the user automatically.
+ */
+adminRouter.patch(
+  '/transactions/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const id = Number(req.params.id);
+      const nextStatus = req.body?.status === 'completed' ? 'completed' : 'failed';
+
+      if (!Number.isFinite(id)) {
+        res.status(400).json({ error: 'Invalid transaction ID.' });
+        return;
+      }
+
+      const result = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const rows = await tx
+          .select()
+          .from(paymentTransactions)
+          .where(eq(paymentTransactions.id, id));
+        if (!rows[0]) return null;
+        const curr = rows[0];
+        const saved = await tx
+          .update(paymentTransactions)
+          .set({ status: nextStatus })
+          .where(eq(paymentTransactions.id, id))
+          .returning();
+
+        if (curr.status !== 'completed' && nextStatus === 'completed' && curr.creditsAdded > 0) {
+          await tx
+            .update(users)
+            .set({
+              planTier: curr.planTier,
+              creditsBalance: sql`${users.creditsBalance} + ${curr.creditsAdded}`,
+              topUpCredits: sql`${users.topUpCredits} + ${curr.creditsAdded}`,
+            })
+            .where(eq(users.uid, curr.userUid));
+        }
+        return saved[0];
+      });
+
+      if (!result) {
+        res.status(404).json({ error: 'Transaction not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'PAYMENT_TRANSACTION_UPDATED',
+        'payment',
+        result.reference,
+        { status: nextStatus, creditsAdded: result.creditsAdded, userUid: result.userUid },
+        actor.ipAddress
+      );
+
+      res.json({
+        ok: true,
+        transaction: { ...result, createdAt: result.createdAt.toISOString() },
+      });
+    } catch (err) {
+      console.error('[Admin Transaction Approve Error]', err);
+      res.status(500).json({ error: 'Failed to update transaction status.' });
+    }
+  }
+);
+

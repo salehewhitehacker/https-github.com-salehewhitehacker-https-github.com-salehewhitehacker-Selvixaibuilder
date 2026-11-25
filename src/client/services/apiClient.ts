@@ -1,0 +1,136 @@
+import type {
+  AIBuildRequest,
+  AIBuildResponse,
+  AttachmentCategory,
+  CollaboratorRole,
+  PreviewBundleResult,
+} from '../../shared/types/models.ts';
+
+export interface HealthResponse {
+  ok: boolean;
+  service: string;
+  aiConfigured: boolean;
+}
+
+export interface UploadedVerifiedFile {
+  id: string;
+  name: string;
+  category: AttachmentCategory;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  base64Data?: string;
+  extractedText?: string;
+  securityNote: string;
+}
+
+export async function checkServerHealth(): Promise<HealthResponse> {
+  const res = await fetch('/api/health');
+  if (!res.ok) {
+    throw new Error('Unable to reach Selvix server.');
+  }
+  return res.json();
+}
+
+export function uploadAndScanAttachments(
+  params: {
+    userId: string;
+    userRole?: CollaboratorRole;
+    files: Array<{
+      name: string;
+      category: AttachmentCategory;
+      mimeType: string;
+      base64Data: string;
+    }>;
+  },
+  onProgress?: (percent: number) => void
+): Promise<UploadedVerifiedFile[]> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/uploads/process');
+    xhr.setRequestHeader('Content-Type', 'application/json');
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        const pct = Math.min(92, Math.round((event.loaded / event.total) * 90));
+        onProgress(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      onProgress?.(100);
+      try {
+        const parsed = JSON.parse(xhr.responseText || '{}') as {
+          files?: UploadedVerifiedFile[];
+          error?: string;
+        };
+        if (xhr.status >= 200 && xhr.status < 300 && Array.isArray(parsed.files)) {
+          resolve(parsed.files);
+        } else {
+          reject(
+            new Error(parsed.error || `Upload security check failed (${xhr.status}).`)
+          );
+        }
+      } catch {
+        reject(new Error('Invalid server response while scanning uploaded files.'));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading files for security scanning.'));
+    };
+
+    xhr.send(JSON.stringify(params));
+  });
+}
+
+export async function generateProjectWithAI(
+  payload: AIBuildRequest,
+  signal?: AbortSignal
+): Promise<AIBuildResponse> {
+  const res = await fetch('/api/ai/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  const data = await res.json().catch(() => ({}));
+
+  if (!res.ok) {
+    const message =
+      typeof data.error === 'string' && data.error
+        ? data.error
+        : `AI request failed with status ${res.status}.`;
+    throw new Error(message);
+  }
+
+  return data as AIBuildResponse;
+}
+
+export async function bundleProjectForPreview(
+  files: Array<{ path: string; content: string }>
+): Promise<PreviewBundleResult> {
+  const res = await fetch('/api/preview/bundle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ files }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      success: false,
+      errors: [
+        {
+          text:
+            typeof data.error === 'string'
+              ? data.error
+              : `Preview bundler failed with status ${res.status}.`,
+        },
+      ],
+    };
+  }
+
+  return data as PreviewBundleResult;
+}

@@ -1,0 +1,780 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  Code2,
+  Columns2,
+  Download,
+  Eye,
+  Globe,
+  Menu,
+  MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Plus,
+  Save,
+  Server,
+  Share2,
+  Star,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
+import type {
+  AIUsageRecord,
+  CollaboratorRole,
+  ConversationMessage,
+  LinkAccessPermission,
+  Project,
+  ProjectCollaborator,
+  ProjectVisibility,
+  PromptAttachment,
+  SelectedPreviewElement,
+  UserProfile,
+} from '../../shared/types/models.ts';
+import { serializeAttachmentsForHistory } from '../hooks/useAttachments.ts';
+import type { ThemeMode } from '../hooks/useTheme.ts';
+import type { WorkspaceSettings } from '../services/projectStorage.ts';
+import { generateProjectWithAI } from '../services/apiClient.ts';
+import { exportProjectAsZip, exportProjectForCPanel } from '../services/zipExporter.ts';
+import { AIChatPanel } from '../features/chat/AIChatPanel.tsx';
+import { CodeEditorPanel } from '../features/editor/CodeEditorPanel.tsx';
+import { LivePreviewPanel } from '../features/preview/LivePreviewPanel.tsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { DeployModal } from '../components/DeployModal.tsx';
+import { RenameModal } from '../components/RenameModal.tsx';
+import { ShareProjectModal } from '../components/ShareProjectModal.tsx';
+
+interface BuilderWorkspacePageProps {
+  project: Project | null;
+  projects: Project[];
+  userProfile: UserProfile;
+  pendingPrompt: {
+    prompt: string;
+    mode: 'build' | 'plan';
+    attachments?: PromptAttachment[];
+  } | null;
+  onConsumePendingPrompt: () => void;
+  aiConfigured: boolean | null;
+  theme: ThemeMode;
+  settings: WorkspaceSettings;
+  onOpenMobileMenu: () => void;
+  onSwitchProject: (projectId: string) => void;
+  onNewProject: () => void;
+  onRenameProject: (projectId: string, name: string) => void;
+  onToggleStar: (projectId: string) => void;
+  onDeleteProject: (projectId: string) => void;
+  onUpdateSharing: (
+    projectId: string,
+    updates: {
+      visibility?: ProjectVisibility;
+      linkAccess?: LinkAccessPermission;
+      collaborators?: ProjectCollaborator[];
+    }
+  ) => void;
+  onUpdateSubdomain: (projectId: string, slug: string) => void;
+  onUpdateFiles: (
+    projectId: string,
+    mutations: Array<{ path: string; action: 'create' | 'update' | 'delete'; content: string }>,
+    snapshotLabel?: string,
+    source?: 'ai' | 'manual'
+  ) => void;
+  onSaveSingleFile: (projectId: string, path: string, content: string, createSnapshot?: boolean) => void;
+  onDeleteSingleFile: (projectId: string, path: string) => void;
+  onAppendMessages: (projectId: string, msgs: ConversationMessage[]) => void;
+  onRestoreVersion: (projectId: string, versionId: string) => void;
+  onLogAIUsage: (record: Omit<AIUsageRecord, 'id' | 'userId' | 'createdAt'>) => void;
+}
+
+export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
+  project,
+  projects,
+  userProfile,
+  pendingPrompt,
+  onConsumePendingPrompt,
+  aiConfigured,
+  theme,
+  settings,
+  onOpenMobileMenu,
+  onSwitchProject,
+  onNewProject,
+  onRenameProject,
+  onToggleStar,
+  onDeleteProject,
+  onUpdateSharing,
+  onUpdateSubdomain,
+  onUpdateFiles,
+  onSaveSingleFile,
+  onDeleteSingleFile,
+  onAppendMessages,
+  onRestoreVersion,
+  onLogAIUsage,
+}) => {
+  const [viewMode, setViewMode] = useState<'preview' | 'code' | 'split'>('preview');
+  const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('preview');
+  const [activeFilePath, setActiveFilePath] = useState('src/App.tsx');
+  const [chatCollapsed, setChatCollapsed] = useState(false);
+  const [previewFullscreen, setPreviewFullscreen] = useState(false);
+
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [savedToast, setSavedToast] = useState(false);
+  const [undoToast, setUndoToast] = useState(false);
+
+  const [clickToEditActive, setClickToEditActive] = useState(false);
+  const [selectedElement, setSelectedElement] = useState<SelectedPreviewElement | null>(null);
+  const [zipMenuOpen, setZipMenuOpen] = useState(false);
+
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deployOpen, setDeployOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const zipMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!zipMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (zipMenuRef.current && !zipMenuRef.current.contains(e.target as Node)) {
+        setZipMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [zipMenuOpen]);
+
+  useEffect(() => {
+    if (project && !project.files[activeFilePath]) {
+      const firstPath = Object.keys(project.files)[0] ?? 'src/App.tsx';
+      setActiveFilePath(firstPath);
+    }
+  }, [project, activeFilePath]);
+
+  const executePrompt = useCallback(
+    async (
+      promptText: string,
+      mode: 'build' | 'plan' | 'fix',
+      errorContext?: string,
+      attachments?: PromptAttachment[]
+    ) => {
+      if (!project || isGenerating) return;
+
+      const userMsg: ConversationMessage = {
+        id: `msg-u-${Date.now()}`,
+        role: 'user',
+        content: promptText,
+        mode,
+        attachments:
+          attachments && attachments.length > 0
+            ? serializeAttachmentsForHistory(attachments)
+            : undefined,
+        createdAt: new Date().toISOString(),
+      };
+      onAppendMessages(project.id, [userMsg]);
+      setAiError(null);
+      setIsGenerating(true);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        const existingFiles = Object.values(project.files).map((f) => ({
+          path: f.path,
+          content: f.content,
+        }));
+
+        const conversationHistory = project.messages
+          .filter((m) => m.role === 'user' || m.role === 'assistant')
+          .slice(-14)
+          .map((m) => ({
+            role: m.role as 'user' | 'assistant',
+            content: m.content,
+          }));
+
+        const result = await generateProjectWithAI(
+          {
+            userId: userProfile.id,
+            userPlanTier: userProfile.planTier,
+            prompt: promptText,
+            mode,
+            projectName: project.name,
+            existingFiles,
+            conversationHistory,
+            selectedElement: mode === 'fix' ? undefined : selectedElement ?? undefined,
+            errorContext,
+            attachments:
+              attachments && attachments.length > 0
+                ? attachments.map((att) => ({
+                    id: att.id,
+                    name: att.name,
+                    category: att.category,
+                    mimeType: att.mimeType,
+                    base64Data: att.base64Data,
+                    extractedText: att.extractedText,
+                  }))
+                : undefined,
+          },
+          controller.signal
+        );
+
+        setSelectedElement(null);
+        setClickToEditActive(false);
+
+        if (result.projectTitle && project.name.startsWith('Untitled')) {
+          onRenameProject(project.id, result.projectTitle);
+        }
+
+        if (result.files.length > 0) {
+          onUpdateFiles(
+            project.id,
+            result.files,
+            `AI ${mode}: ${promptText.slice(0, 36)}`,
+            'ai'
+          );
+          const firstUpdated = result.files.find((f) => f.action !== 'delete');
+          if (firstUpdated) {
+            setActiveFilePath(firstUpdated.path);
+          }
+        }
+
+        const effectiveCreditsUsed =
+          mode === 'fix'
+            ? 0
+            : result.creditsCharged ?? Math.max(1, Math.ceil(result.usage.totalTokens / 1000));
+
+        const assistantMsg: ConversationMessage = {
+          id: `msg-a-${Date.now()}`,
+          role: 'assistant',
+          content: result.assistantMessage,
+          mode,
+          plan: result.plan,
+          modifiedFiles: result.files.map((f) => ({ path: f.path, action: f.action })),
+          tokensUsed: result.usage.totalTokens,
+          creditsCharged: effectiveCreditsUsed,
+          agentPipeline: result.agentPipeline,
+          createdAt: new Date().toISOString(),
+        };
+        onAppendMessages(project.id, [assistantMsg]);
+
+        onLogAIUsage({
+          projectId: project.id,
+          projectName: project.name,
+          model: result.usage.model,
+          mode,
+          promptTokens: result.usage.promptTokens,
+          completionTokens: result.usage.completionTokens,
+          totalTokens: result.usage.totalTokens,
+          creditsUsed: effectiveCreditsUsed,
+          status: 'success',
+        });
+
+        if (result.files.length > 0) {
+          setMobileTab('preview');
+        }
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          setAiError('Generation cancelled.');
+        } else {
+          const message = err instanceof Error ? err.message : 'AI generation failed.';
+          setAiError(message);
+          onLogAIUsage({
+            projectId: project.id,
+            projectName: project.name,
+            model: 'gemini-4-hydrogen',
+            mode,
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            creditsUsed: 0,
+            status: 'error',
+          });
+        }
+      } finally {
+        setIsGenerating(false);
+        abortRef.current = null;
+      }
+    },
+    [
+      project,
+      userProfile.id,
+      userProfile.planTier,
+      selectedElement,
+      isGenerating,
+      onAppendMessages,
+      onRenameProject,
+      onUpdateFiles,
+      onLogAIUsage,
+    ]
+  );
+
+  // Trigger initial prompt & attachments passed from Dashboard hero composer
+  useEffect(() => {
+    if (project && pendingPrompt) {
+      const { prompt, mode, attachments } = pendingPrompt;
+      onConsumePendingPrompt();
+      setMobileTab('chat');
+      executePrompt(prompt, mode, undefined, attachments);
+    }
+  }, [project, pendingPrompt, onConsumePendingPrompt, executePrompt]);
+
+  if (!project) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4 bg-slate-50 dark:bg-[#05070D]">
+        <h2 className="text-xl font-bold text-slate-900 dark:text-white">No Active Project</h2>
+        <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md">
+          Create a blank React workspace or open one of your saved projects to begin building with Selvix AI.
+        </p>
+        <button
+          onClick={onNewProject}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold"
+        >
+          <Plus className="w-4 h-4" />
+          New Project
+        </button>
+      </div>
+    );
+  }
+
+  const currentUserRole: CollaboratorRole =
+    project.userId === userProfile.id
+      ? 'owner'
+      : project.collaborators?.find(
+          (c) => c.email.toLowerCase() === userProfile.email.toLowerCase()
+        )?.role ?? 'owner';
+
+  const showWatermark = ![
+    'Pro',
+    'Business',
+    'White-Label',
+    'Enterprise',
+    'Builder Pro',
+  ].includes(userProfile.planTier);
+
+  const canUndo = project.versions.length > 1;
+
+  const handleOneClickUndo = () => {
+    if (!canUndo) return;
+    onRestoreVersion(project.id, project.versions[1].id);
+    setUndoToast(true);
+    setTimeout(() => setUndoToast(false), 1800);
+  };
+
+  const handleSaveSnapshot = () => {
+    onUpdateFiles(project.id, [], `Manual checkpoint`, 'manual');
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 1800);
+  };
+
+  return (
+    <div className="flex-1 flex flex-col h-full min-h-0 bg-slate-100 dark:bg-[#05070D]">
+      {/* Top Workspace Control Bar */}
+      <header className="h-14 px-3 sm:px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            onClick={onOpenMobileMenu}
+            className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Open navigation menu"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+
+          <h1 className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[160px] sm:max-w-[260px]">
+            {project.name}
+          </h1>
+
+          <button
+            onClick={() => setRenameOpen(true)}
+            className="p-1.5 rounded-md text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+            title="Rename project"
+            aria-label="Rename project"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={() => onToggleStar(project.id)}
+            className="p-1.5 rounded-md text-slate-400 hover:text-orange-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            title={project.starred ? 'Remove star' : 'Star project'}
+            aria-label="Star project"
+          >
+            <Star
+              className={`w-3.5 h-3.5 ${
+                project.starred ? 'text-orange-500 fill-orange-500' : ''
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setChatCollapsed((v) => !v)}
+            className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-white/10 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+            title={chatCollapsed ? 'Show AI Chat panel' : 'Expand workspace full width'}
+          >
+            {chatCollapsed ? (
+              <PanelLeftOpen className="w-3.5 h-3.5" />
+            ) : (
+              <PanelLeftClose className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden xl:inline">{chatCollapsed ? 'Show Chat' : 'Hide Chat'}</span>
+          </button>
+        </div>
+
+        {/* Center Desktop View Switcher */}
+        <div className="hidden md:flex items-center gap-1 bg-slate-100 dark:bg-[#0C1733] p-1 rounded-lg border border-slate-200 dark:border-slate-800 shrink-0">
+          <button
+            onClick={() => setViewMode('preview')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+              viewMode === 'preview'
+                ? 'bg-white dark:bg-[#13295E] text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Preview</span>
+          </button>
+          <button
+            onClick={() => setViewMode('split')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+              viewMode === 'split'
+                ? 'bg-white dark:bg-[#13295E] text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Columns2 className="w-3.5 h-3.5" />
+            <span>Split</span>
+          </button>
+          <button
+            onClick={() => setViewMode('code')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+              viewMode === 'code'
+                ? 'bg-white dark:bg-[#13295E] text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Code2 className="w-3.5 h-3.5" />
+            <span>Code</span>
+          </button>
+        </div>
+
+        {/* Right Project Actions */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={handleOneClickUndo}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
+            title="One-Click Undo (rollback to previous version)"
+          >
+            {undoToast ? (
+              <Check className="w-3.5 h-3.5 text-emerald-500" />
+            ) : (
+              <Undo2 className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden lg:inline">{undoToast ? 'Restored' : 'Undo'}</span>
+          </button>
+
+          <button
+            onClick={handleSaveSnapshot}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+            title="Save project snapshot"
+          >
+            {savedToast ? (
+              <Check className="w-3.5 h-3.5 text-emerald-500" />
+            ) : (
+              <Save className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden lg:inline">{savedToast ? 'Saved' : 'Save'}</span>
+          </button>
+
+          {/* Desktop-only Clean ZIP Export Dropdown */}
+          <div ref={zipMenuRef} className="relative hidden md:block">
+            <button
+              type="button"
+              onClick={() => setZipMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              title="Clean ZIP Export (cPanel HTML/PHP or Vite + React)"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Export ZIP</span>
+              <ChevronDown className="w-3 h-3 opacity-70" />
+            </button>
+
+            {zipMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-64 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] shadow-xl p-1.5 z-30 space-y-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setZipMenuOpen(false);
+                    try {
+                      await exportProjectForCPanel(project, showWatermark);
+                    } catch (err) {
+                      setAiError(err instanceof Error ? err.message : 'cPanel ZIP export failed.');
+                    }
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors flex items-start gap-2.5"
+                >
+                  <Server className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      cPanel Ready (HTML5 + PHP)
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Zero Node.js · Upload &amp; extract directly on *.selvixtech.online
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZipMenuOpen(false);
+                    exportProjectAsZip(project);
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors flex items-start gap-2.5"
+                >
+                  <Code2 className="w-4 h-4 text-[#0B57D0] dark:text-[#60A5FA] shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Vite + React Source ZIP
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Full TypeScript, Tailwind &amp; package.json source
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+            title="Share project & assign Owner, Admin, Can edit roles"
+          >
+            <Share2 className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
+            <span className="hidden sm:inline">Share</span>
+            {(project.collaborators?.length ?? 0) > 0 && (
+              <span className="text-[10px] font-mono tabular-nums text-[#0B57D0] dark:text-[#60A5FA]">
+                ({project.collaborators!.length + 1})
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setDeployOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+            title="Publish live & configure *.selvixtech.online link"
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Publish</span>
+          </button>
+
+          <button
+            onClick={() => setDeleteOpen(true)}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors"
+            title="Delete project"
+            aria-label="Delete project"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile Pane Switcher (Source Code hidden on mobile; visible on PC) */}
+      <div className="md:hidden flex border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#081026] shrink-0">
+        {[
+          { id: 'chat' as const, label: 'AI Chat', icon: MessageSquare },
+          { id: 'preview' as const, label: 'Preview', icon: Eye },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = mobileTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setMobileTab(tab.id)}
+              className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+                active
+                  ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+                  : 'border-transparent text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Main Workspace Panes */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* AI Chat Pane */}
+        <div
+          className={`${
+            mobileTab === 'chat' ? 'flex' : 'hidden'
+          } ${
+            chatCollapsed ? 'md:hidden' : 'md:flex'
+          } w-full md:w-[330px] lg:w-[360px] shrink-0 flex-col min-h-0`}
+        >
+          <AIChatPanel
+            projectId={project.id}
+            userId={userProfile.id}
+            userRole={currentUserRole}
+            projects={projects}
+            messages={project.messages}
+            isGenerating={isGenerating}
+            errorMessage={aiError}
+            aiConfigured={aiConfigured}
+            selectedElement={selectedElement}
+            onClearSelectedElement={() => setSelectedElement(null)}
+            onSendPrompt={(p, m, att) => executePrompt(p, m, undefined, att)}
+            onStopGeneration={() => abortRef.current?.abort()}
+            onSelectFile={(path) => {
+              setActiveFilePath(path);
+              if (viewMode === 'preview') setViewMode('split');
+            }}
+            onSwitchProject={onSwitchProject}
+            onNewChatProject={onNewProject}
+            onClearError={() => setAiError(null)}
+          />
+        </div>
+
+        {/* Code & Preview Area */}
+        <div
+          className={`${
+            mobileTab !== 'chat' ? 'flex' : 'hidden'
+          } md:flex flex-1 min-w-0 min-h-0`}
+        >
+          {/* Code Editor (Desktop/PC Only) */}
+          <div
+            className={`${
+              viewMode === 'code'
+                ? 'hidden md:flex md:w-full'
+                : viewMode === 'split'
+                ? 'hidden md:flex md:w-1/2 border-r border-slate-200 dark:border-slate-800/80'
+                : 'hidden'
+            } flex-col min-w-0 min-h-0`}
+          >
+            <CodeEditorPanel
+              files={project.files}
+              activeFilePath={activeFilePath}
+              onSelectFile={setActiveFilePath}
+              onSaveFile={(path, content, snap) =>
+                onSaveSingleFile(project.id, path, content, snap)
+              }
+              onCreateFile={(path) =>
+                onSaveSingleFile(
+                  project.id,
+                  path,
+                  `import React from 'react';\n\nexport default function Component() {\n  return <div className="p-4">New component</div>;\n}\n`,
+                  true
+                )
+              }
+              onDeleteFile={(path) => onDeleteSingleFile(project.id, path)}
+              versions={project.versions}
+              onRestoreVersion={(verId) => onRestoreVersion(project.id, verId)}
+              theme={theme}
+              editorFontSize={settings.editorFontSize}
+              editorWordWrap={settings.editorWordWrap}
+            />
+          </div>
+
+          {/* Sandboxed Live Preview */}
+          <div
+            className={`${
+              mobileTab === 'preview'
+                ? 'flex w-full'
+                : viewMode === 'preview'
+                ? 'hidden md:flex md:w-full'
+                : viewMode === 'split'
+                ? 'hidden md:flex md:w-1/2'
+                : 'hidden'
+            } flex-col min-w-0 min-h-0`}
+          >
+            <LivePreviewPanel
+              projectName={project.name}
+              subdomainSlug={project.subdomainSlug}
+              files={project.files}
+              autoRefresh={settings.autoRefreshPreview}
+              isFullscreen={previewFullscreen}
+              showWatermark={showWatermark}
+              clickToEditActive={clickToEditActive}
+              onToggleClickToEdit={() => setClickToEditActive((v) => !v)}
+              onSelectElement={(el) => {
+                setSelectedElement(el);
+                setClickToEditActive(false);
+                setMobileTab('chat');
+              }}
+              onToggleFullscreen={() => setPreviewFullscreen((v) => !v)}
+              onOpenPublish={() => setDeployOpen(true)}
+              onRequestAIFix={(errSummary) => {
+                setPreviewFullscreen(false);
+                setMobileTab('chat');
+                executePrompt(
+                  'Diagnose and fix the build/runtime error in this application while preserving existing features.',
+                  'fix',
+                  errSummary
+                );
+              }}
+            />
+          </div>
+        </div>
+      </div>
+
+      <RenameModal
+        open={renameOpen}
+        initialName={project.name}
+        onSave={(nextName) => onRenameProject(project.id, nextName)}
+        onClose={() => setRenameOpen(false)}
+      />
+
+      <ShareProjectModal
+        open={shareOpen}
+        project={project}
+        ownerProfile={userProfile}
+        onUpdateSharing={onUpdateSharing}
+        onOpenPublishModal={() => setDeployOpen(true)}
+        onClose={() => setShareOpen(false)}
+      />
+
+      <DeployModal
+        open={deployOpen}
+        projectId={project.id}
+        ownerUid={userProfile.id}
+        projectName={project.name}
+        files={project.files}
+        currentSlug={project.subdomainSlug}
+        publishedAt={project.publishedAt}
+        showWatermark={showWatermark}
+        onSaveSubdomain={onUpdateSubdomain}
+        onOpenFullscreenPreview={() => {
+          setViewMode('preview');
+          setMobileTab('preview');
+          setPreviewFullscreen(true);
+        }}
+        onExportZip={() => exportProjectAsZip(project)}
+        onExportCPanelZip={async () => {
+          try {
+            await exportProjectForCPanel(project, showWatermark);
+          } catch (err) {
+            setAiError(err instanceof Error ? err.message : 'cPanel ZIP export failed.');
+          }
+        }}
+        onClose={() => setDeployOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={deleteOpen}
+        title="Delete Project"
+        description={`Are you sure you want to delete "${project.name}"? All local files, chat history, and snapshots for this project will be permanently removed.`}
+        confirmLabel="Delete Project"
+        onConfirm={() => {
+          setDeleteOpen(false);
+          onDeleteProject(project.id);
+        }}
+        onCancel={() => setDeleteOpen(false)}
+      />
+    </div>
+  );
+};
