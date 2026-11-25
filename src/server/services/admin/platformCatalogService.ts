@@ -442,10 +442,14 @@ export async function getSafeIntegrationsSummary(
       (row?.netlifyTokenEncrypted ? decryptSecret(row.netlifyTokenEncrypted) ?? '' : '') ||
       process.env.NETLIFY_API_TOKEN?.trim() ||
       '';
-    const github = row?.githubOauthEncrypted ? decryptSecret(row.githubOauthEncrypted) ?? '' : '';
-    const supabase = row?.supabaseOauthEncrypted
-      ? decryptSecret(row.supabaseOauthEncrypted) ?? ''
-      : '';
+    const github =
+      (row?.githubOauthEncrypted ? decryptSecret(row.githubOauthEncrypted) ?? '' : '') ||
+      process.env.GITHUB_OAUTH_SECRET?.trim() ||
+      '';
+    const supabase =
+      (row?.supabaseOauthEncrypted ? decryptSecret(row.supabaseOauthEncrypted) ?? '' : '') ||
+      process.env.SUPABASE_OAUTH_SECRET?.trim() ||
+      '';
 
     return {
       azampayEnabled: row?.azampayEnabled ?? true,
