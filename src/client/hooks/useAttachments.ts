@@ -98,7 +98,8 @@ export function serializeAttachmentsForHistory(
     category: item.category,
     mimeType: item.mimeType,
     sizeBytes: item.sizeBytes,
-    previewUrl: item.previewUrl,
+    previewUrl: item.assetUrl || item.previewUrl,
+    assetUrl: item.assetUrl,
     scanStatus: item.scanStatus,
     securityNote: item.securityNote,
   }));
@@ -218,7 +219,8 @@ export function useAttachments(userId: string, userRole: CollaboratorRole = 'own
           sizeBytes: v.sizeBytes,
           base64Data: v.base64Data,
           extractedText: v.extractedText,
-          previewUrl: prepared[idx]?.previewUrl,
+          previewUrl: v.assetUrl || prepared[idx]?.previewUrl,
+          assetUrl: v.assetUrl,
           scanStatus: 'verified',
           securityNote: v.securityNote,
         }));
@@ -234,6 +236,20 @@ export function useAttachments(userId: string, userRole: CollaboratorRole = 'own
       }
     },
     [attachments.length, userId, userRole]
+  );
+
+  const attachDataUrl = useCallback(
+    async (dataUrl: string, fileName: string, category: AttachmentCategory = 'screenshot') => {
+      try {
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        const file = new File([blob], fileName, { type: blob.type || 'image/png' });
+        await processFiles([file], category);
+      } catch (err) {
+        setUploadError(err instanceof Error ? err.message : 'Failed to attach image.');
+      }
+    },
+    [processFiles]
   );
 
   const removeAttachment = useCallback((id: string) => {
@@ -252,6 +268,7 @@ export function useAttachments(userId: string, userRole: CollaboratorRole = 'own
     uploadError,
     clearUploadError: () => setUploadError(null),
     processFiles,
+    attachDataUrl,
     removeAttachment,
     clearAttachments,
   };

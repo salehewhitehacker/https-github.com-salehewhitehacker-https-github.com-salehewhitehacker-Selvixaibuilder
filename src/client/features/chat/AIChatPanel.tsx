@@ -1,25 +1,41 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
   ArrowUp,
+  ArrowUpRight,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   Crosshair,
+  Download,
   FileCode2,
   FileText,
   History,
   Loader2,
+  Maximize2,
   MessageSquare,
+  MoreHorizontal,
+  Paperclip,
   Plus,
+  RefreshCw,
   Square,
+  ThumbsDown,
+  ThumbsUp,
+  Undo2,
+  Wand2,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
   CollaboratorRole,
   ConversationMessage,
+  GeneratedMediaItem,
   Project,
+  ProjectVersion,
   PromptAttachment,
   SelectedPreviewElement,
 } from '../../../shared/types/models.ts';
@@ -27,6 +43,11 @@ import {
   AttachmentPlusButton,
   AttachmentPreviewStrip,
 } from '../../components/AttachmentControls.tsx';
+import { ImageGeneratorModal } from '../../components/ImageGeneratorModal.tsx';
+import {
+  ImageLightboxModal,
+  type LightboxImageItem,
+} from '../../components/ImageLightboxModal.tsx';
 import { useAttachments } from '../../hooks/useAttachments.ts';
 
 interface AIChatPanelProps {
@@ -35,6 +56,7 @@ interface AIChatPanelProps {
   userRole?: CollaboratorRole;
   projects: Project[];
   messages: ConversationMessage[];
+  versions?: ProjectVersion[];
   isGenerating: boolean;
   errorMessage: string | null;
   aiConfigured: boolean | null;
@@ -47,6 +69,10 @@ interface AIChatPanelProps {
   ) => void;
   onStopGeneration: () => void;
   onSelectFile: (path: string) => void;
+  onRestoreVersion?: (versionId: string) => void;
+  onPreviewVersion?: (versionId?: string) => void;
+  onSetMessageFeedback?: (messageId: string, feedback: 'up' | 'down' | undefined) => void;
+  onAppendGeneratedImages?: (promptText: string, images: GeneratedMediaItem[]) => void;
   onSwitchProject: (projectId: string) => void;
   onNewChatProject: () => void;
   onClearError: () => void;
@@ -69,6 +95,43 @@ function formatRelativeTime(isoDate: string): string {
   const days = Math.floor(hrs / 24);
   if (days < 7) return `${days}d ago`;
   return new Date(isoDate).toLocaleDateString();
+}
+
+function formatVersionTimestamp(isoDate: string): string {
+  try {
+    return new Date(isoDate).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return isoDate;
+  }
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 const TypewriterMessage: React.FC<{
@@ -115,7 +178,7 @@ const TypewriterMessage: React.FC<{
   return (
     <p
       onClick={() => isTyping && setVisibleLen(text.length)}
-      className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap"
+      className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap select-text"
       title={isTyping ? 'Click to show full text immediately' : undefined}
     >
       {text.slice(0, visibleLen)}
@@ -132,6 +195,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   userRole = 'owner',
   projects,
   messages,
+  versions = [],
   isGenerating,
   errorMessage,
   aiConfigured,
@@ -140,6 +204,10 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   onSendPrompt,
   onStopGeneration,
   onSelectFile,
+  onRestoreVersion,
+  onPreviewVersion,
+  onSetMessageFeedback,
+  onAppendGeneratedImages,
   onSwitchProject,
   onNewChatProject,
   onClearError,
@@ -147,9 +215,23 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<'build' | 'plan'>('build');
   const [expandedPlans, setExpandedPlans] = useState<Record<string, boolean>>({});
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  const [openRevertCardIds, setOpenRevertCardIds] = useState<Record<string, boolean>>({});
+  const [dismissedRevertIds, setDismissedRevertIds] = useState<Record<string, boolean>>({});
+  const [revertedMsgId, setRevertedMsgId] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [openMoreMenuId, setOpenMoreMenuId] = useState<string | null>(null);
   const [thinkingStep, setThinkingStep] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [imageGenOpen, setImageGenOpen] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+
+  // Unified Lightbox state (supports pending attachments, chat history images, and AI generated images)
+  const [lightboxState, setLightboxState] = useState<{
+    images: LightboxImageItem[];
+    index: number;
+  } | null>(null);
 
   const {
     attachments,
@@ -158,6 +240,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
     uploadError,
     clearUploadError,
     processFiles,
+    attachDataUrl,
     removeAttachment,
     clearAttachments,
   } = useAttachments(userId, userRole);
@@ -183,14 +266,56 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
     [projects]
   );
 
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const pendingVisualLightboxItems = useMemo<LightboxImageItem[]>(
+    () =>
+      attachments
+        .filter(
+          (a) =>
+            (a.category === 'image' || a.category === 'screenshot') &&
+            (a.assetUrl || a.previewUrl)
+        )
+        .map((a) => ({
+          id: a.id,
+          url: a.assetUrl || a.previewUrl || '',
+          name: a.name,
+          subtitle: a.category === 'screenshot' ? 'UI Screenshot' : 'Image',
+          sizeBytes: a.sizeBytes,
+          mimeType: a.mimeType,
+          isPendingAttachment: true,
+        })),
+    [attachments]
+  );
 
-  const scrollToBottom = () => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const latestAssistantMsg = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant') return messages[i];
+    }
+    return null;
+  }, [messages]);
+
+  const latestVersionedAssistantId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (
+        m.role === 'assistant' &&
+        (m.versionId || (m.modifiedFiles && m.modifiedFiles.length > 0))
+      ) {
+        return m.id;
+      }
+    }
+    return null;
+  }, [messages]);
+
+  const feedRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement>(null);
+
+  const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
+    bottomRef.current?.scrollIntoView({ behavior });
   };
 
   useEffect(() => {
-    scrollToBottom();
+    scrollToBottom('smooth');
   }, [messages.length, isGenerating, projectId]);
 
   useEffect(() => {
@@ -203,6 +328,13 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
     }, 1600);
     return () => clearInterval(timer);
   }, [isGenerating]);
+
+  const handleFeedScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distanceFromBottom > 140);
+  };
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -253,6 +385,40 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
     setExpandedPlans((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
   };
 
+  const resolveVersionForMessage = (msg: ConversationMessage): ProjectVersion | undefined => {
+    if (msg.versionId) {
+      const exact = versions.find((v) => v.id === msg.versionId);
+      if (exact) return exact;
+    }
+    if (versions.length === 0) return undefined;
+    const msgTime = new Date(msg.createdAt).getTime();
+    let best: ProjectVersion | undefined;
+    let bestDiff = Infinity;
+    for (const v of versions) {
+      const diff = Math.abs(new Date(v.createdAt).getTime() - msgTime);
+      if (diff < 30_000 && diff < bestDiff) {
+        best = v;
+        bestDiff = diff;
+      }
+    }
+    return best;
+  };
+
+  const attachRemoteOrDataUrlToComposer = async (item: LightboxImageItem, askPrompt?: string) => {
+    await attachDataUrl(item.url, item.name || 'reference.png', 'screenshot');
+    if (askPrompt && !input.trim()) {
+      setInput(askPrompt);
+    }
+    setTimeout(() => composerInputRef.current?.focus(), 60);
+  };
+
+  const getPrecedingUserPrompt = (msgIndex: number): string => {
+    for (let i = msgIndex - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') return messages[i].content;
+    }
+    return '';
+  };
+
   return (
     <div className="relative flex flex-col h-full bg-white dark:bg-[#070B14] border-r border-slate-200 dark:border-white/10">
       {/* Header */}
@@ -261,7 +427,8 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
           <span className="text-xs font-bold tracking-tight text-slate-900 dark:text-white truncate">
             Selvix Chat
           </span>
-          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/[0.07] text-slate-500 dark:text-slate-400">
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <span aria-hidden="true">· </span>
             {aiConfigured === false ? 'Key needed' : 'Multi-Agent'}
           </span>
         </div>
@@ -305,7 +472,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
         </div>
       </div>
 
-      {/* Lovable-Style Project & Chat History Drawer */}
+      {/* Project & Chat History Drawer */}
       {historyOpen && (
         <div className="absolute inset-x-0 top-11 bottom-0 z-20 bg-white dark:bg-[#070B14] flex flex-col">
           <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2 bg-slate-50/90 dark:bg-[#0B1221]">
@@ -406,14 +573,18 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
       )}
 
       {/* Messages Feed */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div
+        ref={feedRef}
+        onScroll={handleFeedScroll}
+        className="flex-1 overflow-y-auto p-4 space-y-5 relative"
+      >
         {messages.length === 0 ? (
           <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1322] p-4 space-y-2.5">
             <div className="text-xs font-bold text-slate-900 dark:text-white">
               Ask Selvix to build or refine your app
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Describe layouts, components, or features. Selvix updates targeted files while preserving your existing project.
+              Describe layouts, upload screenshots/logos, or ask Selvix to prepare custom images for your project.
             </p>
             <div className="space-y-1.5 pt-1">
               {[
@@ -435,12 +606,25 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
           messages.map((msg, idx) => {
             const isUser = msg.role === 'user';
             const planOpen = expandedPlans[msg.id] ?? true;
+            const toolsOpen = expandedTools[msg.id] ?? false;
             const isLatestAssistant =
               !isUser &&
               idx === messages.length - 1 &&
               !seededProjectRef.current.ids.has(msg.id);
 
             if (isUser) {
+              const userVisualAttachments = (msg.attachments ?? []).filter(
+                (att) => Boolean(att.assetUrl || att.previewUrl)
+              );
+              const userLightboxItems: LightboxImageItem[] = userVisualAttachments.map((att) => ({
+                id: att.id,
+                url: att.assetUrl || att.previewUrl || '',
+                name: att.name,
+                subtitle: att.category === 'screenshot' ? 'UI Screenshot' : 'Image',
+                sizeBytes: att.sizeBytes,
+                mimeType: att.mimeType,
+              }));
+
               return (
                 <div
                   key={msg.id}
@@ -448,16 +632,36 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                 >
                   {msg.attachments && msg.attachments.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
-                      {msg.attachments.map((att) =>
-                        att.previewUrl ? (
-                          <img
-                            key={att.id}
-                            src={att.previewUrl}
-                            alt={att.name}
-                            referrerPolicy="no-referrer"
-                            className="w-16 h-16 rounded-lg object-cover border border-white/25"
-                          />
-                        ) : (
+                      {msg.attachments.map((att) => {
+                        const imgSrc = att.assetUrl || att.previewUrl;
+                        if (imgSrc) {
+                          return (
+                            <button
+                              key={att.id}
+                              type="button"
+                              onClick={() => {
+                                const vIdx = userLightboxItems.findIndex((i) => i.id === att.id);
+                                setLightboxState({
+                                  images: userLightboxItems,
+                                  index: Math.max(0, vIdx),
+                                });
+                              }}
+                              className="group relative w-16 h-16 rounded-lg overflow-hidden border border-white/25 hover:border-white transition-all focus:outline-none"
+                              title="Click to preview, zoom, or annotate image"
+                            >
+                              <img
+                                src={imgSrc}
+                                alt={att.name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                              <span className="absolute inset-0 bg-slate-950/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                <Maximize2 className="w-4 h-4 text-white" />
+                              </span>
+                            </button>
+                          );
+                        }
+                        return (
                           <div
                             key={att.id}
                             className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/15 border border-white/20 text-[11px] font-medium max-w-full"
@@ -469,16 +673,38 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                             )}
                             <span className="truncate max-w-[140px]">{att.name}</span>
                           </div>
-                        )
-                      )}
+                        );
+                      })}
                     </div>
                   )}
-                  <p className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap">
+                  <p className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap select-text">
                     {msg.content}
                   </p>
                 </div>
               );
             }
+
+            const matchedVersion = resolveVersionForMessage(msg);
+            const hasVersionSnapshot = Boolean(
+              matchedVersion || msg.versionId || (msg.modifiedFiles && msg.modifiedFiles.length > 0)
+            );
+            const showRevertCard =
+              hasVersionSnapshot &&
+              !dismissedRevertIds[msg.id] &&
+              (openRevertCardIds[msg.id] ?? msg.id === latestVersionedAssistantId);
+
+            const generatedLightboxItems: LightboxImageItem[] = (msg.generatedImages ?? []).map(
+              (img) => ({
+                id: img.id,
+                url: img.url,
+                name: img.name,
+                subtitle: 'AI Generated Image',
+                prompt: img.prompt,
+                mimeType: img.mimeType,
+              })
+            );
+
+            const precedingUserPrompt = getPrecedingUserPrompt(idx);
 
             return (
               <div key={msg.id} className="space-y-2.5 text-slate-800 dark:text-slate-200">
@@ -517,8 +743,81 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                 <TypewriterMessage
                   text={msg.content}
                   animate={isLatestAssistant}
-                  onTick={scrollToBottom}
+                  onTick={() => scrollToBottom('auto')}
                 />
+
+                {/* AI Generated Image Grid inside Chat (Screenshot 2) */}
+                {msg.generatedImages && msg.generatedImages.length > 0 && (
+                  <div
+                    className={`grid gap-1.5 rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#0D1322] p-1 ${
+                      msg.generatedImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                    }`}
+                  >
+                    {msg.generatedImages.map((img, imgIdx) => (
+                      <div
+                        key={img.id}
+                        className="group relative aspect-[4/3] rounded-xl overflow-hidden bg-slate-200 dark:bg-[#080D1A]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxState({
+                              images: generatedLightboxItems,
+                              index: imgIdx,
+                            })
+                          }
+                          className="w-full h-full block focus:outline-none"
+                          title="Click to preview, zoom, download, or use image"
+                        >
+                          <img
+                            src={img.url}
+                            alt={img.prompt || img.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                          />
+                        </button>
+
+                        {/* Hover Quick Actions */}
+                        <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightboxState({
+                                images: generatedLightboxItems,
+                                index: imgIdx,
+                              })
+                            }
+                            className="w-7 h-7 rounded-lg bg-slate-950/75 hover:bg-slate-950 text-white flex items-center justify-center backdrop-blur-xs"
+                            title="Preview full image"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              attachRemoteOrDataUrlToComposer(
+                                generatedLightboxItems[imgIdx],
+                                'Use this generated image inside my app layout'
+                              )
+                            }
+                            className="w-7 h-7 rounded-lg bg-[#0B57D0]/90 hover:bg-[#0B57D0] text-white flex items-center justify-center backdrop-blur-xs"
+                            title="Attach to prompt / Use in app"
+                          >
+                            <Paperclip className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href={img.url}
+                            download={img.name}
+                            className="w-7 h-7 rounded-lg bg-slate-950/75 hover:bg-slate-950 text-white flex items-center justify-center backdrop-blur-xs"
+                            title="Download image"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {msg.modifiedFiles && msg.modifiedFiles.length > 0 && (
                   <div className="space-y-1.5 pt-1">
@@ -541,6 +840,44 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   </div>
                 )}
 
+                {/* Collapsible "Used X tools >" Summary (Screenshot 2) */}
+                {msg.toolSteps && msg.toolSteps.length > 0 && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedTools((prev) => ({ ...prev, [msg.id]: !toolsOpen }))
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+                    >
+                      <Wrench className="w-3 h-3" />
+                      <span>Used {msg.toolSteps.length} tools</span>
+                      {toolsOpen ? (
+                        <ChevronDown className="w-3 h-3" />
+                      ) : (
+                        <ChevronRight className="w-3 h-3" />
+                      )}
+                    </button>
+                    {toolsOpen && (
+                      <div className="mt-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1322] p-2.5 space-y-1.5">
+                        {msg.toolSteps.map((step, sIdx) => (
+                          <div
+                            key={sIdx}
+                            className="flex items-start justify-between gap-2 text-[11px]"
+                          >
+                            <span className="font-semibold text-slate-700 dark:text-slate-200 shrink-0">
+                              {step.tool}
+                            </span>
+                            <span className="text-slate-500 dark:text-slate-400 text-right">
+                              {step.detail}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {(typeof msg.tokensUsed === 'number' || msg.mode === 'fix' || msg.agentPipeline) && (
                   <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
                     {(msg.mode === 'fix' || msg.creditsCharged === 0) && (
@@ -560,6 +897,257 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                         {msg.agentPipeline.autoFixed ? ' · Auto-Fixed' : ' · Verified'}
                       </span>
                     )}
+                  </div>
+                )}
+
+                {/* Screenshot 1 Action Bar directly under AI reply: Revert, Thumbs Up, Thumbs Down, Copy, More (...) */}
+                <div className="relative flex items-center gap-1 pt-0.5 text-slate-500 dark:text-slate-400">
+                  {hasVersionSnapshot && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDismissedRevertIds((prev) => ({ ...prev, [msg.id]: false }));
+                        setOpenRevertCardIds((prev) => ({
+                          ...prev,
+                          [msg.id]: !showRevertCard,
+                        }));
+                      }}
+                      className={`p-1.5 rounded-lg transition-colors ${
+                        showRevertCard
+                          ? 'bg-slate-100 dark:bg-white/10 text-slate-900 dark:text-white'
+                          : 'hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                      title="Revert or preview this version"
+                      aria-label="Revert to this version"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSetMessageFeedback?.(
+                        msg.id,
+                        msg.feedback === 'up' ? undefined : 'up'
+                      )
+                    }
+                    className={`p-1.5 rounded-lg transition-colors ${
+                      msg.feedback === 'up'
+                        ? 'text-[#0B57D0] dark:text-[#60A5FA] bg-blue-500/10'
+                        : 'hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                    title="Helpful response"
+                    aria-label="Thumbs up"
+                  >
+                    <ThumbsUp className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSetMessageFeedback?.(
+                        msg.id,
+                        msg.feedback === 'down' ? undefined : 'down'
+                      )
+                    }
+                    className={`p-1.5 rounded-lg transition-colors ${
+                      msg.feedback === 'down'
+                        ? 'text-orange-600 dark:text-orange-400 bg-orange-500/10'
+                        : 'hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                    title="Response needs improvement"
+                    aria-label="Thumbs down"
+                  >
+                    <ThumbsDown className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyTextSafe(msg.content);
+                      if (ok) {
+                        setCopiedMsgId(msg.id);
+                        setTimeout(() => setCopiedMsgId(null), 1800);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white transition-colors"
+                    title="Copy response text"
+                    aria-label="Copy response text"
+                  >
+                    {copiedMsgId === msg.id ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                        <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          Copied
+                        </span>
+                      </>
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenMoreMenuId((prev) => (prev === msg.id ? null : msg.id))
+                      }
+                      className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white transition-colors"
+                      title="More message actions"
+                      aria-label="More actions"
+                    >
+                      <MoreHorizontal className="w-3.5 h-3.5" />
+                    </button>
+
+                    {openMoreMenuId === msg.id && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-20"
+                          onClick={() => setOpenMoreMenuId(null)}
+                        />
+                        <div className="absolute left-0 bottom-8 w-48 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] shadow-xl p-1 z-30 text-xs">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const md = [
+                                msg.content,
+                                msg.plan?.length
+                                  ? `\n### Plan\n${msg.plan.map((s, i) => `${i + 1}. ${s}`).join('\n')}`
+                                  : '',
+                                msg.modifiedFiles?.length
+                                  ? `\n### Modified Files\n${msg.modifiedFiles.map((f) => `- \`${f.path}\` (${f.action})`).join('\n')}`
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join('\n');
+                              await copyTextSafe(md);
+                              setCopiedMsgId(msg.id);
+                              setTimeout(() => setCopiedMsgId(null), 1800);
+                              setOpenMoreMenuId(null);
+                            }}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-slate-400" />
+                            <span>Copy as Markdown</span>
+                          </button>
+
+                          {precedingUserPrompt && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInput(precedingUserPrompt);
+                                setOpenMoreMenuId(null);
+                                composerInputRef.current?.focus();
+                              }}
+                              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                            >
+                              <Wand2 className="w-3.5 h-3.5 text-slate-400" />
+                              <span>Reuse prompt</span>
+                            </button>
+                          )}
+
+                          {precedingUserPrompt && !isGenerating && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMoreMenuId(null);
+                                onSendPrompt(precedingUserPrompt, 'build');
+                              }}
+                              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5 text-slate-400" />
+                              <span>Regenerate response</span>
+                            </button>
+                          )}
+
+                          {msg.modifiedFiles?.[0] && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectFile(msg.modifiedFiles![0].path);
+                                setOpenMoreMenuId(null);
+                              }}
+                              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center gap-2 text-slate-700 dark:text-slate-200"
+                            >
+                              <FileCode2 className="w-3.5 h-3.5 text-slate-400" />
+                              <span>Inspect code changes</span>
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {msg.feedback === 'down' && precedingUserPrompt && !isGenerating && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSendPrompt(
+                          `Improve and fix the previous result for: ${precedingUserPrompt}`,
+                          'build'
+                        )
+                      }
+                      className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-orange-300 dark:border-orange-500/40 bg-orange-50 dark:bg-orange-500/10 text-[10px] font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-100"
+                    >
+                      <RefreshCw className="w-2.5 h-2.5" />
+                      Improve
+                    </button>
+                  )}
+                </div>
+
+                {/* Screenshot 1 Inline Version Card ("Revert to this version" / "Preview version ↗") */}
+                {showRevertCard && (
+                  <div className="rounded-2xl border border-slate-200 dark:border-white/15 bg-slate-50/90 dark:bg-[#0D1322] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white">
+                        Revert to this version
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onPreviewVersion?.(matchedVersion?.id)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-[#0B57D0] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap"
+                      >
+                        <span>Preview version</span>
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      This will revert your project to how it looked on{' '}
+                      <span className="font-medium text-slate-700 dark:text-slate-300 tabular-nums">
+                        {formatVersionTimestamp(matchedVersion?.createdAt || msg.createdAt)}
+                      </span>
+                      . Recent changes after this point stay in the chat and can be reapplied anytime.
+                    </p>
+
+                    <div className="flex items-center justify-end gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDismissedRevertIds((prev) => ({ ...prev, [msg.id]: true }));
+                          setOpenRevertCardIds((prev) => ({ ...prev, [msg.id]: false }));
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#11192E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!matchedVersion && !onRestoreVersion}
+                        onClick={() => {
+                          const targetId = matchedVersion?.id || msg.versionId || versions[1]?.id;
+                          if (targetId && onRestoreVersion) {
+                            onRestoreVersion(targetId);
+                            setRevertedMsgId(msg.id);
+                            setTimeout(() => setRevertedMsgId(null), 2200);
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-xs font-semibold transition-colors disabled:opacity-40"
+                      >
+                        {revertedMsgId === msg.id ? 'Reverted!' : 'Revert'}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -611,7 +1199,43 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
         <div ref={bottomRef} />
       </div>
 
-      {/* Lovable-Style Glowing Bottom Composer with + Attachments & Drag-and-Drop */}
+      {/* Floating Scroll-to-Bottom Button (Screenshots 1 & 2) */}
+      {showScrollBottom && (
+        <div className="pointer-events-none absolute bottom-[128px] inset-x-0 flex justify-center z-10">
+          <button
+            type="button"
+            onClick={() => scrollToBottom('smooth')}
+            className="pointer-events-auto w-8 h-8 rounded-full border border-slate-200 dark:border-white/15 bg-white dark:bg-[#11192E] text-slate-700 dark:text-slate-200 shadow-lg hover:scale-105 transition-transform flex items-center justify-center"
+            title="Scroll to latest message"
+            aria-label="Scroll to latest message"
+          >
+            <ArrowDown className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Contextual Follow-Up Suggestion Chips (Screenshot 2) */}
+      {latestAssistantMsg?.suggestedFollowUps &&
+        latestAssistantMsg.suggestedFollowUps.length > 0 &&
+        !isGenerating && (
+          <div className="px-3 pt-2 pb-0.5 flex items-center gap-1.5 overflow-x-auto border-t border-slate-100 dark:border-white/5 bg-slate-50/70 dark:bg-[#05070D]">
+            {latestAssistantMsg.suggestedFollowUps.map((chip, cIdx) => (
+              <button
+                key={cIdx}
+                type="button"
+                onClick={() => {
+                  setInput(chip);
+                  composerInputRef.current?.focus();
+                }}
+                className="px-2.5 py-1 rounded-full border border-slate-200 dark:border-white/15 bg-white dark:bg-[#111521] hover:border-[#0B57D0] text-[11px] font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0 transition-colors"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        )}
+
+      {/* Glowing Bottom Composer with + Attachments, Image Studio & Drag-and-Drop */}
       <form
         onSubmit={handleSubmit}
         onDragOver={handleDragOver}
@@ -656,9 +1280,19 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
               uploadError={uploadError}
               onRemove={removeAttachment}
               onClearError={clearUploadError}
+              onPreviewImage={(attId) => {
+                const vIdx = pendingVisualLightboxItems.findIndex((i) => i.id === attId);
+                if (vIdx >= 0) {
+                  setLightboxState({
+                    images: pendingVisualLightboxItems,
+                    index: vIdx,
+                  });
+                }
+              }}
             />
 
             <textarea
+              ref={composerInputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -667,7 +1301,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
               placeholder={
                 isDraggingOver
                   ? 'Drop images, screenshots, documents, or code files here...'
-                  : 'Ask Selvix to change layout, analyze screenshots, or add features...'
+                  : 'Ask Selvix to change layout, generate images, or add features...'
               }
               className="w-full resize-none bg-transparent text-xs sm:text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
             />
@@ -677,6 +1311,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                 <AttachmentPlusButton
                   disabled={isGenerating || uploading}
                   onSelectFiles={(files, category) => processFiles(files, category)}
+                  onOpenImageGenerator={() => setImageGenOpen(true)}
                 />
 
                 <button
@@ -705,6 +1340,36 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
           </div>
         </div>
       </form>
+
+      {/* AI Image Studio Modal */}
+      <ImageGeneratorModal
+        open={imageGenOpen}
+        onClose={() => setImageGenOpen(false)}
+        onGenerated={(genPrompt, images) => {
+          if (onAppendGeneratedImages) {
+            onAppendGeneratedImages(genPrompt, images);
+          }
+        }}
+      />
+
+      {/* Unified Interactive Image Preview Lightbox (Screenshot 3 + Extras) */}
+      <ImageLightboxModal
+        open={lightboxState !== null}
+        images={lightboxState?.images ?? []}
+        initialIndex={lightboxState?.index ?? 0}
+        onClose={() => setLightboxState(null)}
+        onAttachToChat={(item) => attachRemoteOrDataUrlToComposer(item)}
+        onAskAIAboutImage={(item) =>
+          attachRemoteOrDataUrlToComposer(
+            item,
+            'Analyze this image and use it accurately inside my app UI:'
+          )
+        }
+        onSaveAnnotatedImage={(dataUrl, filename) =>
+          attachDataUrl(dataUrl, filename, 'screenshot')
+        }
+        onRemovePending={removeAttachment}
+      />
     </div>
   );
 };

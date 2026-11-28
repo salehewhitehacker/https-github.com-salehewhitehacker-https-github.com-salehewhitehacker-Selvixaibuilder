@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import path from 'path';
 import JSZip from 'jszip';
 import type { AttachmentCategory, CollaboratorRole } from '../../../shared/types/models.ts';
+import { saveMediaBuffer } from '../ai/imageStudioService.ts';
 
 export interface RawUploadFile {
   name: string;
@@ -19,6 +20,7 @@ export interface VerifiedUploadFile {
   sha256: string;
   base64Data?: string;
   extractedText?: string;
+  assetUrl?: string;
   securityNote: string;
 }
 
@@ -219,15 +221,24 @@ export async function processAndScanUpload(
       );
     }
 
+    const finalMime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    const mediaItem = saveMediaBuffer({
+      buffer,
+      mimeType: finalMime,
+      prompt: `Uploaded ${raw.category}: ${safeName}`,
+      name: safeName,
+    });
+
     const record: StoredVaultRecord = {
       id,
       userId,
       name: safeName,
       category: raw.category,
-      mimeType: ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg',
+      mimeType: finalMime,
       sizeBytes: buffer.length,
       sha256,
       base64Data: cleanBase64,
+      assetUrl: mediaItem.url,
       securityNote: 'Signature verified & safe image payload',
       expiresAt: Date.now() + VAULT_TTL_MS,
     };

@@ -202,9 +202,13 @@ export function useProjects() {
       projectId: string,
       mutations: AIFileMutation[],
       snapshotLabel?: string,
-      source: 'ai' | 'manual' = 'manual'
-    ) => {
+      source: 'ai' | 'manual' = 'manual',
+      customVersionId?: string
+    ): string | undefined => {
       const now = new Date().toISOString();
+      const createdVersionId = snapshotLabel
+        ? customVersionId || `ver-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
+        : undefined;
       setProjects((prev) =>
         prev.map((proj) => {
           if (proj.id !== projectId) return proj;
@@ -222,18 +226,19 @@ export function useProjects() {
             }
           }
 
-          const nextVersions: ProjectVersion[] = snapshotLabel
-            ? [
-                {
-                  id: `ver-${Date.now()}`,
-                  label: snapshotLabel,
-                  source,
-                  createdAt: now,
-                  files: structuredClone(nextFiles),
-                },
-                ...proj.versions,
-              ].slice(0, 20)
-            : proj.versions;
+          const nextVersions: ProjectVersion[] =
+            snapshotLabel && createdVersionId
+              ? [
+                  {
+                    id: createdVersionId,
+                    label: snapshotLabel,
+                    source,
+                    createdAt: now,
+                    files: structuredClone(nextFiles),
+                  },
+                  ...proj.versions,
+                ].slice(0, 20)
+              : proj.versions;
 
           return {
             ...proj,
@@ -243,6 +248,7 @@ export function useProjects() {
           };
         })
       );
+      return createdVersionId;
     },
     []
   );
@@ -281,6 +287,23 @@ export function useProjects() {
       })
     );
   }, []);
+
+  const updateMessageFeedback = useCallback(
+    (projectId: string, messageId: string, feedback: 'up' | 'down' | undefined) => {
+      setProjects((prev) =>
+        prev.map((proj) => {
+          if (proj.id !== projectId) return proj;
+          return {
+            ...proj,
+            messages: proj.messages.map((m) =>
+              m.id === messageId ? { ...m, feedback } : m
+            ),
+          };
+        })
+      );
+    },
+    []
+  );
 
   const restoreVersion = useCallback((projectId: string, versionId: string) => {
     const now = new Date().toISOString();
@@ -413,6 +436,7 @@ export function useProjects() {
     saveSingleFile,
     deleteSingleFile,
     appendMessages,
+    updateMessageFeedback,
     restoreVersion,
     renameProject,
     toggleStarProject,

@@ -20,7 +20,7 @@ STRICT ENGINEERING & SANDBOX RULES:
 4. Design & Quality Standards:
    - Write complete, syntactically valid TypeScript/TSX with zero placeholders ("// TODO", "...rest of code").
    - Craft clean, modern, high-contrast UIs with Tailwind CSS, responsive layouts (mobile & desktop), accessible contrast, and real interactive state (filters, forms, modals, search, tabs).
-   - Never use broken external image URLs. Use crisp Lucide icons, clean SVG illustrations, or styled gradient blocks.
+   - Never use broken external image URLs. If ATTACHED ASSET URLs or GENERATED IMAGE URLs (/api/media/generated/...) are provided in the prompt, embed those exact URLs directly in <img src="..." /> (e.g., logos, hero banners, product cards). Otherwise use crisp Lucide icons or clean SVG illustrations.
    - Keep code modular when an app has multiple sections (e.g., src/data/*, src/components/*, src/App.tsx).
    - Reply in the same language the user writes in (Swahili if they ask in Swahili, English if in English, or clear Kiswanglish if mixed).
 5. Mode Behavior:
@@ -29,8 +29,11 @@ STRICT ENGINEERING & SANDBOX RULES:
    - "fix": Analyze the provided runtime/build error, explain why it happened, and return the fixed file(s).
 6. Visual, Document & Code Reference Intelligence:
    - When the user attaches images, UI screenshots, diagrams, or website references, carefully analyze the layout structure, visual hierarchy, color palette, typography, components, navigation, and workflow shown in those images.
+   - If the user asks to place an uploaded logo or photo directly inside the website, use its provided ASSET URL (/api/media/generated/...) verbatim in <img src="..." />!
    - Summarize what you observed in the reference inside "assistantMessage" and implement or adapt the design accurately using React + Tailwind CSS.
    - When documents (PDF, DOCX, TXT) or imported source code files are attached, extract functional requirements, data schemas, copy, or component logic from them and integrate cleanly into the project.
+7. Suggested Follow-Ups:
+   - Include 2 to 3 short, actionable follow-up prompts in "suggestedFollowUps" matching the user's language (e.g. "Add dark mode toggle", "Weka fomu ya mawasiliano").
 `;
 
 export function buildUserPromptPayload(request: AIBuildRequest): string {
@@ -69,8 +72,11 @@ export function buildUserPromptPayload(request: AIBuildRequest): string {
           `--- ATTACHED ${att.category.toUpperCase()}: ${att.name} ---\n${att.extractedText}\n--- END ATTACHED ---`
         );
       } else {
+        const assetHint = att.assetUrl
+          ? ` | EMBEDDABLE ASSET URL (use in <img src="${att.assetUrl}" /> if placing this logo/photo in the UI): ${att.assetUrl}`
+          : '';
         parts.push(
-          `--- ATTACHED ${att.category.toUpperCase()}: ${att.name} (${att.mimeType}, attached visually as multimodal input) ---`
+          `--- ATTACHED ${att.category.toUpperCase()}: ${att.name} (${att.mimeType}, attached visually as multimodal input${assetHint}) ---`
         );
       }
     }

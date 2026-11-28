@@ -3,6 +3,7 @@ import type {
   AIBuildResponse,
   AttachmentCategory,
   CollaboratorRole,
+  GeneratedMediaItem,
   PreviewBundleResult,
 } from '../../shared/types/models.ts';
 
@@ -21,6 +22,7 @@ export interface UploadedVerifiedFile {
   sha256: string;
   base64Data?: string;
   extractedText?: string;
+  assetUrl?: string;
   securityNote: string;
 }
 
@@ -133,4 +135,27 @@ export async function bundleProjectForPreview(
   }
 
   return data as PreviewBundleResult;
+}
+
+export async function generateStudioImagesApi(params: {
+  prompt: string;
+  count?: number;
+  aspectRatio?: '1:1' | '16:9' | '4:3' | '3:4' | '9:16';
+  referenceImages?: Array<{ mimeType: string; base64Data: string }>;
+}): Promise<{ images: GeneratedMediaItem[]; provider: string }> {
+  const res = await fetch('/api/ai/generate-images', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      typeof data.error === 'string' && data.error
+        ? data.error
+        : `Image generation failed (${res.status}).`
+    );
+  }
+  return data as { images: GeneratedMediaItem[]; provider: string };
 }

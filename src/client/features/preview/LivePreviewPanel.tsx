@@ -142,7 +142,11 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     if (!bundleResult?.success || !bundleResult.code) return '';
     const origin = window.location.origin;
     const safeCss = (bundleResult.css ?? '').replace(/<\/style>/gi, '<\\/style>');
-    const safeCode = bundleResult.code.replace(/<\/script>/gi, '<\\/script>');
+    const resolvedCode = bundleResult.code.replace(
+      /(["'`])(\/api\/media\/generated\/[^"'`]+)\1/g,
+      (_m, q: string, p: string) => `${q}${origin}${p}${q}`
+    );
+    const safeCode = resolvedCode.replace(/<\/script>/gi, '<\\/script>');
 
     return `<!doctype html>
 <html lang="en">

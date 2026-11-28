@@ -18,6 +18,10 @@ import {
   AttachmentPreviewStrip,
 } from '../components/AttachmentControls.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import {
+  ImageLightboxModal,
+  type LightboxImageItem,
+} from '../components/ImageLightboxModal.tsx';
 import type { ProjectListFilter } from '../components/Sidebar.tsx';
 import { useAttachments } from '../hooks/useAttachments.ts';
 
@@ -73,9 +77,27 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     uploadError,
     clearUploadError,
     processFiles,
+    attachDataUrl,
     removeAttachment,
     clearAttachments,
   } = useAttachments(userId, 'owner');
+
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const visualLightboxItems: LightboxImageItem[] = useMemo(
+    () =>
+      attachments
+        .filter((a) => (a.category === 'image' || a.category === 'screenshot') && (a.assetUrl || a.previewUrl))
+        .map((a) => ({
+          id: a.id,
+          url: a.assetUrl || a.previewUrl || '',
+          name: a.name,
+          subtitle: a.category === 'screenshot' ? 'UI Screenshot' : 'Image',
+          sizeBytes: a.sizeBytes,
+          mimeType: a.mimeType,
+          isPendingAttachment: true,
+        })),
+    [attachments]
+  );
 
   // Animated typewriter placeholder when textarea is empty
   const [typedPlaceholder, setTypedPlaceholder] = useState('');
@@ -311,6 +333,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       uploadError={uploadError}
                       onRemove={removeAttachment}
                       onClearError={clearUploadError}
+                      onPreviewImage={(attId) => {
+                        const idx = visualLightboxItems.findIndex((item) => item.id === attId);
+                        if (idx >= 0) setLightboxIndex(idx);
+                      }}
                     />
 
                     <div className="relative">
@@ -548,6 +574,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </div>
         </div>
       </div>
+      <ImageLightboxModal
+        open={lightboxIndex !== null}
+        images={visualLightboxItems}
+        initialIndex={lightboxIndex ?? 0}
+        onClose={() => setLightboxIndex(null)}
+        onSaveAnnotatedImage={(dataUrl, filename) => attachDataUrl(dataUrl, filename, 'screenshot')}
+        onRemovePending={removeAttachment}
+      />
     </div>
   );
 };

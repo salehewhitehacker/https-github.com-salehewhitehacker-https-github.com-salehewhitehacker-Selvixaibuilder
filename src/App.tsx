@@ -76,6 +76,7 @@ export default function App() {
     saveSingleFile,
     deleteSingleFile,
     appendMessages,
+    updateMessageFeedback,
     restoreVersion,
     renameProject,
     toggleStarProject,
@@ -404,6 +405,7 @@ export default function App() {
             onSaveSingleFile={saveSingleFile}
             onDeleteSingleFile={deleteSingleFile}
             onAppendMessages={appendMessages}
+            onSetMessageFeedback={updateMessageFeedback}
             onRestoreVersion={restoreVersion}
             onLogAIUsage={logAIUsage}
           />

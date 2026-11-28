@@ -1,10 +1,17 @@
 import { Type } from '@google/genai';
-import type { AIBuildRequest, AIBuildResponse, AIFileMutation } from '../../../shared/types/models.ts';
+import type {
+  AIBuildRequest,
+  AIBuildResponse,
+  AIFileMutation,
+  GeneratedMediaItem,
+  ToolStepSummary,
+} from '../../../shared/types/models.ts';
 import { sanitizeVirtualPath } from '../../middleware/validateInput.ts';
 import { buildUserPromptPayload, SELVIX_BUILDER_SYSTEM_INSTRUCTION } from '../../utils/promptTemplates.ts';
 import { getEffectiveGeminiRuntimeConfig } from '../admin/platformCatalogService.ts';
 import { bundleVirtualProject } from '../preview/bundlerService.ts';
 import { createGeminiClientWithKey, MaintenanceModeError, MissingApiKeyError } from './geminiClient.ts';
+import { detectImageGenerationIntent, generateStudioImages } from './imageStudioService.ts';
 
 const BUILDER_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -21,6 +28,11 @@ const BUILDER_RESPONSE_SCHEMA = {
     projectTitle: {
       type: Type.STRING,
       description: 'Concise project title suggestion (2-4 words).',
+    },
+    suggestedFollowUps: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '2 to 3 concise follow-up action suggestions in the user language.',
     },
     files: {
       type: Type.ARRAY,
@@ -52,6 +64,7 @@ interface ParsedAIOutput {
   assistantMessage?: string;
   plan?: string[];
   projectTitle?: string;
+  suggestedFollowUps?: string[];
   files?: Array<{ path: string; action: string; content: string }>;
 }
 
@@ -234,6 +247,43 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
   let totalTokens = 0;
   let architectPlanNote = '';
   let usedCoderModel = tierGeminiModel;
+  const toolSteps: ToolStepSummary[] = [];
+  let generatedImages: GeneratedMediaItem[] = [];
+  let imageWarningNote = '';
+
+  // STAGE 0 (Optional): AI Image Studio when user asks to prepare/generate images
+  const imgIntent = request.mode !== 'fix' ? detectImageGenerationIntent(request.prompt) : { wantsImages: false, count: 0, aspectRatio: '1:1' as const };
+  if (imgIntent.wantsImages) {
+    try {
+      const refImgs = (request.attachments ?? [])
+        .filter((a) => Boolean(a.base64Data) && a.mimeType.startsWith('image/'))
+        .slice(0, 3)
+        .map((a) => ({ mimeType: a.mimeType, base64Data: a.base64Data! }));
+
+      const studioResult = await generateStudioImages({
+        prompt: request.prompt,
+        count: imgIntent.count,
+        aspectRatio: imgIntent.aspectRatio,
+        referenceImages: refImgs.length > 0 ? refImgs : undefined,
+      });
+      generatedImages = studioResult.images;
+      toolSteps.push({
+        tool: 'Image Studio',
+        detail: `Generated ${generatedImages.length} visual asset(s) via ${studioResult.provider}`,
+        status: 'done',
+      });
+    } catch (imgErr) {
+      imageWarningNote =
+        imgErr instanceof Error
+          ? imgErr.message
+          : 'Image generation model requires a billing-enabled Gemini or OpenRouter key in Admin Panel.';
+      toolSteps.push({
+        tool: 'Image Studio',
+        detail: imageWarningNote,
+        status: 'skipped',
+      });
+    }
+  }
 
   // STAGE 1: ARCHITECT (Gemini) — Understands Swahili/English/Swanglish & Multimodal References
   if (cfg.multiAgentEnabled && geminiClient && request.mode === 'build' && !request.selectedElement) {
@@ -253,14 +303,27 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
       totalPromptTokens += archResponse.usageMetadata?.promptTokenCount ?? 0;
       totalCompletionTokens += archResponse.usageMetadata?.candidatesTokenCount ?? 0;
       totalTokens += archResponse.usageMetadata?.totalTokenCount ?? 0;
+      toolSteps.push({
+        tool: 'Architect',
+        detail: `Analyzed requirements with ${architectModel}`,
+        status: 'done',
+      });
     } catch {
       architectPlanNote = '';
     }
   }
 
-  const enrichedPromptPayload = architectPlanNote
-    ? `${promptPayload}\n\nARCHITECT SPECIFICATION (Agent 1):\n${architectPlanNote}`
-    : promptPayload;
+  const generatedMediaHint =
+    generatedImages.length > 0
+      ? `\n\nGENERATED IMAGE ASSETS READY TO EMBED IN <img src="..." />:\n${generatedImages
+          .map((img, i) => `${i + 1}. URL: ${img.url} | Description: ${img.prompt}`)
+          .join('\n')}`
+      : '';
+
+  const enrichedPromptPayload =
+    (architectPlanNote
+      ? `${promptPayload}\n\nARCHITECT SPECIFICATION (Agent 1):\n${architectPlanNote}`
+      : promptPayload) + generatedMediaHint;
 
   // STAGE 2: CODER — Routes to OpenRouter / DeepSeek / Groq if configured & appropriate, otherwise Gemini
   let parsed: ParsedAIOutput | null = null;
@@ -405,15 +468,47 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
     }
   }
 
+  toolSteps.push({
+    tool: 'Coder',
+    detail: `Generated ${sanitizedFiles.length} file update(s) via ${usedCoderModel}`,
+    status: 'done',
+  });
+
+  if (autoFixed) {
+    toolSteps.push({
+      tool: 'Auto-Debugger',
+      detail: `Verified & repaired build cleanly with ${debuggerModel}`,
+      status: 'done',
+    });
+  } else if (sanitizedFiles.length > 0) {
+    toolSteps.push({
+      tool: 'Auto-Debugger',
+      detail: 'Compiled sandbox preview with 0 errors',
+      status: 'done',
+    });
+  }
+
   // Zero-Cost Bug Fixing: fixing errors NEVER consumes user credits!
   const creditsCharged =
     request.mode === 'fix' ? 0 : Math.max(1, Math.ceil(totalTokens / 1000));
 
+  const baseMessage =
+    typeof parsed.assistantMessage === 'string' && parsed.assistantMessage.trim()
+      ? parsed.assistantMessage.trim()
+      : 'Generated application updates.';
+
+  const finalMessage = imageWarningNote
+    ? `${baseMessage}\n\n(Note on AI image generation: ${imageWarningNote})`
+    : baseMessage;
+
+  const suggestedFollowUps = Array.isArray(parsed.suggestedFollowUps)
+    ? parsed.suggestedFollowUps
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .slice(0, 3)
+    : undefined;
+
   return {
-    assistantMessage:
-      typeof parsed.assistantMessage === 'string' && parsed.assistantMessage.trim()
-        ? parsed.assistantMessage.trim()
-        : 'Generated application updates.',
+    assistantMessage: finalMessage,
     plan: Array.isArray(parsed.plan)
       ? parsed.plan.filter((step): step is string => typeof step === 'string' && step.trim().length > 0)
       : [],
@@ -422,6 +517,9 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
         ? parsed.projectTitle.trim().slice(0, 60)
         : undefined,
     files: sanitizedFiles,
+    generatedImages: generatedImages.length > 0 ? generatedImages : undefined,
+    suggestedFollowUps,
+    toolSteps,
     creditsCharged,
     agentPipeline: {
       architectModel,

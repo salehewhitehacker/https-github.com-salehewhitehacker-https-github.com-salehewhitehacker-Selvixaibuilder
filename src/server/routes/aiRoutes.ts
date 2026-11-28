@@ -3,6 +3,7 @@ import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import { validateAIBuildRequest } from '../middleware/validateInput.ts';
 import { runAIBuilder } from '../services/ai/builderEngine.ts';
 import { MaintenanceModeError, MissingApiKeyError } from '../services/ai/geminiClient.ts';
+import { generateStudioImages } from '../services/ai/imageStudioService.ts';
 import { qualifyAndRewardReferral } from '../services/admin/referralService.ts';
 import type { AIBuildRequest } from '../../shared/types/models.ts';
 
@@ -57,6 +58,50 @@ aiRouter.post('/generate', aiRateLimiter, validateAIBuildRequest, async (req, re
     res.status(500).json({
       error: apiErr.message || 'Failed to generate application code. Please try again.',
       code: 'AI_GENERATION_FAILED',
+    });
+  }
+});
+
+aiRouter.post('/generate-images', aiRateLimiter, async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as {
+      prompt?: string;
+      count?: number;
+      aspectRatio?: '1:1' | '16:9' | '4:3' | '3:4' | '9:16';
+      referenceImages?: Array<{ mimeType: string; base64Data: string }>;
+    };
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt) {
+      res.status(400).json({ error: 'Please describe the image(s) you want Selvix AI to generate.' });
+      return;
+    }
+
+    const result = await generateStudioImages({
+      prompt: prompt.slice(0, 1500),
+      count: typeof body.count === 'number' ? body.count : 4,
+      aspectRatio: body.aspectRatio || '1:1',
+      referenceImages: Array.isArray(body.referenceImages) ? body.referenceImages.slice(0, 3) : undefined,
+    });
+
+    res.json(result);
+  } catch (err: unknown) {
+    const apiErr = err as { status?: number; message?: string };
+    const status = apiErr.status;
+    if (status === 403 || status === 400) {
+      res.status(status).json({
+        error:
+          'Image generation requires a billing-enabled Gemini API key or an OpenRouter API key configured in Admin Panel -> Multi-Agent AI & Keys.',
+      });
+      return;
+    }
+    if (status === 429) {
+      res.status(429).json({
+        error: 'Image generation quota reached. Please try again shortly or upgrade your key in Admin Panel.',
+      });
+      return;
+    }
+    res.status(500).json({
+      error: apiErr.message || 'Failed to generate AI images.',
     });
   }
 });

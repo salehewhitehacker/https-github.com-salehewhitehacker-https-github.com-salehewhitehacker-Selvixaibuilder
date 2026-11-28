@@ -169,6 +169,24 @@ export async function exportProjectForCPanel(
   const vendorRes = await fetch('/api/preview/vendor.js');
   const vendorJs = vendorRes.ok ? await vendorRes.text() : '';
 
+  let appJs = bundleData.code;
+  const mediaMatches = Array.from(
+    new Set(appJs.match(/\/api\/media\/generated\/[a-zA-Z0-9._-]+/g) || [])
+  );
+  for (const mediaPath of mediaMatches) {
+    try {
+      const mRes = await fetch(mediaPath);
+      if (mRes.ok) {
+        const mediaBuf = await mRes.arrayBuffer();
+        const fileName = mediaPath.split('/').pop() || 'asset.png';
+        zip.file(`assets/media/${fileName}`, mediaBuf);
+        appJs = appJs.split(mediaPath).join(`./assets/media/${fileName}`);
+      }
+    } catch {
+      // Keep original path if unreachable
+    }
+  }
+
   const safeCss = (bundleData.css || '').replace(/<\/style>/gi, '<\\/style>');
   const watermarkBlock = includeWatermark
     ? `\n    <a href="https://builder.selvixtech.online" target="_blank" rel="noopener noreferrer" style="position:fixed;right:14px;bottom:14px;z-index:99999;display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;background:rgba(6,20,46,0.92);color:#fff;font-family:Inter,system-ui,sans-serif;font-size:11px;font-weight:700;text-decoration:none;border:1px solid rgba(255,149,0,0.45);box-shadow:0 8px 24px rgba(6,20,46,0.28);"><span style="color:#FF9500;">&#9889;</span><span>Built with Selvix AI</span></a>`
@@ -196,7 +214,7 @@ export async function exportProjectForCPanel(
   );
 
   zip.file('assets/vendor.js', vendorJs);
-  zip.file('assets/app.js', bundleData.code);
+  zip.file('assets/app.js', appJs);
 
   zip.file(
     'api/contact.php',

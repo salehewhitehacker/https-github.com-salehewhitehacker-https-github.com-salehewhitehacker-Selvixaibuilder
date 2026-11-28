@@ -24,6 +24,7 @@ import type {
   AIUsageRecord,
   CollaboratorRole,
   ConversationMessage,
+  GeneratedMediaItem,
   LinkAccessPermission,
   Project,
   ProjectCollaborator,
@@ -77,11 +78,17 @@ interface BuilderWorkspacePageProps {
     projectId: string,
     mutations: Array<{ path: string; action: 'create' | 'update' | 'delete'; content: string }>,
     snapshotLabel?: string,
-    source?: 'ai' | 'manual'
-  ) => void;
+    source?: 'ai' | 'manual',
+    customVersionId?: string
+  ) => string | undefined;
   onSaveSingleFile: (projectId: string, path: string, content: string, createSnapshot?: boolean) => void;
   onDeleteSingleFile: (projectId: string, path: string) => void;
   onAppendMessages: (projectId: string, msgs: ConversationMessage[]) => void;
+  onSetMessageFeedback: (
+    projectId: string,
+    messageId: string,
+    feedback: 'up' | 'down' | undefined
+  ) => void;
   onRestoreVersion: (projectId: string, versionId: string) => void;
   onLogAIUsage: (record: Omit<AIUsageRecord, 'id' | 'userId' | 'createdAt'>) => void;
 }
@@ -107,6 +114,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   onSaveSingleFile,
   onDeleteSingleFile,
   onAppendMessages,
+  onSetMessageFeedback,
   onRestoreVersion,
   onLogAIUsage,
 }) => {
@@ -212,6 +220,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                     mimeType: att.mimeType,
                     base64Data: att.base64Data,
                     extractedText: att.extractedText,
+                    assetUrl: att.assetUrl,
                   }))
                 : undefined,
           },
@@ -225,11 +234,13 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           onRenameProject(project.id, result.projectTitle);
         }
 
+        let createdVersionId: string | undefined;
+        const snapshotLabel = `AI ${mode}: ${promptText.slice(0, 36)}`;
         if (result.files.length > 0) {
-          onUpdateFiles(
+          createdVersionId = onUpdateFiles(
             project.id,
             result.files,
-            `AI ${mode}: ${promptText.slice(0, 36)}`,
+            snapshotLabel,
             'ai'
           );
           const firstUpdated = result.files.find((f) => f.action !== 'delete');
@@ -250,6 +261,11 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           mode,
           plan: result.plan,
           modifiedFiles: result.files.map((f) => ({ path: f.path, action: f.action })),
+          generatedImages: result.generatedImages,
+          suggestedFollowUps: result.suggestedFollowUps,
+          toolSteps: result.toolSteps,
+          versionId: createdVersionId,
+          versionLabel: createdVersionId ? snapshotLabel : undefined,
           tokensUsed: result.usage.totalTokens,
           creditsCharged: effectiveCreditsUsed,
           agentPipeline: result.agentPipeline,
@@ -623,6 +639,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             userRole={currentUserRole}
             projects={projects}
             messages={project.messages}
+            versions={project.versions}
             isGenerating={isGenerating}
             errorMessage={aiError}
             aiConfigured={aiConfigured}
@@ -633,6 +650,44 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             onSelectFile={(path) => {
               setActiveFilePath(path);
               if (viewMode === 'preview') setViewMode('split');
+            }}
+            onRestoreVersion={(verId) => onRestoreVersion(project.id, verId)}
+            onPreviewVersion={(verId) => {
+              if (verId) onRestoreVersion(project.id, verId);
+              setViewMode('preview');
+              setMobileTab('preview');
+            }}
+            onSetMessageFeedback={(msgId, fb) => onSetMessageFeedback(project.id, msgId, fb)}
+            onAppendGeneratedImages={(promptText: string, images: GeneratedMediaItem[]) => {
+              const now = new Date().toISOString();
+              onAppendMessages(project.id, [
+                {
+                  id: `msg-u-img-${Date.now()}`,
+                  role: 'user',
+                  content: promptText,
+                  mode: 'build',
+                  createdAt: now,
+                },
+                {
+                  id: `msg-a-img-${Date.now() + 1}`,
+                  role: 'assistant',
+                  content: `Nimeandaa picha ${images.length} kulingana na maelezo yako. Bonyeza picha yoyote kuiona kwa ukubwa (preview/zoom), au chagua "Use in App" kuiweka kwenye website yako.`,
+                  mode: 'build',
+                  generatedImages: images,
+                  toolSteps: [
+                    {
+                      tool: 'Image Studio',
+                      detail: `Generated ${images.length} visual asset(s)`,
+                      status: 'done',
+                    },
+                  ],
+                  suggestedFollowUps: [
+                    'Weka picha hizi kwenye Hero na Gallery ya app yangu',
+                    'Tengeneza picha nyingine za mtindo huu',
+                  ],
+                  createdAt: now,
+                },
+              ]);
             }}
             onSwitchProject={onSwitchProject}
             onNewChatProject={onNewProject}

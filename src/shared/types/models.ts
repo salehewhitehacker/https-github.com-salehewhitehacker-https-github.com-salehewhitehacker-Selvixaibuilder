@@ -70,8 +70,25 @@ export interface PromptAttachment {
   base64Data?: string;
   extractedText?: string;
   previewUrl?: string;
+  assetUrl?: string;
   scanStatus: 'scanning' | 'verified' | 'error';
   securityNote?: string;
+}
+
+export interface GeneratedMediaItem {
+  id: string;
+  url: string;
+  prompt: string;
+  name: string;
+  mimeType: string;
+  aspectRatio?: '1:1' | '16:9' | '4:3' | '3:4' | '9:16';
+  createdAt: string;
+}
+
+export interface ToolStepSummary {
+  tool: string;
+  detail: string;
+  status: 'done' | 'skipped';
 }
 
 export interface ConversationMessage {
@@ -80,11 +97,17 @@ export interface ConversationMessage {
   content: string;
   mode?: 'build' | 'plan' | 'fix';
   attachments?: PromptAttachment[];
+  generatedImages?: GeneratedMediaItem[];
   plan?: string[];
   modifiedFiles?: Array<{
     path: string;
     action: 'create' | 'update' | 'delete';
   }>;
+  versionId?: string;
+  versionLabel?: string;
+  feedback?: 'up' | 'down';
+  suggestedFollowUps?: string[];
+  toolSteps?: ToolStepSummary[];
   errorDetail?: string;
   tokensUsed?: number;
   creditsCharged?: number;
@@ -159,6 +182,7 @@ export interface AIBuildAttachmentInput {
   mimeType: string;
   base64Data?: string;
   extractedText?: string;
+  assetUrl?: string;
 }
 
 export interface AIBuildRequest {
@@ -185,6 +209,9 @@ export interface AIBuildResponse {
   plan: string[];
   projectTitle?: string;
   files: AIFileMutation[];
+  generatedImages?: GeneratedMediaItem[];
+  suggestedFollowUps?: string[];
+  toolSteps?: ToolStepSummary[];
   creditsCharged?: number;
   agentPipeline?: {
     architectModel: string;

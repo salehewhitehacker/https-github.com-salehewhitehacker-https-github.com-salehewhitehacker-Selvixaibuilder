@@ -8,6 +8,7 @@ import { adminRouter } from './src/server/routes/adminRoutes.ts';
 import { aiRouter } from './src/server/routes/aiRoutes.ts';
 import { analyticsRouter } from './src/server/routes/analyticsRoutes.ts';
 import { deploymentRouter, publicAppRouter } from './src/server/routes/deploymentRoutes.ts';
+import { mediaRouter } from './src/server/routes/mediaRoutes.ts';
 import { paymentRouter } from './src/server/routes/paymentRoutes.ts';
 import { previewRouter } from './src/server/routes/previewRoutes.ts';
 import { publicCatalogRouter } from './src/server/routes/publicCatalogRoutes.ts';
@@ -46,6 +47,7 @@ async function startServer() {
   app.use('/api/preview', previewRouter);
   app.use('/api/analytics', analyticsRouter);
   app.use('/api/deployments', express.json({ limit: '12mb' }), deploymentRouter);
+  app.use('/api/media', mediaRouter);
   app.use('/api/payments', paymentRouter);
   app.use('/api/referrals', referralRouter);
   app.use('/app', publicAppRouter);

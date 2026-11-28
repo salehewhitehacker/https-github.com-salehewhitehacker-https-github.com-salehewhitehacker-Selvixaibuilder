@@ -6,8 +6,10 @@ import {
   FileCode2,
   FileText,
   Image as ImageIcon,
+  ImagePlus,
   Layers,
   Loader2,
+  Maximize2,
   Plus,
   ShieldCheck,
   X,
@@ -18,12 +20,14 @@ interface AttachmentPlusButtonProps {
   disabled?: boolean;
   onSelectFiles: (files: FileList, category: AttachmentCategory) => void;
   onOpenTemplates?: () => void;
+  onOpenImageGenerator?: () => void;
 }
 
 export const AttachmentPlusButton: React.FC<AttachmentPlusButtonProps> = ({
   disabled = false,
   onSelectFiles,
   onOpenTemplates,
+  onOpenImageGenerator,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -178,6 +182,29 @@ export const AttachmentPlusButton: React.FC<AttachmentPlusButtonProps> = ({
                 </div>
               </button>
 
+              {onOpenImageGenerator && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenImageGenerator();
+                  }}
+                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors text-left"
+                >
+                  <div className="w-7 h-7 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0 mt-0.5">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Generate AI Images
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Create 1–4 photos, logos &amp; banners
+                    </div>
+                  </div>
+                </button>
+              )}
+
               {onOpenTemplates && (
                 <div className="pt-1 mt-1 border-t border-slate-100 dark:border-white/10">
                   <button
@@ -208,6 +235,7 @@ interface AttachmentPreviewStripProps {
   uploadError: string | null;
   onRemove: (id: string) => void;
   onClearError: () => void;
+  onPreviewImage?: (attachmentId: string) => void;
 }
 
 export const AttachmentPreviewStrip: React.FC<AttachmentPreviewStripProps> = ({
@@ -217,6 +245,7 @@ export const AttachmentPreviewStrip: React.FC<AttachmentPreviewStripProps> = ({
   uploadError,
   onRemove,
   onClearError,
+  onPreviewImage,
 }) => {
   if (attachments.length === 0 && !uploading && !uploadError) return null;
 
@@ -265,22 +294,33 @@ export const AttachmentPreviewStrip: React.FC<AttachmentPreviewStripProps> = ({
           {attachments.map((att) => {
             const isVisual =
               (att.category === 'image' || att.category === 'screenshot') &&
-              att.previewUrl;
+              (att.assetUrl || att.previewUrl);
+            const imgSrc = att.assetUrl || att.previewUrl;
 
             return (
               <div
                 key={att.id}
                 className="relative group flex items-center gap-2 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#0A101E] pr-7 pl-1.5 py-1.5 max-w-[210px]"
               >
-                {isVisual ? (
-                  <img
-                    src={att.previewUrl}
-                    alt={att.name}
-                    referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-white/10 shrink-0"
-                  />
+                {isVisual && imgSrc ? (
+                  <button
+                    type="button"
+                    onClick={() => onPreviewImage?.(att.id)}
+                    className="relative w-10 h-10 rounded-lg overflow-hidden border border-slate-200 dark:border-white/10 shrink-0 group/thumb focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]"
+                    title="Click to preview, zoom, or annotate image"
+                  >
+                    <img
+                      src={imgSrc}
+                      alt={att.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute inset-0 bg-slate-950/45 opacity-0 group-hover/thumb:opacity-100 transition-opacity flex items-center justify-center text-white">
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    </span>
+                  </button>
                 ) : (
-                  <div className="w-9 h-9 rounded-lg bg-white dark:bg-[#111A2E] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-lg bg-white dark:bg-[#111A2E] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
                     {att.category === 'code' ? (
                       <FileCode2 className="w-4 h-4 text-emerald-500" />
                     ) : (
