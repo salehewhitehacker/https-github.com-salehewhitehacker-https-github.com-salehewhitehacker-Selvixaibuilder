@@ -101,7 +101,7 @@ export default function App() {
   } | null>(null);
 
   // Live catalog from Cloud SQL PostgreSQL (templates & pricing plans)
-  const [templatesCatalog, setTemplatesCatalog] = useState<PlatformTemplateSummary[]>([]);
+  const [templatesCatalog, setTemplatesCatalog] = useState<PlatformTemplateSummary[] | null>(null);
   const [plansCatalog, setPlansCatalog] = useState<PlanConfigDTO[]>([]);
   const [referralOffer, setReferralOffer] = useState<ReferralSettingsDTO>({
     enabled: true,
@@ -505,6 +505,7 @@ export default function App() {
       <SearchModal
         open={searchOpen}
         projects={projects}
+        templatesCatalog={templatesCatalog}
         onSelectProject={handleOpenProject}
         onSelectTemplate={handleUseTemplate}
         onClose={() => setSearchOpen(false)}

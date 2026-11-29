@@ -5,7 +5,7 @@ import {
   Layers,
   Star,
 } from 'lucide-react';
-import { STARTER_TEMPLATES } from '../../shared/templates/starterTemplates.ts';
+import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
 import type {
   AppRoute,
   PlatformTemplateSummary,
@@ -29,7 +29,7 @@ interface DashboardPageProps {
   userId: string;
   userName: string;
   projects: Project[];
-  templatesCatalog?: PlatformTemplateSummary[];
+  templatesCatalog?: PlatformTemplateSummary[] | null;
   onStartFromPrompt: (
     prompt: string,
     mode: 'build' | 'plan',
@@ -137,23 +137,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     .slice(0, 3);
 
-  const mergedTemplates = useMemo(() => {
-    const byId = new Map((templatesCatalog ?? []).map((item) => [item.id, item]));
-    return STARTER_TEMPLATES.map((tpl) => {
-      const override = byId.get(tpl.id);
-      if (!override) return { ...tpl, isActive: true };
-      return {
-        ...tpl,
-        name: override.name || tpl.name,
-        category: override.category || tpl.category,
-        tagline: override.tagline || tpl.tagline,
-        description: override.description || tpl.description,
-        targetUseCase: override.targetUseCase || tpl.targetUseCase,
-        previewImage: override.previewImage || tpl.previewImage,
-        isActive: override.isActive,
-      };
-    }).filter((tpl) => tpl.isActive !== false);
-  }, [templatesCatalog]);
+  const mergedTemplates = useMemo(
+    () => resolveCatalogTemplates(templatesCatalog),
+    [templatesCatalog]
+  );
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -535,39 +522,45 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           </button>
                         );
                       })
-                    : mergedTemplates.map((tpl) => (
-                        <button
-                          key={tpl.id}
-                          onClick={() => onUseTemplate(tpl)}
-                          className="group text-left rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] hover:border-orange-500/60 overflow-hidden transition-colors flex flex-col"
-                        >
-                          <div className="aspect-video w-full bg-gradient-to-br from-slate-200 to-slate-100 dark:from-[#0D1322] dark:to-[#13295E] overflow-hidden border-b border-slate-200 dark:border-white/10">
-                            {tpl.previewImage ? (
-                              <img
-                                src={tpl.previewImage}
-                                alt={`${tpl.name} template preview`}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-xs font-semibold text-slate-500">
+                    : mergedTemplates.length === 0 ? (
+                        <div className="col-span-full py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                          No templates published right now. Ask Selvix AI above to build any custom app from scratch.
+                        </div>
+                      ) : (
+                        mergedTemplates.map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            onClick={() => onUseTemplate(tpl)}
+                            className="group text-left rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] hover:border-orange-500/60 overflow-hidden transition-colors flex flex-col"
+                          >
+                            <div className="aspect-video w-full bg-gradient-to-br from-slate-200 to-slate-100 dark:from-[#0D1322] dark:to-[#13295E] overflow-hidden border-b border-slate-200 dark:border-white/10">
+                              {tpl.previewImage ? (
+                                <img
+                                  src={tpl.previewImage}
+                                  alt={`${tpl.name} template preview`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-xs font-semibold text-slate-500">
+                                  {tpl.name}
+                                </div>
+                              )}
+                            </div>
+                            <div className="p-3 space-y-1">
+                              <div className="text-[10px] font-semibold text-orange-600 dark:text-orange-400">
+                                {tpl.category}
+                              </div>
+                              <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                                 {tpl.name}
                               </div>
-                            )}
-                          </div>
-                          <div className="p-3 space-y-1">
-                            <div className="text-[10px] font-semibold text-orange-600 dark:text-orange-400">
-                              {tpl.category}
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                                {tpl.tagline}
+                              </div>
                             </div>
-                            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                              {tpl.name}
-                            </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
-                              {tpl.tagline}
-                            </div>
-                          </div>
-                        </button>
-                      ))}
+                          </button>
+                        ))
+                      )}
                 </div>
               )}
             </div>

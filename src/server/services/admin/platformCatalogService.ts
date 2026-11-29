@@ -8,6 +8,7 @@ import {
   users,
 } from '../../../db/schema.ts';
 import { STARTER_TEMPLATES } from '../../../shared/templates/starterTemplates.ts';
+import { buildCustomTemplateFiles } from '../../../shared/templates/templateResolver.ts';
 import type {
   AIConfigSummary,
   IntegrationConfigSummary,
@@ -142,21 +143,26 @@ let catalogSeeded = false;
 export async function ensurePlatformCatalogSeeded(): Promise<void> {
   if (catalogSeeded) return;
   await withRlsContext('system', 'system_auth', async (tx) => {
-    for (const tpl of STARTER_TEMPLATES) {
-      await tx
-        .insert(platformTemplates)
-        .values({
-          id: tpl.id,
-          name: tpl.name,
-          category: tpl.category,
-          tagline: tpl.tagline,
-          description: tpl.description,
-          targetUseCase: tpl.targetUseCase,
-          previewImage: tpl.previewImage ?? '',
-          isActive: true,
-          updatedBy: 'system',
-        })
-        .onConflictDoNothing({ target: platformTemplates.id });
+    // Only seed starter templates on initial empty database boot so admin deletions persist cleanly
+    const existingPlans = await tx.select({ id: planConfigs.id }).from(planConfigs).limit(1);
+    if (existingPlans.length === 0) {
+      for (const tpl of STARTER_TEMPLATES) {
+        await tx
+          .insert(platformTemplates)
+          .values({
+            id: tpl.id,
+            name: tpl.name,
+            category: tpl.category,
+            tagline: tpl.tagline,
+            description: tpl.description,
+            targetUseCase: tpl.targetUseCase,
+            previewImage: tpl.previewImage ?? '',
+            filesJson: tpl.files,
+            isActive: true,
+            updatedBy: 'system',
+          })
+          .onConflictDoNothing({ target: platformTemplates.id });
+      }
     }
 
     for (const plan of DEFAULT_PLAN_SEEDS) {
@@ -216,28 +222,91 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
   catalogSeeded = true;
 }
 
+export async function restoreDefaultTemplates(
+  actorUid: string,
+  actorRole: string
+): Promise<{ templates: PlatformTemplateSummary[]; restoredCount: number }> {
+  await ensurePlatformCatalogSeeded();
+  return withRlsContext(actorUid, actorRole, async (tx) => {
+    let restoredCount = 0;
+    for (const tpl of STARTER_TEMPLATES) {
+      const inserted = await tx
+        .insert(platformTemplates)
+        .values({
+          id: tpl.id,
+          name: tpl.name,
+          category: tpl.category,
+          tagline: tpl.tagline,
+          description: tpl.description,
+          targetUseCase: tpl.targetUseCase,
+          previewImage: tpl.previewImage ?? '',
+          filesJson: tpl.files,
+          isActive: true,
+          updatedBy: actorUid,
+          updatedAt: new Date(),
+        })
+        .onConflictDoNothing({ target: platformTemplates.id })
+        .returning({ id: platformTemplates.id });
+      if (inserted.length > 0) restoredCount += 1;
+    }
+
+    const rows = await tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name));
+    return {
+      restoredCount,
+      templates: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        category: row.category,
+        tagline: row.tagline,
+        description: row.description,
+        targetUseCase: row.targetUseCase,
+        previewImage: row.previewImage,
+        filesCount: row.filesJson ? Object.keys(row.filesJson).length : 2,
+        isActive: row.isActive,
+        updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+      })),
+    };
+  });
+}
+
 export async function getPublicCatalog(): Promise<{
   templates: PlatformTemplateSummary[];
   plans: PlanConfigDTO[];
 }> {
   await ensurePlatformCatalogSeeded();
+  const starterById = new Map(STARTER_TEMPLATES.map((t) => [t.id, t]));
   return withRlsContext('public', 'public', async (tx) => {
     const [tplRows, planRows] = await Promise.all([
       tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name)),
       tx.select().from(planConfigs),
     ]);
 
-    const templates: PlatformTemplateSummary[] = tplRows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      category: row.category,
-      tagline: row.tagline,
-      description: row.description,
-      targetUseCase: row.targetUseCase,
-      previewImage: row.previewImage,
-      isActive: row.isActive,
-      updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
-    }));
+    const templates: PlatformTemplateSummary[] = tplRows.map((row) => {
+      const starter = starterById.get(row.id);
+      const files =
+        row.filesJson && Object.keys(row.filesJson).length > 0
+          ? row.filesJson
+          : starter?.files ??
+            buildCustomTemplateFiles({
+              name: row.name,
+              category: row.category,
+              tagline: row.tagline,
+              description: row.description,
+            });
+      return {
+        id: row.id,
+        name: row.name,
+        category: row.category,
+        tagline: row.tagline,
+        description: row.description,
+        targetUseCase: row.targetUseCase,
+        previewImage: row.previewImage,
+        files,
+        filesCount: Object.keys(files).length,
+        isActive: row.isActive,
+        updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+      };
+    });
 
     const order = ['Free', 'Pay-As-You-Go', 'Pro', 'Business', 'White-Label', 'Enterprise'];
     const plans: PlanConfigDTO[] = planRows

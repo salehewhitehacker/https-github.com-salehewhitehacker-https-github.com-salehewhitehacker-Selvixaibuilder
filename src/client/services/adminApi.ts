@@ -296,6 +296,33 @@ export async function fetchAdminTemplates(token: string): Promise<PlatformTempla
   return data.templates;
 }
 
+export async function createAdminTemplate(
+  token: string,
+  payload: {
+    name: string;
+    category: string;
+    tagline?: string;
+    description?: string;
+    targetUseCase?: string;
+    previewImage?: string;
+    isActive?: boolean;
+    starterPresetId?: string;
+    appCode?: string;
+  }
+): Promise<PlatformTemplateSummary> {
+  const res = await fetch('/api/admin/templates', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to create template.');
+  return data.template;
+}
+
 export async function updateAdminTemplate(
   token: string,
   id: string,
@@ -312,6 +339,44 @@ export async function updateAdminTemplate(
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to update template.');
   return data.template;
+}
+
+export async function deleteAdminTemplate(token: string, id: string): Promise<void> {
+  const res = await fetch(`/api/admin/templates/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete template.');
+}
+
+export async function deleteAllAdminTemplates(
+  token: string,
+  ids?: string[]
+): Promise<{ deletedCount: number }> {
+  const res = await fetch('/api/admin/templates', {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(ids && ids.length > 0 ? { ids } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete templates.');
+  return { deletedCount: typeof data.deletedCount === 'number' ? data.deletedCount : 0 };
+}
+
+export async function restoreDefaultAdminTemplates(
+  token: string
+): Promise<{ templates: PlatformTemplateSummary[]; restoredCount: number }> {
+  const res = await fetch('/api/admin/templates/restore-defaults', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to restore default templates.');
+  return data;
 }
 
 export async function fetchAdminPlans(token: string): Promise<PlanConfigDTO[]> {

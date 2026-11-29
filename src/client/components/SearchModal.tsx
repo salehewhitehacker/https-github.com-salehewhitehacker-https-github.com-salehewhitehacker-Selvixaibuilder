@@ -1,11 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FolderKanban, LayoutTemplate, Search, X } from 'lucide-react';
-import { STARTER_TEMPLATES } from '../../shared/templates/starterTemplates.ts';
-import type { Project, TemplateDefinition } from '../../shared/types/models.ts';
+import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
+import type {
+  PlatformTemplateSummary,
+  Project,
+  TemplateDefinition,
+} from '../../shared/types/models.ts';
 
 interface SearchModalProps {
   open: boolean;
   projects: Project[];
+  templatesCatalog?: PlatformTemplateSummary[] | null;
   onSelectProject: (projectId: string) => void;
   onSelectTemplate: (template: TemplateDefinition) => void;
   onClose: () => void;
@@ -14,6 +19,7 @@ interface SearchModalProps {
 export const SearchModal: React.FC<SearchModalProps> = ({
   open,
   projects,
+  templatesCatalog,
   onSelectProject,
   onSelectTemplate,
   onClose,
@@ -44,16 +50,21 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       .slice(0, 6);
   }, [projects, query]);
 
+  const resolvedTemplates = useMemo(
+    () => resolveCatalogTemplates(templatesCatalog),
+    [templatesCatalog]
+  );
+
   const matchedTemplates = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return STARTER_TEMPLATES.filter(
+    return resolvedTemplates.filter(
       (t) =>
         !q ||
         t.name.toLowerCase().includes(q) ||
         t.category.toLowerCase().includes(q) ||
         t.tagline.toLowerCase().includes(q)
     );
-  }, [query]);
+  }, [resolvedTemplates, query]);
 
   if (!open) return null;
 

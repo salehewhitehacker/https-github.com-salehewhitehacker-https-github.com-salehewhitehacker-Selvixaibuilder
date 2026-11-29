@@ -298,6 +298,8 @@ export interface PlatformTemplateSummary {
   description: string;
   targetUseCase: string;
   previewImage: string;
+  files?: Record<string, GeneratedFile>;
+  filesCount?: number;
   isActive: boolean;
   updatedAt?: string | null;
 }

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { desc, eq, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { withRlsContext } from '../../db/index.ts';
 import {
   aiSystemSettings,
@@ -33,7 +33,10 @@ import {
   getEffectiveGeminiRuntimeConfig,
   getSafeAIConfigSummary,
   getSafeIntegrationsSummary,
+  restoreDefaultTemplates,
 } from '../services/admin/platformCatalogService.ts';
+import { STARTER_TEMPLATES } from '../../shared/templates/starterTemplates.ts';
+import { buildCustomTemplateFiles } from '../../shared/templates/templateResolver.ts';
 import {
   getAllReferralsAdmin,
   updateReferralSettingsAdmin,
@@ -49,8 +52,14 @@ adminRouter.use(requireAdminRole(['super_admin', 'admin', 'support']));
 
 function isSafeImageSrc(value: string): boolean {
   const trimmed = value.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('/src/assets/') || trimmed.startsWith('/assets/')) return true;
+  if (!trimmed) return true; // empty clears preview image cleanly
+  if (
+    trimmed.startsWith('/src/assets/') ||
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('/api/media/')
+  ) {
+    return true;
+  }
   if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return true;
   try {
     const url = new URL(trimmed);
@@ -58,6 +67,15 @@ function isSafeImageSrc(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+function slugifyTemplateId(name: string): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return base || `template-${Date.now()}`;
 }
 
 /**
@@ -487,21 +505,179 @@ adminRouter.patch(
 );
 
 /**
- * Templates Management (Edit preview images, names, categories, taglines, active visibility)
+ * Templates Management (Add, edit preview images/details, delete one, delete selected/all, restore defaults)
  */
 adminRouter.get('/templates', async (req: AdminRequest, res) => {
   try {
     await ensurePlatformCatalogSeeded();
     const actor = req.adminUser!;
-    const templates = await withRlsContext(actor.uid, actor.role, async (tx) => {
-      return tx.select().from(platformTemplates);
+    const rows = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      return tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name));
     });
+    const templates = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      category: row.category,
+      tagline: row.tagline,
+      description: row.description,
+      targetUseCase: row.targetUseCase,
+      previewImage: row.previewImage,
+      filesCount: row.filesJson ? Object.keys(row.filesJson).length : 2,
+      isActive: row.isActive,
+      updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+    }));
     res.json({ templates });
   } catch (err) {
     console.error('[Admin Templates Error]', err);
     res.status(500).json({ error: 'Failed to load templates.' });
   }
 });
+
+adminRouter.post(
+  '/templates/restore-defaults',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const result = await restoreDefaultTemplates(actor.uid, actor.role);
+
+      await recordAuditLog(
+        actor,
+        'TEMPLATES_DEFAULTS_RESTORED',
+        'template',
+        'defaults',
+        { restoredCount: result.restoredCount, totalTemplates: result.templates.length },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      console.error('[Admin Restore Default Templates Error]', err);
+      res.status(500).json({ error: 'Failed to restore default templates.' });
+    }
+  }
+);
+
+adminRouter.post(
+  '/templates',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      await ensurePlatformCatalogSeeded();
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+      const category =
+        typeof body.category === 'string' && body.category.trim()
+          ? body.category.trim().slice(0, 60)
+          : 'Custom';
+      const tagline =
+        typeof body.tagline === 'string' && body.tagline.trim()
+          ? body.tagline.trim().slice(0, 140)
+          : `${name} starter scaffold`;
+      const description =
+        typeof body.description === 'string' && body.description.trim()
+          ? body.description.trim().slice(0, 500)
+          : `Customizable ${name} template built for Selvix AI Builder.`;
+      const targetUseCase =
+        typeof body.targetUseCase === 'string' && body.targetUseCase.trim()
+          ? body.targetUseCase.trim().slice(0, 200)
+          : `${category} websites & web applications`;
+      const previewImage =
+        typeof body.previewImage === 'string' ? body.previewImage.trim() : '';
+      const isActive = typeof body.isActive === 'boolean' ? body.isActive : true;
+      const starterPresetId =
+        typeof body.starterPresetId === 'string' ? body.starterPresetId.trim() : '';
+      const appCode = typeof body.appCode === 'string' ? body.appCode : '';
+
+      if (name.length < 2) {
+        res.status(400).json({ error: 'Template name must be at least 2 characters.' });
+        return;
+      }
+      if (!isSafeImageSrc(previewImage)) {
+        res.status(400).json({
+          error:
+            'Invalid preview image URL or format. Use a valid HTTPS image URL or upload PNG/JPG/WEBP.',
+        });
+        return;
+      }
+
+      const presetMatch = STARTER_TEMPLATES.find((t) => t.id === starterPresetId);
+      const filesJson =
+        presetMatch && !appCode.trim()
+          ? presetMatch.files
+          : buildCustomTemplateFiles({
+              name,
+              category,
+              tagline,
+              description,
+              appCode: appCode.trim() || undefined,
+            });
+
+      const baseSlug = slugifyTemplateId(name);
+
+      const created = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const existing = await tx
+          .select({ id: platformTemplates.id })
+          .from(platformTemplates)
+          .where(eq(platformTemplates.id, baseSlug));
+
+        const id =
+          existing.length === 0
+            ? baseSlug
+            : `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
+
+        const inserted = await tx
+          .insert(platformTemplates)
+          .values({
+            id,
+            name,
+            category,
+            tagline,
+            description,
+            targetUseCase,
+            previewImage,
+            filesJson,
+            isActive,
+            updatedBy: actor.email,
+            updatedAt: new Date(),
+          })
+          .returning();
+
+        return inserted[0];
+      });
+
+      await recordAuditLog(
+        actor,
+        'TEMPLATE_CREATED',
+        'template',
+        created.id,
+        { name: created.name, category: created.category, isActive: created.isActive },
+        actor.ipAddress
+      );
+
+      res.status(201).json({
+        ok: true,
+        template: {
+          id: created.id,
+          name: created.name,
+          category: created.category,
+          tagline: created.tagline,
+          description: created.description,
+          targetUseCase: created.targetUseCase,
+          previewImage: created.previewImage,
+          filesCount: created.filesJson ? Object.keys(created.filesJson).length : 2,
+          isActive: created.isActive,
+          updatedAt: created.updatedAt ? created.updatedAt.toISOString() : null,
+        },
+      });
+    } catch (err) {
+      console.error('[Admin Create Template Error]', err);
+      res.status(500).json({ error: 'Failed to create template.' });
+    }
+  }
+);
 
 adminRouter.patch(
   '/templates/:id',
@@ -515,7 +691,8 @@ adminRouter.patch(
 
       if (typeof body.previewImage === 'string' && !isSafeImageSrc(body.previewImage)) {
         res.status(400).json({
-          error: 'Invalid preview image URL or format. Use a valid HTTPS image URL or upload PNG/JPG/WEBP.',
+          error:
+            'Invalid preview image URL or format. Use a valid HTTPS image URL or upload PNG/JPG/WEBP.',
         });
         return;
       }
@@ -528,6 +705,9 @@ adminRouter.patch(
         if (!existing[0]) return null;
 
         const row = existing[0];
+        const nextPreviewImage =
+          typeof body.previewImage === 'string' ? body.previewImage.trim() : row.previewImage;
+
         const saved = await tx
           .update(platformTemplates)
           .set({
@@ -548,10 +728,7 @@ adminRouter.patch(
               typeof body.targetUseCase === 'string' && body.targetUseCase.trim()
                 ? body.targetUseCase.trim()
                 : row.targetUseCase,
-            previewImage:
-              typeof body.previewImage === 'string' && body.previewImage.trim()
-                ? body.previewImage.trim()
-                : row.previewImage,
+            previewImage: nextPreviewImage,
             isActive:
               typeof body.isActive === 'boolean' ? body.isActive : row.isActive,
             updatedBy: actor.email,
@@ -576,10 +753,104 @@ adminRouter.patch(
         actor.ipAddress
       );
 
-      res.json({ ok: true, template: updated });
+      res.json({
+        ok: true,
+        template: {
+          id: updated.id,
+          name: updated.name,
+          category: updated.category,
+          tagline: updated.tagline,
+          description: updated.description,
+          targetUseCase: updated.targetUseCase,
+          previewImage: updated.previewImage,
+          filesCount: updated.filesJson ? Object.keys(updated.filesJson).length : 2,
+          isActive: updated.isActive,
+          updatedAt: updated.updatedAt ? updated.updatedAt.toISOString() : null,
+        },
+      });
     } catch (err) {
       console.error('[Admin Update Template Error]', err);
       res.status(500).json({ error: 'Failed to update template.' });
+    }
+  }
+);
+
+adminRouter.delete(
+  '/templates/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      await ensurePlatformCatalogSeeded();
+      const actor = req.adminUser!;
+      const id = req.params.id;
+
+      const deleted = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const rows = await tx
+          .delete(platformTemplates)
+          .where(eq(platformTemplates.id, id))
+          .returning();
+        return rows[0] ?? null;
+      });
+
+      if (!deleted) {
+        res.status(404).json({ error: 'Template not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'TEMPLATE_DELETED',
+        'template',
+        id,
+        { name: deleted.name },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, deletedId: id });
+    } catch (err) {
+      console.error('[Admin Delete Template Error]', err);
+      res.status(500).json({ error: 'Failed to delete template.' });
+    }
+  }
+);
+
+adminRouter.delete(
+  '/templates',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      await ensurePlatformCatalogSeeded();
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as { ids?: unknown };
+      const ids = Array.isArray(body.ids)
+        ? body.ids.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+
+      const deletedRows = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        if (ids.length > 0) {
+          return tx
+            .delete(platformTemplates)
+            .where(inArray(platformTemplates.id, ids))
+            .returning({ id: platformTemplates.id, name: platformTemplates.name });
+        }
+        return tx
+          .delete(platformTemplates)
+          .returning({ id: platformTemplates.id, name: platformTemplates.name });
+      });
+
+      await recordAuditLog(
+        actor,
+        ids.length > 0 ? 'TEMPLATES_BULK_DELETED' : 'TEMPLATES_CLEARED_ALL',
+        'template',
+        ids.length > 0 ? ids.join(',') : 'all',
+        { deletedCount: deletedRows.length, deletedIds: deletedRows.map((d) => d.id) },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, deletedCount: deletedRows.length });
+    } catch (err) {
+      console.error('[Admin Bulk/Clear Templates Error]', err);
+      res.status(500).json({ error: 'Failed to delete templates.' });
     }
   }
 );

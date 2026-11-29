@@ -61,7 +61,10 @@ import type {
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import {
   changeAdminPassword,
+  createAdminTemplate,
   createAdminUser,
+  deleteAdminTemplate,
+  deleteAllAdminTemplates,
   disableTwoFactor,
   fetchAdminAIConfig,
   fetchAdminAnalytics,
@@ -77,6 +80,7 @@ import {
   fetchAdminUsers,
   logoutAdmin,
   moderateAdminDeployment,
+  restoreDefaultAdminTemplates,
   setupTwoFactor,
   testAdminAIConfig,
   updateAdminAIConfig,
@@ -203,6 +207,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // Templates state
   const [templatesList, setTemplatesList] = useState<PlatformTemplateSummary[]>([]);
   const [savingTplId, setSavingTplId] = useState<string | null>(null);
+  const [deletingTplId, setDeletingTplId] = useState<string | null>(null);
+  const [confirmDeleteTplId, setConfirmDeleteTplId] = useState<string | null>(null);
+  const [selectedTplIds, setSelectedTplIds] = useState<string[]>([]);
+  const [confirmDeleteAllTpls, setConfirmDeleteAllTpls] = useState(false);
+  const [bulkDeletingTpls, setBulkDeletingTpls] = useState(false);
+  const [restoringDefaultTpls, setRestoringDefaultTpls] = useState(false);
+  const [showAddTemplate, setShowAddTemplate] = useState(false);
+  const [creatingTemplate, setCreatingTemplate] = useState(false);
+  const [newTemplateForm, setNewTemplateForm] = useState({
+    name: '',
+    category: 'Corporate & B2B',
+    tagline: '',
+    description: '',
+    targetUseCase: '',
+    previewImage: '',
+    starterPresetId: '',
+    appCode: '',
+    isActive: true,
+  });
 
   // Plans state
   const [plansList, setPlansList] = useState<PlanConfigDTO[]>([]);
@@ -474,6 +497,124 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       onCatalogUpdated();
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Image upload failed.');
+    }
+  };
+
+  const handleNewTemplateImageUpload = async (file: File) => {
+    try {
+      const dataUrl = await compressTemplateImage(file);
+      setNewTemplateForm((prev) => ({ ...prev, previewImage: dataUrl }));
+      notify('ok', 'Preview image ready for new template.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Image upload failed.');
+    }
+  };
+
+  const handleCreateTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTemplateForm.name.trim()) {
+      notify('err', 'Template name is required.');
+      return;
+    }
+    setCreatingTemplate(true);
+    try {
+      const created = await createAdminTemplate(token, {
+        name: newTemplateForm.name.trim(),
+        category: newTemplateForm.category.trim() || 'Custom',
+        tagline: newTemplateForm.tagline.trim(),
+        description: newTemplateForm.description.trim(),
+        targetUseCase: newTemplateForm.targetUseCase.trim(),
+        previewImage: newTemplateForm.previewImage.trim(),
+        starterPresetId: newTemplateForm.starterPresetId || undefined,
+        appCode: newTemplateForm.appCode.trim() || undefined,
+        isActive: newTemplateForm.isActive,
+      });
+      setShowAddTemplate(false);
+      setNewTemplateForm({
+        name: '',
+        category: 'Corporate & B2B',
+        tagline: '',
+        description: '',
+        targetUseCase: '',
+        previewImage: '',
+        starterPresetId: '',
+        appCode: '',
+        isActive: true,
+      });
+      notify('ok', `Template "${created.name}" added and published.`);
+      onCatalogUpdated();
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to create template.');
+    } finally {
+      setCreatingTemplate(false);
+    }
+  };
+
+  const handleDeleteTemplate = async (tpl: PlatformTemplateSummary) => {
+    setDeletingTplId(tpl.id);
+    try {
+      await deleteAdminTemplate(token, tpl.id);
+      setConfirmDeleteTplId(null);
+      setSelectedTplIds((prev) => prev.filter((id) => id !== tpl.id));
+      notify('ok', `Template "${tpl.name}" deleted.`);
+      onCatalogUpdated();
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to delete template.');
+    } finally {
+      setDeletingTplId(null);
+    }
+  };
+
+  const handleDeleteSelectedTemplates = async () => {
+    if (selectedTplIds.length === 0) return;
+    setBulkDeletingTpls(true);
+    try {
+      const res = await deleteAllAdminTemplates(token, selectedTplIds);
+      setSelectedTplIds([]);
+      notify('ok', `Removed ${res.deletedCount} selected template(s).`);
+      onCatalogUpdated();
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to delete selected templates.');
+    } finally {
+      setBulkDeletingTpls(false);
+    }
+  };
+
+  const handleDeleteAllTemplates = async () => {
+    setBulkDeletingTpls(true);
+    try {
+      const res = await deleteAllAdminTemplates(token);
+      setConfirmDeleteAllTpls(false);
+      setSelectedTplIds([]);
+      notify('ok', `All ${res.deletedCount} template(s) deleted.`);
+      onCatalogUpdated();
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to delete all templates.');
+    } finally {
+      setBulkDeletingTpls(false);
+    }
+  };
+
+  const handleRestoreDefaultTemplates = async () => {
+    setRestoringDefaultTpls(true);
+    try {
+      const res = await restoreDefaultAdminTemplates(token);
+      notify(
+        'ok',
+        res.restoredCount > 0
+          ? `Restored ${res.restoredCount} starter template(s).`
+          : 'All starter templates are already present.'
+      );
+      onCatalogUpdated();
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to restore default templates.');
+    } finally {
+      setRestoringDefaultTpls(false);
     }
   };
 
@@ -1791,36 +1932,145 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               {/* 3. TEMPLATES & PREVIEW IMAGES TAB */}
               {activeTab === 'templates' && (
                 <div className="max-w-6xl space-y-5">
-                  <div>
-                    <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                      Starter Templates &amp; Preview Images
-                    </h1>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Upload new template preview images or edit titles and descriptions — changes appear immediately on Home and Templates.
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Starter Templates &amp; Preview Images
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Add custom templates, upload preview images, reduce/delete individual ones, or clear all — syncs live to Home &amp; Templates ({templatesList.length} total).
+                      </p>
+                    </div>
+
+                    {canEditCatalog && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {templatesList.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (selectedTplIds.length === templatesList.length) {
+                                setSelectedTplIds([]);
+                              } else {
+                                setSelectedTplIds(templatesList.map((t) => t.id));
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                          >
+                            {selectedTplIds.length === templatesList.length
+                              ? 'Unselect All'
+                              : 'Select All'}
+                          </button>
+                        )}
+
+                        {selectedTplIds.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={bulkDeletingTpls}
+                            onClick={handleDeleteSelectedTemplates}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>
+                              {bulkDeletingTpls
+                                ? 'Deleting...'
+                                : `Delete Selected (${selectedTplIds.length})`}
+                            </span>
+                          </button>
+                        )}
+
+                        {templatesList.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteAllTpls(true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete All</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={restoringDefaultTpls}
+                          onClick={handleRestoreDefaultTemplates}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${restoringDefaultTpls ? 'animate-spin' : ''}`}
+                          />
+                          <span>Restore Defaults</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowAddTemplate((v) => !v)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{showAddTemplate ? 'Close Form' : 'Add Template'}</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="grid md:grid-cols-2 gap-5">
-                    {templatesList.map((tpl) => (
-                      <div
-                        key={tpl.id}
-                        className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden flex flex-col"
-                      >
-                        <div className="aspect-video w-full bg-slate-100 dark:bg-[#060B16] relative overflow-hidden border-b border-slate-200 dark:border-white/10">
-                          {tpl.previewImage ? (
-                            <img
-                              src={tpl.previewImage}
-                              alt={tpl.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-slate-400">
-                              <ImageIcon className="w-8 h-8" />
-                            </div>
-                          )}
+                  {/* Delete All Inline Confirmation Banner */}
+                  {confirmDeleteAllTpls && (
+                    <div className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs text-red-800 dark:text-red-200 font-medium">
+                        Delete all {templatesList.length} template(s) from Selvix AI Builder? You can add new ones or restore starter defaults anytime.
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteAllTpls(false)}
+                          className="px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 text-xs font-semibold text-red-800 dark:text-red-200"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={bulkDeletingTpls}
+                          onClick={handleDeleteAllTemplates}
+                          className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          {bulkDeletingTpls ? 'Deleting All...' : 'Confirm Delete All'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
-                          {canEditCatalog && (
+                  {/* Add New Template Card */}
+                  {showAddTemplate && canEditCatalog && (
+                    <form
+                      onSubmit={handleCreateTemplate}
+                      className="rounded-xl border border-[#0B57D0]/40 bg-white dark:bg-[#0D1322] p-5 space-y-4 shadow-xs"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/10 pb-3">
+                        <div className="text-sm font-bold text-slate-900 dark:text-white">
+                          Add New Starter Template
+                        </div>
+                        <span className="text-[11px] text-slate-500">
+                          Immediately available to users when Visible is checked
+                        </span>
+                      </div>
+
+                      <div className="grid md:grid-cols-12 gap-5">
+                        <div className="md:col-span-5 space-y-3">
+                          <div className="aspect-video w-full rounded-xl bg-slate-100 dark:bg-[#060B16] relative overflow-hidden border border-slate-200 dark:border-white/10">
+                            {newTemplateForm.previewImage ? (
+                              <img
+                                src={newTemplateForm.previewImage}
+                                alt="New template preview"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-1.5">
+                                <ImageIcon className="w-8 h-8" />
+                                <span className="text-[11px]">Upload or paste preview image</span>
+                              </div>
+                            )}
+
                             <label className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950/80 hover:bg-orange-600 text-white text-xs font-semibold cursor-pointer transition-colors">
                               <Upload className="w-3.5 h-3.5" />
                               <span>Upload Image</span>
@@ -1830,92 +2080,100 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 className="hidden"
                                 onChange={(e) => {
                                   const file = e.target.files?.[0];
-                                  if (file) handleTemplateImageUpload(tpl.id, file);
+                                  if (file) handleNewTemplateImageUpload(file);
                                   e.target.value = '';
                                 }}
                               />
                             </label>
-                          )}
-                        </div>
-
-                        <div className="p-5 space-y-3 flex-1">
-                          <div className="grid grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                                Template Name
-                              </label>
-                              <input
-                                type="text"
-                                value={tpl.name}
-                                disabled={!canEditCatalog}
-                                onChange={(e) =>
-                                  setTemplatesList((prev) =>
-                                    prev.map((x) =>
-                                      x.id === tpl.id ? { ...x, name: e.target.value } : x
-                                    )
-                                  )
-                                }
-                                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                                Category
-                              </label>
-                              <input
-                                type="text"
-                                value={tpl.category}
-                                disabled={!canEditCatalog}
-                                onChange={(e) =>
-                                  setTemplatesList((prev) =>
-                                    prev.map((x) =>
-                                      x.id === tpl.id ? { ...x, category: e.target.value } : x
-                                    )
-                                  )
-                                }
-                                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
-                              />
-                            </div>
                           </div>
 
                           <div>
                             <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                              Image URL or Uploaded Asset Path
+                              Image URL (Optional)
                             </label>
                             <input
                               type="text"
-                              value={tpl.previewImage}
-                              disabled={!canEditCatalog}
+                              value={newTemplateForm.previewImage}
                               onChange={(e) =>
-                                setTemplatesList((prev) =>
-                                  prev.map((x) =>
-                                    x.id === tpl.id
-                                      ? { ...x, previewImage: e.target.value }
-                                      : x
-                                  )
-                                )
+                                setNewTemplateForm((f) => ({ ...f, previewImage: e.target.value }))
                               }
+                              placeholder="https://... or upload image above"
                               className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
                             />
                           </div>
+                        </div>
 
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                              Tagline
-                            </label>
-                            <input
-                              type="text"
-                              value={tpl.tagline}
-                              disabled={!canEditCatalog}
-                              onChange={(e) =>
-                                setTemplatesList((prev) =>
-                                  prev.map((x) =>
-                                    x.id === tpl.id ? { ...x, tagline: e.target.value } : x
-                                  )
-                                )
-                              }
-                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
-                            />
+                        <div className="md:col-span-7 space-y-3">
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                                Template Name *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={newTemplateForm.name}
+                                onChange={(e) =>
+                                  setNewTemplateForm((f) => ({ ...f, name: e.target.value }))
+                                }
+                                placeholder="e.g. Clinic & Pharmacy Portal"
+                                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                                Category *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={newTemplateForm.category}
+                                onChange={(e) =>
+                                  setNewTemplateForm((f) => ({ ...f, category: e.target.value }))
+                                }
+                                placeholder="e.g. Healthcare, Retail, SaaS"
+                                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                                Tagline
+                              </label>
+                              <input
+                                type="text"
+                                value={newTemplateForm.tagline}
+                                onChange={(e) =>
+                                  setNewTemplateForm((f) => ({ ...f, tagline: e.target.value }))
+                                }
+                                placeholder="Short punchy headline"
+                                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                                Base Starter Code
+                              </label>
+                              <select
+                                value={newTemplateForm.starterPresetId}
+                                onChange={(e) =>
+                                  setNewTemplateForm((f) => ({
+                                    ...f,
+                                    starterPresetId: e.target.value,
+                                  }))
+                                }
+                                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                              >
+                                <option value="">Auto-Generate Clean React App</option>
+                                <option value="business-website">Clone: Business Website</option>
+                                <option value="ecommerce-website">Clone: E-commerce Store</option>
+                                <option value="school-management">Clone: School Portal</option>
+                                <option value="portfolio-website">Clone: Portfolio Site</option>
+                                <option value="saas-dashboard">Clone: SaaS Dashboard</option>
+                              </select>
+                            </div>
                           </div>
 
                           <div>
@@ -1924,17 +2182,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             </label>
                             <textarea
                               rows={2}
-                              value={tpl.description}
-                              disabled={!canEditCatalog}
+                              value={newTemplateForm.description}
                               onChange={(e) =>
-                                setTemplatesList((prev) =>
-                                  prev.map((x) =>
-                                    x.id === tpl.id
-                                      ? { ...x, description: e.target.value }
-                                      : x
-                                  )
-                                )
+                                setNewTemplateForm((f) => ({ ...f, description: e.target.value }))
                               }
+                              placeholder="What does this template build for the user?"
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                              Best For (Target Use Case)
+                            </label>
+                            <input
+                              type="text"
+                              value={newTemplateForm.targetUseCase}
+                              onChange={(e) =>
+                                setNewTemplateForm((f) => ({
+                                  ...f,
+                                  targetUseCase: e.target.value,
+                                }))
+                              }
+                              placeholder="e.g. Clinics, pharmacies, and health startups"
                               className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
                             />
                           </div>
@@ -1943,37 +2213,311 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
                               <input
                                 type="checkbox"
-                                checked={tpl.isActive}
-                                disabled={!canEditCatalog}
+                                checked={newTemplateForm.isActive}
                                 onChange={(e) =>
-                                  setTemplatesList((prev) =>
-                                    prev.map((x) =>
-                                      x.id === tpl.id
-                                        ? { ...x, isActive: e.target.checked }
-                                        : x
-                                    )
-                                  )
+                                  setNewTemplateForm((f) => ({
+                                    ...f,
+                                    isActive: e.target.checked,
+                                  }))
                                 }
                                 className="accent-[#0B57D0]"
                               />
-                              <span>Visible on Builder</span>
+                              <span>Visible on Builder immediately</span>
                             </label>
 
-                            {canEditCatalog && (
+                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                disabled={savingTplId === tpl.id}
-                                onClick={() => handleSaveTemplate(tpl)}
-                                className="px-4 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-50"
+                                onClick={() => setShowAddTemplate(false)}
+                                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs font-semibold"
                               >
-                                {savingTplId === tpl.id ? 'Saving...' : 'Save Template'}
+                                Cancel
                               </button>
-                            )}
+                              <button
+                                type="submit"
+                                disabled={creatingTemplate}
+                                className="px-4 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold disabled:opacity-50"
+                              >
+                                {creatingTemplate ? 'Creating...' : 'Create Template'}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    ))}
-                  </div>
+                    </form>
+                  )}
+
+                  {templatesList.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-300 dark:border-white/15 bg-white dark:bg-[#0D1322] p-12 text-center space-y-3">
+                      <LayoutTemplate className="w-9 h-9 mx-auto text-slate-400" />
+                      <div className="text-sm font-bold text-slate-900 dark:text-white">
+                        No templates in catalog
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                        All templates have been removed. Add your own custom templates or restore the default starter pack.
+                      </p>
+                      {canEditCatalog && (
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowAddTemplate(true)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Add New Template</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={restoringDefaultTpls}
+                            onClick={handleRestoreDefaultTemplates}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-200 dark:border-white/15 text-xs font-semibold hover:border-orange-500 disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${restoringDefaultTpls ? 'animate-spin' : ''}`}
+                            />
+                            <span>Restore Starter Templates</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid md:grid-cols-2 gap-5">
+                      {templatesList.map((tpl) => {
+                        const isSelected = selectedTplIds.includes(tpl.id);
+                        const isConfirmingDelete = confirmDeleteTplId === tpl.id;
+                        return (
+                          <div
+                            key={tpl.id}
+                            className={`rounded-xl border bg-white dark:bg-[#0D1322] overflow-hidden flex flex-col transition-colors ${
+                              isSelected
+                                ? 'border-[#0B57D0] ring-1 ring-[#0B57D0]/40'
+                                : 'border-slate-200 dark:border-white/10'
+                            }`}
+                          >
+                            <div className="aspect-video w-full bg-slate-100 dark:bg-[#060B16] relative overflow-hidden border-b border-slate-200 dark:border-white/10">
+                              {tpl.previewImage ? (
+                                <img
+                                  src={tpl.previewImage}
+                                  alt={tpl.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-slate-400">
+                                  <ImageIcon className="w-8 h-8" />
+                                </div>
+                              )}
+
+                              {canEditCatalog && (
+                                <label className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/75 text-white text-[11px] font-semibold cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={(e) => {
+                                      if (e.target.checked) {
+                                        setSelectedTplIds((prev) => [...prev, tpl.id]);
+                                      } else {
+                                        setSelectedTplIds((prev) =>
+                                          prev.filter((id) => id !== tpl.id)
+                                        );
+                                      }
+                                    }}
+                                    className="accent-orange-500"
+                                  />
+                                  <span>Select</span>
+                                </label>
+                              )}
+
+                              {canEditCatalog && (
+                                <label className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950/80 hover:bg-orange-600 text-white text-xs font-semibold cursor-pointer transition-colors">
+                                  <Upload className="w-3.5 h-3.5" />
+                                  <span>Upload Image</span>
+                                  <input
+                                    type="file"
+                                    accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) handleTemplateImageUpload(tpl.id, file);
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                </label>
+                              )}
+                            </div>
+
+                            <div className="p-5 space-y-3 flex-1">
+                              <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                                    Template Name
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={tpl.name}
+                                    disabled={!canEditCatalog}
+                                    onChange={(e) =>
+                                      setTemplatesList((prev) =>
+                                        prev.map((x) =>
+                                          x.id === tpl.id ? { ...x, name: e.target.value } : x
+                                        )
+                                      )
+                                    }
+                                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                                    Category
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={tpl.category}
+                                    disabled={!canEditCatalog}
+                                    onChange={(e) =>
+                                      setTemplatesList((prev) =>
+                                        prev.map((x) =>
+                                          x.id === tpl.id ? { ...x, category: e.target.value } : x
+                                        )
+                                      )
+                                    }
+                                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                                  Image URL or Uploaded Asset Path
+                                </label>
+                                <input
+                                  type="text"
+                                  value={tpl.previewImage}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setTemplatesList((prev) =>
+                                      prev.map((x) =>
+                                        x.id === tpl.id
+                                          ? { ...x, previewImage: e.target.value }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                                  Tagline
+                                </label>
+                                <input
+                                  type="text"
+                                  value={tpl.tagline}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setTemplatesList((prev) =>
+                                      prev.map((x) =>
+                                        x.id === tpl.id ? { ...x, tagline: e.target.value } : x
+                                      )
+                                    )
+                                  }
+                                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                                  Description
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={tpl.description}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setTemplatesList((prev) =>
+                                      prev.map((x) =>
+                                        x.id === tpl.id
+                                          ? { ...x, description: e.target.value }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                                />
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-white/10">
+                                <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={tpl.isActive}
+                                    disabled={!canEditCatalog}
+                                    onChange={(e) =>
+                                      setTemplatesList((prev) =>
+                                        prev.map((x) =>
+                                          x.id === tpl.id
+                                            ? { ...x, isActive: e.target.checked }
+                                            : x
+                                        )
+                                      )
+                                    }
+                                    className="accent-[#0B57D0]"
+                                  />
+                                  <span>Visible on Builder</span>
+                                </label>
+
+                                {canEditCatalog && (
+                                  <div className="flex items-center gap-2">
+                                    {isConfirmingDelete ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteTplId(null)}
+                                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs font-semibold"
+                                        >
+                                          Cancel
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={deletingTplId === tpl.id}
+                                          onClick={() => handleDeleteTemplate(tpl)}
+                                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold disabled:opacity-50"
+                                        >
+                                          {deletingTplId === tpl.id ? 'Deleting...' : 'Yes, Delete'}
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteTplId(tpl.id)}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold"
+                                          title="Delete template"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                          <span>Delete</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          disabled={savingTplId === tpl.id}
+                                          onClick={() => handleSaveTemplate(tpl)}
+                                          className="px-4 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-50"
+                                        >
+                                          {savingTplId === tpl.id ? 'Saving...' : 'Save Template'}
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
