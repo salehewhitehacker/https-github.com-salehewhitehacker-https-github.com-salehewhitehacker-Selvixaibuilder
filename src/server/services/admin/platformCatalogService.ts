@@ -5,16 +5,21 @@ import {
   planConfigs,
   platformIntegrations,
   platformTemplates,
+  publishedDeployments,
+  userProjects,
   users,
 } from '../../../db/schema.ts';
 import { STARTER_TEMPLATES } from '../../../shared/templates/starterTemplates.ts';
 import { buildCustomTemplateFiles } from '../../../shared/templates/templateResolver.ts';
+import { isPaidNoWatermarkTier } from '../../../shared/watermark/selvixBadge.ts';
 import type {
   AIConfigSummary,
   IntegrationConfigSummary,
   PlanConfigDTO,
   PlatformTemplateSummary,
   PublicPaymentMethodsDTO,
+  WatermarkEntitlementDTO,
+  WatermarkOverride,
 } from '../../../shared/types/models.ts';
 import { decryptSecret, maskApiKey } from './cryptoSecurity.ts';
 
@@ -215,6 +220,9 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
         whatsappMerchantPhone: '+255755000000',
         vercelEnabled: false,
         netlifyEnabled: false,
+        supportEmail: 'support@selvixtech.online',
+        primaryDomain: 'builder.selvixtech.online',
+        wildcardDomain: 'selvixtech.online',
         updatedBy: 'system',
       })
       .onConflictDoNothing({ target: platformIntegrations.id });
@@ -483,72 +491,120 @@ export async function getSafeIntegrationsSummary(
       .where(eq(platformIntegrations.id, 'default'));
     const row = rows[0];
 
-    const azam =
-      (row?.azampayKeyEncrypted ? decryptSecret(row.azampayKeyEncrypted) ?? '' : '') ||
-      process.env.AZAMPAY_API_KEY?.trim() ||
-      '';
-    const selcom =
-      (row?.selcomKeyEncrypted ? decryptSecret(row.selcomKeyEncrypted) ?? '' : '') ||
-      process.env.SELCOM_API_KEY?.trim() ||
-      '';
-    const flw =
-      (row?.flutterwaveKeyEncrypted ? decryptSecret(row.flutterwaveKeyEncrypted) ?? '' : '') ||
-      process.env.FLUTTERWAVE_SECRET_KEY?.trim() ||
-      '';
-    const stripe =
-      (row?.stripeKeyEncrypted ? decryptSecret(row.stripeKeyEncrypted) ?? '' : '') ||
-      process.env.STRIPE_SECRET_KEY?.trim() ||
-      '';
-    const paypal =
-      (row?.paypalKeyEncrypted ? decryptSecret(row.paypalKeyEncrypted) ?? '' : '') ||
-      process.env.PAYPAL_CLIENT_SECRET?.trim() ||
-      '';
-    const vercel =
-      (row?.vercelTokenEncrypted ? decryptSecret(row.vercelTokenEncrypted) ?? '' : '') ||
-      process.env.VERCEL_API_TOKEN?.trim() ||
-      '';
-    const netlify =
-      (row?.netlifyTokenEncrypted ? decryptSecret(row.netlifyTokenEncrypted) ?? '' : '') ||
-      process.env.NETLIFY_API_TOKEN?.trim() ||
-      '';
-    const github =
-      (row?.githubOauthEncrypted ? decryptSecret(row.githubOauthEncrypted) ?? '' : '') ||
-      process.env.GITHUB_OAUTH_SECRET?.trim() ||
-      '';
-    const supabase =
-      (row?.supabaseOauthEncrypted ? decryptSecret(row.supabaseOauthEncrypted) ?? '' : '') ||
-      process.env.SUPABASE_OAUTH_SECRET?.trim() ||
-      '';
+    const resolve = (encrypted: string | null | undefined, envVal: string | undefined) => {
+      const dbVal = encrypted ? decryptSecret(encrypted) ?? '' : '';
+      const envTrimmed = envVal?.trim() || '';
+      const effective = dbVal || envTrimmed;
+      const source: 'database' | 'env' | 'none' = dbVal
+        ? 'database'
+        : envTrimmed
+        ? 'env'
+        : 'none';
+      return { effective, source };
+    };
+
+    const azam = resolve(row?.azampayKeyEncrypted, process.env.AZAMPAY_API_KEY);
+    const selcom = resolve(row?.selcomKeyEncrypted, process.env.SELCOM_API_KEY);
+    const flw = resolve(row?.flutterwaveKeyEncrypted, process.env.FLUTTERWAVE_SECRET_KEY);
+    const stripe = resolve(row?.stripeKeyEncrypted, process.env.STRIPE_SECRET_KEY);
+    const paypal = resolve(row?.paypalKeyEncrypted, process.env.PAYPAL_CLIENT_SECRET);
+    const vercel = resolve(row?.vercelTokenEncrypted, process.env.VERCEL_API_TOKEN);
+    const netlify = resolve(row?.netlifyTokenEncrypted, process.env.NETLIFY_API_TOKEN);
+    const github = resolve(row?.githubOauthEncrypted, process.env.GITHUB_OAUTH_SECRET);
+    const supabase = resolve(row?.supabaseOauthEncrypted, process.env.SUPABASE_OAUTH_SECRET);
+    const cpanel = resolve(row?.cpanelTokenEncrypted, process.env.CPANEL_API_TOKEN);
+    const resend = resolve(row?.resendKeyEncrypted, process.env.RESEND_API_KEY);
 
     return {
       azampayEnabled: row?.azampayEnabled ?? true,
-      hasAzampayKey: Boolean(azam),
-      maskedAzampayKey: maskApiKey(azam),
+      hasAzampayKey: Boolean(azam.effective),
+      maskedAzampayKey: maskApiKey(azam.effective),
       selcomEnabled: row?.selcomEnabled ?? true,
-      hasSelcomKey: Boolean(selcom),
-      maskedSelcomKey: maskApiKey(selcom),
+      hasSelcomKey: Boolean(selcom.effective),
+      maskedSelcomKey: maskApiKey(selcom.effective),
       flutterwaveEnabled: row?.flutterwaveEnabled ?? true,
-      hasFlutterwaveKey: Boolean(flw),
-      maskedFlutterwaveKey: maskApiKey(flw),
+      hasFlutterwaveKey: Boolean(flw.effective),
+      maskedFlutterwaveKey: maskApiKey(flw.effective),
       stripeEnabled: row?.stripeEnabled ?? true,
-      hasStripeKey: Boolean(stripe),
-      maskedStripeKey: maskApiKey(stripe),
+      hasStripeKey: Boolean(stripe.effective),
+      maskedStripeKey: maskApiKey(stripe.effective),
       paypalEnabled: row?.paypalEnabled ?? true,
-      hasPaypalKey: Boolean(paypal),
-      maskedPaypalKey: maskApiKey(paypal),
+      hasPaypalKey: Boolean(paypal.effective),
+      maskedPaypalKey: maskApiKey(paypal.effective),
       whatsappMerchantPhone: row?.whatsappMerchantPhone ?? '+255755000000',
       vercelEnabled: row?.vercelEnabled ?? false,
-      hasVercelToken: Boolean(vercel),
-      maskedVercelToken: maskApiKey(vercel),
+      hasVercelToken: Boolean(vercel.effective),
+      maskedVercelToken: maskApiKey(vercel.effective),
       netlifyEnabled: row?.netlifyEnabled ?? false,
-      hasNetlifyToken: Boolean(netlify),
-      maskedNetlifyToken: maskApiKey(netlify),
-      hasGithubOauth: Boolean(github),
-      maskedGithubOauth: maskApiKey(github),
-      hasSupabaseOauth: Boolean(supabase),
-      maskedSupabaseOauth: maskApiKey(supabase),
+      hasNetlifyToken: Boolean(netlify.effective),
+      maskedNetlifyToken: maskApiKey(netlify.effective),
+      hasGithubOauth: Boolean(github.effective),
+      maskedGithubOauth: maskApiKey(github.effective),
+      hasSupabaseOauth: Boolean(supabase.effective),
+      maskedSupabaseOauth: maskApiKey(supabase.effective),
+      cpanelHost: row?.cpanelHost?.trim() || process.env.CPANEL_HOST?.trim() || '',
+      cpanelUsername: row?.cpanelUsername?.trim() || process.env.CPANEL_USERNAME?.trim() || '',
+      hasCpanelToken: Boolean(cpanel.effective),
+      maskedCpanelToken: maskApiKey(cpanel.effective),
+      hasResendKey: Boolean(resend.effective),
+      maskedResendKey: maskApiKey(resend.effective),
+      supportEmail: row?.supportEmail ?? 'support@selvixtech.online',
+      primaryDomain: row?.primaryDomain ?? 'builder.selvixtech.online',
+      wildcardDomain: row?.wildcardDomain ?? 'selvixtech.online',
+      keySources: {
+        azampay: azam.source,
+        selcom: selcom.source,
+        flutterwave: flw.source,
+        stripe: stripe.source,
+        paypal: paypal.source,
+        vercel: vercel.source,
+        netlify: netlify.source,
+        github: github.source,
+        supabase: supabase.source,
+        cpanel: cpanel.source,
+        resend: resend.source,
+      },
       updatedBy: row?.updatedBy ?? null,
       updatedAt: row?.updatedAt ? row.updatedAt.toISOString() : null,
+    };
+  });
+}
+
+export async function getDecryptedIntegrationTokens(): Promise<{
+  vercelToken: string;
+  netlifyToken: string;
+  stripeKey: string;
+  flutterwaveKey: string;
+  resendKey: string;
+}> {
+  await ensurePlatformCatalogSeeded();
+  return withRlsContext('system', 'system_auth', async (tx) => {
+    const rows = await tx
+      .select()
+      .from(platformIntegrations)
+      .where(eq(platformIntegrations.id, 'default'));
+    const row = rows[0];
+    return {
+      vercelToken:
+        (row?.vercelTokenEncrypted ? decryptSecret(row.vercelTokenEncrypted) ?? '' : '') ||
+        process.env.VERCEL_API_TOKEN?.trim() ||
+        '',
+      netlifyToken:
+        (row?.netlifyTokenEncrypted ? decryptSecret(row.netlifyTokenEncrypted) ?? '' : '') ||
+        process.env.NETLIFY_API_TOKEN?.trim() ||
+        '',
+      stripeKey:
+        (row?.stripeKeyEncrypted ? decryptSecret(row.stripeKeyEncrypted) ?? '' : '') ||
+        process.env.STRIPE_SECRET_KEY?.trim() ||
+        '',
+      flutterwaveKey:
+        (row?.flutterwaveKeyEncrypted ? decryptSecret(row.flutterwaveKeyEncrypted) ?? '' : '') ||
+        process.env.FLUTTERWAVE_SECRET_KEY?.trim() ||
+        '',
+      resendKey:
+        (row?.resendKeyEncrypted ? decryptSecret(row.resendKeyEncrypted) ?? '' : '') ||
+        process.env.RESEND_API_KEY?.trim() ||
+        '',
     };
   });
 }
@@ -611,33 +667,153 @@ export async function getDecryptedDeployTokens(): Promise<{
   });
 }
 
-export async function shouldShowWatermarkForUser(ownerUid: string): Promise<boolean> {
+function normalizeWatermarkOverride(raw?: string | null): WatermarkOverride {
+  if (raw === 'force_on') return 'force_on';
+  if (raw === 'force_off') return 'force_off';
+  return 'auto';
+}
+
+export function resolveEffectiveWatermark(params: {
+  globalEnabled: boolean;
+  planTier?: string | null;
+  userOverride?: string | null;
+  projectOverride?: string | null;
+  deploymentShowWatermark?: boolean | null;
+}): boolean {
+  const projMode = normalizeWatermarkOverride(params.projectOverride);
+  const userMode = normalizeWatermarkOverride(params.userOverride);
+
+  if (projMode === 'force_off') return false;
+  if (projMode === 'force_on') return true;
+  if (params.deploymentShowWatermark === false) return false;
+
+  if (userMode === 'force_off') return false;
+  if (userMode === 'force_on') return true;
+
+  if (!params.globalEnabled) return false;
+  return !isPaidNoWatermarkTier(params.planTier);
+}
+
+export async function getWatermarkEntitlements(
+  ownerUid: string,
+  projectId?: string
+): Promise<WatermarkEntitlementDTO> {
   try {
     await ensurePlatformCatalogSeeded();
     return await withRlsContext(ownerUid || 'public', 'system_auth', async (tx) => {
-      const [settingsRows, userRows] = await Promise.all([
+      const [settingsRows, userRows, projectRows, depRows] = await Promise.all([
         tx.select().from(aiSystemSettings).where(eq(aiSystemSettings.id, 'default')),
         ownerUid ? tx.select().from(users).where(eq(users.uid, ownerUid)) : Promise.resolve([]),
+        projectId
+          ? tx.select().from(userProjects).where(eq(userProjects.projectId, projectId))
+          : Promise.resolve([]),
+        projectId
+          ? tx
+              .select({ showWatermark: publishedDeployments.showWatermark })
+              .from(publishedDeployments)
+              .where(eq(publishedDeployments.projectId, projectId))
+          : Promise.resolve([]),
       ]);
 
-      const globalEnabled = settingsRows[0]?.defaultWatermarkEnabled ?? true;
+      const globalWatermarkEnabled = settingsRows[0]?.defaultWatermarkEnabled ?? true;
       const u = userRows[0];
-      if (!u) return globalEnabled;
+      const p = projectRows[0];
+      const dep = depRows[0];
 
-      if (u.watermarkOverride === 'force_on') return true;
-      if (u.watermarkOverride === 'force_off') return false;
+      const planTier = u?.planTier ?? 'Free';
+      const userWatermarkOverride = normalizeWatermarkOverride(u?.watermarkOverride);
+      const projectWatermarkOverride = normalizeWatermarkOverride(p?.watermarkOverride);
 
-      if (!globalEnabled) return false;
-      const paidNoWatermarkTiers = new Set([
-        'Pro',
-        'Business',
-        'White-Label',
-        'Enterprise',
-        'Builder Pro',
-      ]);
-      return !paidNoWatermarkTiers.has(u.planTier);
+      const showWatermark = resolveEffectiveWatermark({
+        globalEnabled: globalWatermarkEnabled,
+        planTier,
+        userOverride: userWatermarkOverride,
+        projectOverride: projectWatermarkOverride,
+        deploymentShowWatermark: dep?.showWatermark ?? null,
+      });
+
+      return {
+        planTier,
+        creditsBalance: u?.creditsBalance ?? 30,
+        userWatermarkOverride,
+        projectWatermarkOverride,
+        globalWatermarkEnabled,
+        showWatermark,
+        canRemoveByPlan: isPaidNoWatermarkTier(planTier),
+        requiresPlanUsd: 25,
+      };
     });
   } catch {
-    return true;
+    return {
+      planTier: 'Free',
+      creditsBalance: 30,
+      userWatermarkOverride: 'auto',
+      projectWatermarkOverride: 'auto',
+      globalWatermarkEnabled: true,
+      showWatermark: true,
+      canRemoveByPlan: false,
+      requiresPlanUsd: 25,
+    };
   }
+}
+
+export async function shouldShowWatermarkForUser(
+  ownerUid: string,
+  projectId?: string
+): Promise<boolean> {
+  const ent = await getWatermarkEntitlements(ownerUid, projectId);
+  return ent.showWatermark;
+}
+
+export async function syncUserProjectsMetadata(params: {
+  ownerUid: string;
+  ownerEmail?: string;
+  projects: Array<{
+    id: string;
+    name: string;
+    subdomainSlug?: string;
+    filesCount?: number;
+  }>;
+}): Promise<void> {
+  const ownerUid = params.ownerUid.trim().slice(0, 120);
+  if (!ownerUid || !Array.isArray(params.projects) || params.projects.length === 0) return;
+  const ownerEmail = (params.ownerEmail || '').trim().toLowerCase().slice(0, 180);
+
+  await withRlsContext(ownerUid, 'system_auth', async (tx) => {
+    for (const proj of params.projects.slice(0, 60)) {
+      const projectId = typeof proj.id === 'string' ? proj.id.trim().slice(0, 120) : '';
+      const name = typeof proj.name === 'string' && proj.name.trim() ? proj.name.trim().slice(0, 120) : 'Untitled App';
+      const subdomainSlug =
+        typeof proj.subdomainSlug === 'string' ? proj.subdomainSlug.trim().slice(0, 100) : '';
+      const filesCount =
+        typeof proj.filesCount === 'number' && Number.isFinite(proj.filesCount)
+          ? Math.max(0, Math.round(proj.filesCount))
+          : 0;
+      if (!projectId) continue;
+
+      await tx
+        .insert(userProjects)
+        .values({
+          projectId,
+          ownerUid,
+          ownerEmail,
+          name,
+          subdomainSlug,
+          filesCount,
+          watermarkOverride: 'auto',
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: userProjects.projectId,
+          set: {
+            ownerUid,
+            ...(ownerEmail ? { ownerEmail } : {}),
+            name,
+            subdomainSlug,
+            filesCount,
+            updatedAt: new Date(),
+          },
+        });
+    }
+  });
 }

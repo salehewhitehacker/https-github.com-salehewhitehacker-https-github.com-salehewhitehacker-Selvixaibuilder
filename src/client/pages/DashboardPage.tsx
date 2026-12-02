@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ArrowUp,
   Layers,
+  Palette,
   Star,
 } from 'lucide-react';
 import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
@@ -22,14 +23,18 @@ import {
   ImageLightboxModal,
   type LightboxImageItem,
 } from '../components/ImageLightboxModal.tsx';
+import { DashboardBackdrop } from '../components/DashboardBackdrop.tsx';
 import type { ProjectListFilter } from '../components/Sidebar.tsx';
 import { useAttachments } from '../hooks/useAttachments.ts';
+import type { DashboardBackgroundId } from '../hooks/useTheme.ts';
 
 interface DashboardPageProps {
   userId: string;
   userName: string;
   projects: Project[];
   templatesCatalog?: PlatformTemplateSummary[] | null;
+  dashboardBackground?: DashboardBackgroundId;
+  onOpenAppearance?: () => void;
   onStartFromPrompt: (
     prompt: string,
     mode: 'build' | 'plan',
@@ -58,6 +63,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   userName,
   projects,
   templatesCatalog,
+  dashboardBackground = 'prism',
+  onOpenAppearance,
   onStartFromPrompt,
   onOpenProject,
   onUseTemplate,
@@ -192,81 +199,28 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       {/* Glowing Outer Frame (Electric Blue top-left -> Orange bottom-right) */}
       <div className="flex-1 rounded-2xl p-[1.5px] bg-gradient-to-br from-[#2589FF]/85 via-blue-200/70 dark:via-[#1E3A8A]/40 to-[#F97316]/85 shadow-xl dark:shadow-2xl overflow-hidden flex flex-col">
         <div className="relative flex-1 rounded-[15px] bg-gradient-to-b from-white via-slate-50/90 to-white dark:from-[#030712] dark:via-[#030712] dark:to-[#030712] overflow-y-auto flex flex-col justify-between">
-          {/* Sweeping Electric-Blue & Warm-Orange Wave Backdrop */}
-          <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-            {/* Top-left electric blue glow */}
-            <div
-              className="absolute -top-28 -left-24 w-[620px] h-[520px] rounded-full blur-[120px] opacity-25 dark:opacity-55"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(37,137,255,0.65) 0%, rgba(29,78,216,0.18) 55%, transparent 75%)',
-              }}
-            />
-            {/* Bottom-right radiant orange glow */}
-            <div
-              className="absolute -bottom-24 -right-20 w-[680px] h-[480px] rounded-full blur-[120px] opacity-25 dark:opacity-65"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(249,115,22,0.72) 0%, rgba(234,88,12,0.22) 55%, transparent 78%)',
-              }}
-            />
-
-            {/* Architectural Sweeping Wave Curves */}
-            <svg
-              className="absolute inset-0 w-full h-full opacity-55 dark:opacity-90"
-              viewBox="0 0 1440 900"
-              preserveAspectRatio="none"
-              fill="none"
-            >
-              <defs>
-                <linearGradient id="wave-blue-orange-1" x1="0%" y1="60%" x2="100%" y2="40%">
-                  <stop offset="0%" stopColor="#2563EB" stopOpacity="0.75" />
-                  <stop offset="35%" stopColor="#38BDF8" stopOpacity="0.45" />
-                  <stop offset="68%" stopColor="#F97316" stopOpacity="0.85" />
-                  <stop offset="100%" stopColor="#FB923C" stopOpacity="0.9" />
-                </linearGradient>
-                <linearGradient id="wave-blue-sweep" x1="0%" y1="0%" x2="80%" y2="100%">
-                  <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.55" />
-                  <stop offset="50%" stopColor="#2563EB" stopOpacity="0.2" />
-                  <stop offset="100%" stopColor="#0F172A" stopOpacity="0" />
-                </linearGradient>
-                <linearGradient id="wave-fill-bottom" x1="0%" y1="50%" x2="100%" y2="50%">
-                  <stop offset="0%" stopColor="#2563EB" stopOpacity="0.09" />
-                  <stop offset="55%" stopColor="#0B1F4A" stopOpacity="0.07" />
-                  <stop offset="100%" stopColor="#F97316" stopOpacity="0.14" />
-                </linearGradient>
-              </defs>
-
-              <path
-                d="M-60 460 C 180 280, 420 260, 740 120 C 980 20, 1240 -20, 1500 40"
-                stroke="url(#wave-blue-sweep)"
-                strokeWidth="2.5"
-              />
-
-              <path
-                d="M-40 760 C 260 610, 560 790, 920 650 C 1180 550, 1340 460, 1500 490 L 1500 940 L -40 940 Z"
-                fill="url(#wave-fill-bottom)"
-              />
-              <path
-                d="M-40 760 C 260 610, 560 790, 920 650 C 1180 550, 1340 460, 1500 490"
-                stroke="url(#wave-blue-orange-1)"
-                strokeWidth="2.6"
-              />
-              <path
-                d="M-40 830 C 310 690, 620 840, 1000 710 C 1220 635, 1360 560, 1500 585"
-                stroke="url(#wave-blue-orange-1)"
-                strokeWidth="1.5"
-                opacity="0.6"
-              />
-            </svg>
-          </div>
+          {/* Selected Dashboard Background */}
+          <DashboardBackdrop variant={dashboardBackground} />
 
           {/* Top bar inside frame */}
-          <div className="relative z-10 px-5 sm:px-6 pt-4 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-semibold tracking-wide text-slate-700 dark:text-slate-300">
+          <div className="relative z-10 px-5 sm:px-6 pt-4 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-semibold tracking-wide text-slate-700 dark:text-slate-300 whitespace-nowrap">
               SELVIX AI BUILDER
             </span>
-            <span className="hidden sm:inline">Describe It. Build It. Launch It.</span>
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="hidden sm:inline">Describe It. Build It. Launch It.</span>
+              {onOpenAppearance && (
+                <button
+                  type="button"
+                  onClick={onOpenAppearance}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200/90 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-white/30 transition-colors font-medium whitespace-nowrap cursor-pointer"
+                  title="Customize theme & dashboard background"
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>Appearance</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Center Hero Focal Zone */}
@@ -478,7 +432,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               {dockExpanded && (
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2.5 border-t border-slate-200 dark:border-white/10">
                   {dockTab === 'projects'
-                    ? recentProjects.map((proj) => {
+                    ? recentProjects.length === 0
+                      ? (
+                        <div className="col-span-full py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                          No projects created yet. Ask Selvix AI above to build your first app, or switch to Templates.
+                        </div>
+                      )
+                      : recentProjects.map((proj) => {
                         const lastMsg = proj.messages[proj.messages.length - 1];
                         return (
                           <button

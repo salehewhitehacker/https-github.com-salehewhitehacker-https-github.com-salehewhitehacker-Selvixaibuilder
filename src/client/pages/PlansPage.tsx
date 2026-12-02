@@ -10,6 +10,8 @@ import {
   Loader2,
   Menu,
   MessageCircle,
+  Minus,
+  Plus,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -95,6 +97,13 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   const [proTierIdx, setProTierIdx] = useState(0);
   const [bizTierIdx, setBizTierIdx] = useState(0);
   const [customTopUpCredits, setCustomTopUpCredits] = useState(100);
+  const [customCreditsDraft, setCustomCreditsDraft] = useState('100');
+
+  const updateCustomCredits = (next: number) => {
+    const clamped = Math.min(1500, Math.max(40, Math.round(next)));
+    setCustomTopUpCredits(clamped);
+    setCustomCreditsDraft(String(clamped));
+  };
 
   const [checkoutNotice, setCheckoutNotice] = useState<{
     title: string;
@@ -789,45 +798,108 @@ export const PlansPage: React.FC<PlansPageProps> = ({
             ))}
           </div>
 
-          <div className="pt-4 border-t border-slate-200 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="flex-1 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  Custom credit slider (40 to 1,500 credits)
-                </span>
-                <span className="font-mono font-bold text-[#0B57D0] dark:text-[#60A5FA] tabular-nums">
-                  {customTopUpCredits.toLocaleString()} credits · {formatDisplayPrice(customTopUpUsd)}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={40}
-                max={1500}
-                step={20}
-                value={customTopUpCredits}
-                onChange={(e) => setCustomTopUpCredits(Number(e.target.value))}
-                className="w-full accent-orange-500 cursor-pointer"
-              />
+          <div className="pt-5 border-t border-slate-200 dark:border-white/10 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                Custom credit amount (40 to 1,500 credits)
+              </span>
+              <span className="font-mono font-bold text-[#0B57D0] dark:text-[#60A5FA] tabular-nums">
+                {customTopUpCredits.toLocaleString()} credits · {formatDisplayPrice(customTopUpUsd)}
+              </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() =>
-                openCheckout({
-                  title: `Custom Credit Top-Up — +${customTopUpCredits.toLocaleString()} Credits`,
-                  planTier: userProfile.planTier,
-                  monthlyCreditsLimit: activeMonthlyLimit,
-                  addTopUpCredits: customTopUpCredits,
-                  amountUsd: customTopUpUsd,
-                })
-              }
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-            >
-              <CreditCard className="w-4 h-4" />
-              <span>
-                Buy {customTopUpCredits.toLocaleString()} Credits · {formatDisplayPrice(customTopUpUsd)}
-              </span>
-            </button>
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              {/* Modern Stepper + Direct Input + Quick Selectors */}
+              <div className="flex flex-wrap items-center gap-3 flex-1">
+                <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070B14] p-1">
+                  <button
+                    type="button"
+                    onClick={() => updateCustomCredits(customTopUpCredits - 20)}
+                    disabled={customTopUpCredits <= 40}
+                    aria-label="Decrease credits"
+                    className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-white/10 disabled:opacity-35 transition-colors cursor-pointer"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+
+                  <div className="flex items-center px-2">
+                    <input
+                      type="number"
+                      min={40}
+                      max={1500}
+                      step={20}
+                      aria-label="Custom credit amount"
+                      value={customCreditsDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCustomCreditsDraft(raw);
+                        const parsed = Number(raw);
+                        if (!Number.isNaN(parsed) && parsed >= 40 && parsed <= 1500) {
+                          setCustomTopUpCredits(Math.round(parsed));
+                        }
+                      }}
+                      onBlur={() => {
+                        const parsed = Number(customCreditsDraft);
+                        updateCustomCredits(Number.isNaN(parsed) ? 40 : parsed);
+                      }}
+                      className="w-16 bg-transparent text-center font-mono text-sm font-bold text-slate-900 dark:text-white focus:outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 pr-1">
+                      credits
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => updateCustomCredits(customTopUpCredits + 20)}
+                    disabled={customTopUpCredits >= 1500}
+                    aria-label="Increase credits"
+                    className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-white/10 disabled:opacity-35 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[100, 250, 500, 750, 1000, 1500].map((preset) => {
+                    const active = customTopUpCredits === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => updateCustomCredits(preset)}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold tabular-nums border transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-[#0B57D0] text-white border-[#0B57D0] shadow-xs'
+                            : 'bg-slate-50 dark:bg-[#070B14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-[#0B57D0]/60'
+                        }`}
+                      >
+                        {preset.toLocaleString()}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  openCheckout({
+                    title: `Custom Credit Top-Up — +${customTopUpCredits.toLocaleString()} Credits`,
+                    planTier: userProfile.planTier,
+                    monthlyCreditsLimit: activeMonthlyLimit,
+                    addTopUpCredits: customTopUpCredits,
+                    amountUsd: customTopUpUsd,
+                  })
+                }
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CreditCard className="w-4 h-4" />
+                <span>
+                  Buy {customTopUpCredits.toLocaleString()} Credits · {formatDisplayPrice(customTopUpUsd)}
+                </span>
+              </button>
+            </div>
           </div>
         </section>
 

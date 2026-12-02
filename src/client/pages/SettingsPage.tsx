@@ -1,12 +1,21 @@
 import React, { useState } from 'react';
-import { Database, Menu, RotateCcw } from 'lucide-react';
-import type { ThemeMode } from '../hooks/useTheme.ts';
+import { ChevronLeft, Database, Menu, RotateCcw } from 'lucide-react';
+import type {
+  DashboardBackgroundId,
+  ThemeMode,
+  ThemePreference,
+} from '../hooks/useTheme.ts';
 import type { WorkspaceSettings } from '../services/projectStorage.ts';
+import { AppearanceControls } from '../components/AppearancePanel.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 
 interface SettingsPageProps {
   theme: ThemeMode;
-  onSetTheme: (mode: ThemeMode) => void;
+  themePreference: ThemePreference;
+  onSetTheme: (mode: ThemePreference) => void;
+  dashboardBackground: DashboardBackgroundId;
+  onSetDashboardBackground: (bg: DashboardBackgroundId) => void;
+  onBack?: () => void;
   settings: WorkspaceSettings;
   onUpdateSettings: (next: WorkspaceSettings) => void;
   onResetLocalData: () => void;
@@ -15,7 +24,11 @@ interface SettingsPageProps {
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   theme,
+  themePreference,
   onSetTheme,
+  dashboardBackground,
+  onSetDashboardBackground,
+  onBack,
   settings,
   onUpdateSettings,
   onResetLocalData,
@@ -38,37 +51,41 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </header>
 
       <main className="max-w-3xl w-full mx-auto px-4 sm:px-8 py-8 space-y-6">
-        {/* Appearance & Editor */}
+        {/* Appearance: Theme & Dashboard Background */}
+        <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#081026] p-6 space-y-6">
+          <div className="relative flex items-center justify-center min-h-[40px]">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label="Back to Dashboard"
+                className="absolute left-0 w-9 h-9 rounded-full border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-white/[0.08] flex items-center justify-center transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            )}
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              Appearance
+            </h2>
+          </div>
+
+          <AppearanceControls
+            themePreference={themePreference}
+            resolvedTheme={theme}
+            onSelectTheme={onSetTheme}
+            dashboardBackground={dashboardBackground}
+            onSelectDashboardBackground={onSetDashboardBackground}
+            layout="wide"
+          />
+        </section>
+
+        {/* Editor & Preview Preferences */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#081026] p-6 space-y-5">
           <h2 className="text-sm font-bold text-slate-900 dark:text-white">
             Interface &amp; Editor Preferences
           </h2>
 
           <div className="flex items-center justify-between gap-4">
-            <div>
-              <div className="text-sm font-medium text-slate-900 dark:text-white">Theme Mode</div>
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                Switch between Selvix Deep Navy Dark and crisp Light theme.
-              </div>
-            </div>
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#060D1E] p-1 rounded-lg border border-slate-200 dark:border-slate-800">
-              {(['dark', 'light'] as const).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => onSetTheme(m)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold capitalize transition-colors ${
-                    theme === m
-                      ? 'bg-[#0B1F4A] text-white'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-4 pt-4 border-t border-slate-100 dark:border-slate-800/80">
             <div>
               <div className="text-sm font-medium text-slate-900 dark:text-white">
                 Auto-refresh Sandboxed Preview

@@ -8,7 +8,6 @@ import {
   Minimize2,
   RefreshCw,
   Wrench,
-  Zap,
 } from 'lucide-react';
 import type {
   GeneratedFile,
@@ -16,6 +15,7 @@ import type {
   SelectedPreviewElement,
 } from '../../../shared/types/models.ts';
 import { bundleProjectForPreview } from '../../services/apiClient.ts';
+import { SelvixWatermarkBadge } from '../../components/SelvixWatermarkBadge.tsx';
 
 interface LivePreviewPanelProps {
   projectName?: string;
@@ -29,6 +29,7 @@ interface LivePreviewPanelProps {
   onSelectElement?: (el: SelectedPreviewElement) => void;
   onToggleFullscreen?: () => void;
   onOpenPublish?: () => void;
+  onRequestUpgrade?: () => void;
   onRequestAIFix: (errorSummary: string) => void;
 }
 
@@ -44,6 +45,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   onSelectElement,
   onToggleFullscreen,
   onOpenPublish,
+  onRequestUpgrade,
   onRequestAIFix,
 }) => {
   const [bundling, setBundling] = useState(false);
@@ -413,18 +415,12 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
           )}
         </div>
 
-        {/* Smart Viral Watermark Badge on Free/Low-tier Previews */}
+        {/* Tamper-Proof Viral Watermark Badge on Free/Low-tier (< $25 Pro) Previews */}
         {showWatermark && bundleResult?.success && (
-          <a
-            href="https://builder.selvixtech.online"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#06142E]/90 hover:bg-[#06142E] text-white text-[11px] font-bold border border-orange-500/45 shadow-lg backdrop-blur-xs transition-transform hover:scale-[1.02]"
-            title="Powered by Selvix AI Builder — Upgrade to Pro or White-Label to remove badge"
-          >
-            <Zap className="w-3 h-3 text-[#FF9500] fill-[#FF9500]" />
-            <span>Built with Selvix AI</span>
-          </a>
+          <SelvixWatermarkBadge
+            key={`${refreshTick}-${bundleResult.code?.length ?? 0}`}
+            onRequestUpgrade={onRequestUpgrade}
+          />
         )}
       </div>
     </div>

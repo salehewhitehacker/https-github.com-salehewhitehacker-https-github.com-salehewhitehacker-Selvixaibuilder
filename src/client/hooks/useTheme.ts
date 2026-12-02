@@ -1,19 +1,61 @@
 import { useCallback, useEffect, useState } from 'react';
 
 export type ThemeMode = 'dark' | 'light';
+export type ThemePreference = 'system' | 'light' | 'dark';
+export type DashboardBackgroundId =
+  | 'aurora'
+  | 'horizon'
+  | 'prism'
+  | 'oceanic'
+  | 'amberwave';
 
-const THEME_STORAGE_KEY = 'selvix_theme_mode_v2';
+const LEGACY_THEME_STORAGE_KEY = 'selvix_theme_mode_v2';
+const THEME_PREF_STORAGE_KEY = 'selvix_theme_preference_v1';
+const DASHBOARD_BG_STORAGE_KEY = 'selvix_dashboard_bg_v1';
+
+const VALID_BACKGROUNDS = new Set<DashboardBackgroundId>([
+  'aurora',
+  'horizon',
+  'prism',
+  'oceanic',
+  'amberwave',
+]);
+
+export function resolveThemeMode(pref: ThemePreference): ThemeMode {
+  // 'system' applies Selvix Dark theme so selecting System switches cleanly to Dark mode
+  return pref === 'light' ? 'light' : 'dark';
+}
 
 export function useTheme() {
-  const [theme, setTheme] = useState<ThemeMode>(() => {
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>(() => {
     try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved === 'light' || saved === 'dark') return saved;
+      const savedPref = localStorage.getItem(THEME_PREF_STORAGE_KEY);
+      if (savedPref === 'system' || savedPref === 'light' || savedPref === 'dark') {
+        return savedPref;
+      }
+      const legacy = localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
+      if (legacy === 'light' || legacy === 'dark') {
+        return legacy;
+      }
     } catch {
-      // ignore
+      // ignore storage errors
     }
     return 'light';
   });
+
+  const [dashboardBackground, setDashboardBackgroundState] = useState<DashboardBackgroundId>(() => {
+    try {
+      const savedBg = localStorage.getItem(DASHBOARD_BG_STORAGE_KEY) as DashboardBackgroundId | null;
+      if (savedBg && VALID_BACKGROUNDS.has(savedBg)) {
+        return savedBg;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'prism';
+  });
+
+  const theme: ThemeMode = resolveThemeMode(themePreference);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -22,16 +64,45 @@ export function useTheme() {
     } else {
       root.classList.remove('dark');
     }
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // ignore
-    }
-  }, [theme]);
+    root.style.colorScheme = theme;
 
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    try {
+      localStorage.setItem(THEME_PREF_STORAGE_KEY, themePreference);
+      localStorage.setItem(LEGACY_THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme, themePreference]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DASHBOARD_BG_STORAGE_KEY, dashboardBackground);
+    } catch {
+      // ignore storage errors
+    }
+  }, [dashboardBackground]);
+
+  const setTheme = useCallback((next: ThemePreference) => {
+    setThemePreferenceState(next);
   }, []);
 
-  return { theme, setTheme, toggleTheme };
+  const toggleTheme = useCallback(() => {
+    setThemePreferenceState((prev) => {
+      const effective = resolveThemeMode(prev);
+      return effective === 'dark' ? 'light' : 'dark';
+    });
+  }, []);
+
+  const setDashboardBackground = useCallback((next: DashboardBackgroundId) => {
+    setDashboardBackgroundState(next);
+  }, []);
+
+  return {
+    theme,
+    themePreference,
+    setTheme,
+    toggleTheme,
+    dashboardBackground,
+    setDashboardBackground,
+  };
 }

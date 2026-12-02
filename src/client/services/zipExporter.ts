@@ -1,5 +1,9 @@
 import JSZip from 'jszip';
 import type { Project } from '../../shared/types/models.ts';
+import {
+  buildTamperProofWatermarkHtml,
+  sanitizeAntiWatermarkCode,
+} from '../../shared/watermark/selvixBadge.ts';
 
 function slugify(name: string): string {
   return (
@@ -10,13 +14,27 @@ function slugify(name: string): string {
   );
 }
 
-export async function exportProjectAsZip(project: Project): Promise<void> {
+export async function exportProjectAsZip(
+  project: Project,
+  includeWatermark = true
+): Promise<void> {
   const zip = new JSZip();
   const slug = slugify(project.name);
 
-  // Write all project virtual files
+  // Write all project virtual files (strip anti-watermark tampering if unpaid)
   for (const file of Object.values(project.files)) {
-    zip.file(file.path, file.content);
+    const content = includeWatermark
+      ? sanitizeAntiWatermarkCode(file.content)
+      : file.content;
+    if (includeWatermark && file.path === 'index.html') {
+      const wm = buildTamperProofWatermarkHtml({ builderUrl: 'https://builder.selvixtech.online' });
+      const injected = content.includes('</body>')
+        ? content.replace('</body>', `${wm}\n  </body>`)
+        : `${content}\n${wm}`;
+      zip.file(file.path, injected);
+    } else {
+      zip.file(file.path, content);
+    }
   }
 
   // Ensure runnable scaffold files exist if not already present in project.files
@@ -56,6 +74,9 @@ export async function exportProjectAsZip(project: Project): Promise<void> {
   }
 
   if (!project.files['index.html']) {
+    const wm = includeWatermark
+      ? buildTamperProofWatermarkHtml({ builderUrl: 'https://builder.selvixtech.online' })
+      : '';
     zip.file(
       'index.html',
       `<!doctype html>
@@ -67,7 +88,7 @@ export async function exportProjectAsZip(project: Project): Promise<void> {
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/main.tsx"></script>${wm}
   </body>
 </html>
 `
@@ -187,9 +208,13 @@ export async function exportProjectForCPanel(
     }
   }
 
-  const safeCss = (bundleData.css || '').replace(/<\/style>/gi, '<\\/style>');
+  const rawCss = includeWatermark
+    ? sanitizeAntiWatermarkCode(bundleData.css || '')
+    : bundleData.css || '';
+  const safeCss = rawCss.replace(/<\/style>/gi, '<\\/style>');
+  const safeAppJs = includeWatermark ? sanitizeAntiWatermarkCode(appJs) : appJs;
   const watermarkBlock = includeWatermark
-    ? `\n    <a href="https://builder.selvixtech.online" target="_blank" rel="noopener noreferrer" style="position:fixed;right:14px;bottom:14px;z-index:99999;display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;background:rgba(6,20,46,0.92);color:#fff;font-family:Inter,system-ui,sans-serif;font-size:11px;font-weight:700;text-decoration:none;border:1px solid rgba(255,149,0,0.45);box-shadow:0 8px 24px rgba(6,20,46,0.28);"><span style="color:#FF9500;">&#9889;</span><span>Built with Selvix AI</span></a>`
+    ? buildTamperProofWatermarkHtml({ builderUrl: 'https://builder.selvixtech.online' })
     : '';
 
   zip.file(
@@ -214,7 +239,7 @@ export async function exportProjectForCPanel(
   );
 
   zip.file('assets/vendor.js', vendorJs);
-  zip.file('assets/app.js', appJs);
+  zip.file('assets/app.js', safeAppJs);
 
   zip.file(
     'api/contact.php',

@@ -2,6 +2,7 @@ import type {
   AIConfigSummary,
   AdminAnalyticsDTO,
   AdminDeploymentRecord,
+  AdminProjectRecord,
   AdminSessionInfo,
   AdminUserRecord,
   AnalyticsDateRange,
@@ -469,6 +470,23 @@ export async function testAdminAIConfig(token: string): Promise<{
   return data;
 }
 
+export async function testAdminAIProvider(
+  token: string,
+  provider: 'gemini' | 'openrouter' | 'deepseek' | 'groq'
+): Promise<{ ok: boolean; provider: string; latencyMs?: number; detail?: string; error?: string }> {
+  const res = await fetch('/api/admin/ai-config/test-provider', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ provider }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `${provider} connection test failed.`);
+  return data;
+}
+
 export async function fetchAdminDeployments(token: string): Promise<AdminDeploymentRecord[]> {
   const res = await fetch('/api/admin/deployments', {
     headers: { Authorization: `Bearer ${token}` },
@@ -495,6 +513,50 @@ export async function moderateAdminDeployment(
   if (!res.ok) throw new Error(data.error || 'Failed to update deployment.');
 }
 
+export async function fetchAdminProjects(token: string): Promise<AdminProjectRecord[]> {
+  const res = await fetch('/api/admin/projects', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load user projects.');
+  return data.projects ?? [];
+}
+
+export async function updateAdminProjectWatermark(
+  token: string,
+  projectId: string,
+  watermarkOverride: WatermarkOverride
+): Promise<{ projectId: string; watermarkOverride: WatermarkOverride; effectiveWatermark: boolean }> {
+  const res = await fetch(`/api/admin/projects/${encodeURIComponent(projectId)}/watermark`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ watermarkOverride }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update project watermark.');
+  return data;
+}
+
+export async function applyAdminWatermarkBulk(
+  token: string,
+  mode: 'disable_all' | 'enable_plan_policy' | 'force_on_all'
+): Promise<{ ok: boolean; mode: string }> {
+  const res = await fetch('/api/admin/watermark/bulk', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ mode }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update global watermark policy.');
+  return data;
+}
+
 export async function fetchAdminIntegrations(token: string): Promise<IntegrationConfigSummary> {
   const res = await fetch('/api/admin/integrations', {
     headers: { Authorization: `Bearer ${token}` },
@@ -519,6 +581,23 @@ export async function updateAdminIntegrations(
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to save integrations.');
   return data.integrations;
+}
+
+export async function testAdminIntegration(
+  token: string,
+  provider: 'vercel' | 'netlify' | 'stripe' | 'flutterwave' | 'resend'
+): Promise<{ ok: boolean; provider: string; latencyMs?: number; detail?: string; error?: string }> {
+  const res = await fetch('/api/admin/integrations/test', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ provider }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `${provider} connection test failed.`);
+  return data;
 }
 
 export async function fetchAdminTransactions(token: string): Promise<PaymentTransactionDTO[]> {

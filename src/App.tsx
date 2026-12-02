@@ -24,8 +24,11 @@ import {
 import {
   claimReferralInviteCode,
   fetchReferralOfferInfo,
+  fetchWatermarkEntitlements,
+  syncUserProjectsToServer,
 } from './client/services/platformApi.ts';
 import { Sidebar, type ProjectListFilter } from './client/components/Sidebar.tsx';
+import { AppearanceModal } from './client/components/AppearancePanel.tsx';
 import { SearchModal } from './client/components/SearchModal.tsx';
 import { InviteBottomSheet } from './client/components/InviteBottomSheet.tsx';
 import { DashboardPage } from './client/pages/DashboardPage.tsx';
@@ -60,7 +63,14 @@ function resolveInitialRoute(): AppRoute {
 }
 
 export default function App() {
-  const { theme, setTheme, toggleTheme } = useTheme();
+  const {
+    theme,
+    themePreference,
+    setTheme,
+    toggleTheme,
+    dashboardBackground,
+    setDashboardBackground,
+  } = useTheme();
   const {
     projects,
     activeProject,
@@ -93,6 +103,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [pendingPrompt, setPendingPrompt] = useState<{
     prompt: string;
@@ -187,6 +198,39 @@ export default function App() {
     userProfile.workspaceName,
     userProfile.region,
   ]);
+
+  // Keep user's PostgreSQL projects directory synced so Admin sees all projects & can toggle watermark per project
+  useEffect(() => {
+    if (!userProfile.id || projects.length === 0) return;
+    const timer = window.setTimeout(() => {
+      syncUserProjectsToServer({
+        ownerUid: userProfile.id,
+        ownerEmail: userProfile.email,
+        projects: projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          subdomainSlug: p.subdomainSlug,
+          filesCount: Object.keys(p.files).length,
+        })),
+      }).catch(() => {});
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [userProfile.id, userProfile.email, projects]);
+
+  // Sync authoritative plan tier from PostgreSQL on initial boot / route return
+  useEffect(() => {
+    if (!userProfile.id) return;
+    fetchWatermarkEntitlements(userProfile.id)
+      .then((ent) => {
+        if (ent.planTier && ent.planTier !== userProfile.planTier) {
+          setUserProfile((prev) => ({
+            ...prev,
+            planTier: ent.planTier as typeof prev.planTier,
+          }));
+        }
+      })
+      .catch(() => {});
+  }, [userProfile.id]);
 
   // Keep browser URL synced with /admin and /admin/login and support back/forward
   useEffect(() => {
@@ -345,6 +389,7 @@ export default function App() {
         onCloseMobile={() => setMobileMenuOpen(false)}
         theme={theme}
         onToggleTheme={toggleTheme}
+        onOpenAppearance={() => setAppearanceOpen(true)}
         userProfile={userProfile}
         totalProjects={projects.length}
         totalTokensUsed={totalTokensUsed}
@@ -373,6 +418,8 @@ export default function App() {
             userName={userProfile.fullName}
             projects={projects}
             templatesCatalog={templatesCatalog}
+            dashboardBackground={dashboardBackground}
+            onOpenAppearance={() => setAppearanceOpen(true)}
             onStartFromPrompt={handleStartFromPrompt}
             onOpenProject={handleOpenProject}
             onUseTemplate={handleUseTemplate}
@@ -408,6 +455,7 @@ export default function App() {
             onSetMessageFeedback={updateMessageFeedback}
             onRestoreVersion={restoreVersion}
             onLogAIUsage={logAIUsage}
+            onNavigate={handleNavigate}
           />
         )}
 
@@ -464,7 +512,11 @@ export default function App() {
           <div className="flex-1 overflow-y-auto flex flex-col">
             <SettingsPage
               theme={theme}
+              themePreference={themePreference}
               onSetTheme={setTheme}
+              dashboardBackground={dashboardBackground}
+              onSetDashboardBackground={setDashboardBackground}
+              onBack={() => handleNavigate('dashboard')}
               settings={settings}
               onUpdateSettings={setSettings}
               onResetLocalData={clearAllLocalData}
@@ -516,6 +568,16 @@ export default function App() {
         userId={userProfile.id}
         userEmail={userProfile.email}
         onClose={() => setInviteOpen(false)}
+      />
+
+      <AppearanceModal
+        open={appearanceOpen}
+        onClose={() => setAppearanceOpen(false)}
+        themePreference={themePreference}
+        resolvedTheme={theme}
+        onSelectTheme={setTheme}
+        dashboardBackground={dashboardBackground}
+        onSelectDashboardBackground={setDashboardBackground}
       />
     </div>
   );

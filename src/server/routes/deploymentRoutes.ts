@@ -12,7 +12,12 @@ import {
 import {
   getDecryptedDeployTokens,
   shouldShowWatermarkForUser,
+  syncUserProjectsMetadata,
 } from '../services/admin/platformCatalogService.ts';
+import {
+  buildTamperProofWatermarkHtml,
+  sanitizeAntiWatermarkCode,
+} from '../../shared/watermark/selvixBadge.ts';
 import { bundleVirtualProject } from '../services/preview/bundlerService.ts';
 
 export const deploymentRouter = Router();
@@ -72,10 +77,16 @@ function buildStandaloneHtmlDocument(params: {
   showWatermark: boolean;
   includeVendorRemote?: boolean;
 }): string {
-  const safeBundledCode = params.bundledCode.replace(/<\/script>/gi, '<\\/script>');
-  const safeCss = params.bundledCss.replace(/<\/style>/gi, '<\\/style>');
+  const safeBundledCodeRaw = params.showWatermark
+    ? sanitizeAntiWatermarkCode(params.bundledCode)
+    : params.bundledCode;
+  const safeCssRaw = params.showWatermark
+    ? sanitizeAntiWatermarkCode(params.bundledCss)
+    : params.bundledCss;
+  const safeBundledCode = safeBundledCodeRaw.replace(/<\/script>/gi, '<\\/script>');
+  const safeCss = safeCssRaw.replace(/<\/style>/gi, '<\\/style>');
   const watermarkHtml = params.showWatermark
-    ? `<a href="https://builder.selvixtech.online" target="_blank" rel="noopener noreferrer" id="selvix-viral-badge" style="position:fixed;right:14px;bottom:14px;z-index:99999;display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;background:rgba(6,20,46,0.92);color:#ffffff;font-family:Inter,system-ui,sans-serif;font-size:11px;font-weight:700;text-decoration:none;border:1px solid rgba(255,149,0,0.45);box-shadow:0 8px 24px rgba(6,20,46,0.28);backdrop-filter:blur(8px);"><span style="color:#FF9500;">&#9889;</span><span>Built with Selvix AI</span></a>`
+    ? buildTamperProofWatermarkHtml({ builderUrl: 'https://builder.selvixtech.online' })
     : '';
 
   return `<!doctype html>
@@ -233,7 +244,12 @@ deploymentRouter.post('/publish', async (req, res) => {
       return;
     }
 
-    const showWatermark = await shouldShowWatermarkForUser(ownerUid);
+    await syncUserProjectsMetadata({
+      ownerUid,
+      projects: [{ id: projectId, name: title, subdomainSlug: cleanSlug, filesCount: files.length }],
+    }).catch(() => {});
+
+    const showWatermark = await shouldShowWatermarkForUser(ownerUid, projectId);
     let deployEngine: 'selvix_cloud' | 'vercel' | 'netlify' = 'selvix_cloud';
     let externalUrl: string | null = null;
 
@@ -458,8 +474,10 @@ publicAppRouter.get('/:slug', async (req, res) => {
       bounced: false,
     }).catch(() => {});
 
-    const effectiveWatermark = await shouldShowWatermarkForUser(deployment.ownerUid);
-    const showWatermark = deployment.showWatermark && effectiveWatermark;
+    const showWatermark = await shouldShowWatermarkForUser(
+      deployment.ownerUid,
+      deployment.projectId
+    );
 
     res.type('html').send(
       buildStandaloneHtmlDocument({

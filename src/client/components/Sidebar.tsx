@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   LayoutTemplate,
   Moon,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -42,6 +43,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  onOpenAppearance?: () => void;
   userProfile: UserProfile;
   totalProjects: number;
   totalTokensUsed: number;
@@ -61,6 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
   theme,
   onToggleTheme,
+  onOpenAppearance,
   userProfile,
   totalProjects,
   totalTokensUsed,
@@ -286,6 +289,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           </button>
 
+          {onOpenAppearance && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAppearance();
+                onCloseMobile();
+              }}
+              title={collapsed ? 'Appearance' : undefined}
+              className={navLinkClass(false)}
+            >
+              <span className="flex items-center gap-2.5">
+                <Palette className="w-4 h-4 shrink-0" />
+                {!collapsed && <span>Appearance</span>}
+              </span>
+            </button>
+          )}
+
           <button
             onClick={() => handleNav('help')}
             title={collapsed ? 'Help & Support' : undefined}
@@ -385,18 +405,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </button>
 
-          <button
-            onClick={onToggleTheme}
-            className="p-2 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors shrink-0"
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            aria-label="Toggle theme"
-          >
-            {theme === 'dark' ? (
-              <Sun className="w-3.5 h-3.5 text-orange-400" />
-            ) : (
-              <Moon className="w-3.5 h-3.5" />
+          <div className={`flex items-center gap-1.5 shrink-0 ${collapsed ? 'flex-col' : ''}`}>
+            {onOpenAppearance && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenAppearance();
+                  onCloseMobile();
+                }}
+                className="p-2 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors shrink-0"
+                title="Appearance & theme"
+                aria-label="Open Appearance settings"
+              >
+                <Palette className="w-3.5 h-3.5" />
+              </button>
             )}
-          </button>
+
+            <button
+              onClick={onToggleTheme}
+              className="p-2 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors shrink-0"
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label="Toggle theme"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-3.5 h-3.5 text-orange-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
         </div>
       </div>
     </div>

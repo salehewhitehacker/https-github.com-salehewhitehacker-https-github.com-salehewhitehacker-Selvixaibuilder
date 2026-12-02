@@ -6,6 +6,7 @@ import type {
   PublishedDeploymentDTO,
   ReferralSettingsDTO,
   ReferralSummaryDTO,
+  WatermarkEntitlementDTO,
 } from '../../shared/types/models.ts';
 
 export async function fetchWorkspaceAnalytics(params: {
@@ -130,4 +131,31 @@ export async function claimReferralInviteCode(params: {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to claim referral invite.');
   return data;
+}
+
+export async function fetchWatermarkEntitlements(
+  uid: string,
+  projectId?: string
+): Promise<WatermarkEntitlementDTO> {
+  const qs = new URLSearchParams({ uid: uid || '' });
+  if (projectId) qs.set('projectId', projectId);
+  const res = await fetch(`/api/auth/entitlements?${qs.toString()}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.entitlements) {
+    throw new Error(data.error || 'Failed to verify watermark entitlements.');
+  }
+  return data.entitlements;
+}
+
+export async function syncUserProjectsToServer(params: {
+  ownerUid: string;
+  ownerEmail?: string;
+  projects: Array<{ id: string; name: string; subdomainSlug?: string; filesCount?: number }>;
+}): Promise<void> {
+  if (!params.ownerUid || params.projects.length === 0) return;
+  await fetch('/api/auth/projects/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
 }

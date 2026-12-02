@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type {
   AIUsageRecord,
+  AppRoute,
   CollaboratorRole,
   ConversationMessage,
   GeneratedMediaItem,
@@ -32,11 +33,14 @@ import type {
   PromptAttachment,
   SelectedPreviewElement,
   UserProfile,
+  WatermarkEntitlementDTO,
 } from '../../shared/types/models.ts';
+import { isPaidNoWatermarkTier } from '../../shared/watermark/selvixBadge.ts';
 import { serializeAttachmentsForHistory } from '../hooks/useAttachments.ts';
 import type { ThemeMode } from '../hooks/useTheme.ts';
 import type { WorkspaceSettings } from '../services/projectStorage.ts';
 import { generateProjectWithAI } from '../services/apiClient.ts';
+import { fetchWatermarkEntitlements } from '../services/platformApi.ts';
 import { exportProjectAsZip, exportProjectForCPanel } from '../services/zipExporter.ts';
 import { AIChatPanel } from '../features/chat/AIChatPanel.tsx';
 import { CodeEditorPanel } from '../features/editor/CodeEditorPanel.tsx';
@@ -91,6 +95,7 @@ interface BuilderWorkspacePageProps {
   ) => void;
   onRestoreVersion: (projectId: string, versionId: string) => void;
   onLogAIUsage: (record: Omit<AIUsageRecord, 'id' | 'userId' | 'createdAt'>) => void;
+  onNavigate?: (route: AppRoute) => void;
 }
 
 export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
@@ -117,7 +122,10 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   onSetMessageFeedback,
   onRestoreVersion,
   onLogAIUsage,
+  onNavigate,
 }) => {
+  const [serverEntitlements, setServerEntitlements] =
+    useState<WatermarkEntitlementDTO | null>(null);
   const [viewMode, setViewMode] = useState<'preview' | 'code' | 'split'>('preview');
   const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('preview');
   const [activeFilePath, setActiveFilePath] = useState('src/App.tsx');
@@ -204,6 +212,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           {
             userId: userProfile.id,
             userPlanTier: userProfile.planTier,
+            projectId: project.id,
             prompt: promptText,
             mode,
             projectName: project.name,
@@ -324,6 +333,25 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
     ]
   );
 
+  // Server-authoritative watermark resolution (PostgreSQL plan >= $25 Pro OR Admin overrides)
+  useEffect(() => {
+    if (!userProfile.id) return;
+    let cancelled = false;
+    const loadEntitlements = () => {
+      fetchWatermarkEntitlements(userProfile.id, project?.id)
+        .then((ent) => {
+          if (!cancelled) setServerEntitlements(ent);
+        })
+        .catch(() => {});
+    };
+    loadEntitlements();
+    window.addEventListener('focus', loadEntitlements);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', loadEntitlements);
+    };
+  }, [userProfile.id, userProfile.planTier, project?.id]);
+
   // Trigger initial prompt & attachments passed from Dashboard hero composer
   useEffect(() => {
     if (project && pendingPrompt) {
@@ -359,13 +387,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           (c) => c.email.toLowerCase() === userProfile.email.toLowerCase()
         )?.role ?? 'owner';
 
-  const showWatermark = ![
-    'Pro',
-    'Business',
-    'White-Label',
-    'Enterprise',
-    'Builder Pro',
-  ].includes(userProfile.planTier);
+  const showWatermark = serverEntitlements
+    ? serverEntitlements.showWatermark
+    : !isPaidNoWatermarkTier(userProfile.planTier);
 
   const canUndo = project.versions.length > 1;
 
@@ -545,7 +569,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                   type="button"
                   onClick={() => {
                     setZipMenuOpen(false);
-                    exportProjectAsZip(project);
+                    exportProjectAsZip(project, showWatermark);
                   }}
                   className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors flex items-start gap-2.5"
                 >
@@ -763,6 +787,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               }}
               onToggleFullscreen={() => setPreviewFullscreen((v) => !v)}
               onOpenPublish={() => setDeployOpen(true)}
+              onRequestUpgrade={onNavigate ? () => onNavigate('plans') : undefined}
               onRequestAIFix={(errSummary) => {
                 setPreviewFullscreen(false);
                 setMobileTab('chat');
@@ -808,7 +833,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           setMobileTab('preview');
           setPreviewFullscreen(true);
         }}
-        onExportZip={() => exportProjectAsZip(project)}
+        onExportZip={() => exportProjectAsZip(project, showWatermark)}
         onExportCPanelZip={async () => {
           try {
             await exportProjectForCPanel(project, showWatermark);

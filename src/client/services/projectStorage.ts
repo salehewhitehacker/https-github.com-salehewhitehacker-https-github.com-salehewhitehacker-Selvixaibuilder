@@ -1,4 +1,3 @@
-import { STARTER_TEMPLATES } from '../../shared/templates/starterTemplates.ts';
 import type {
   AIUsageRecord,
   Project,
@@ -14,8 +13,6 @@ export interface WorkspaceSettings {
 
 /**
  * Modular Storage Adapter Interface.
- * MVP uses browser localStorage; swap implementation for Supabase PostgreSQL client
- * without changing UI hooks or components.
  */
 export interface ProjectStorageAdapter {
   getProjects(): Project[];
@@ -39,6 +36,8 @@ const KEYS = {
   seeded: 'selvix_mvp_seeded_v1',
 };
 
+const REMOVED_DEMO_PROJECT_ID = 'proj-demo-paybridge';
+
 const DEFAULT_PROFILE: UserProfile = {
   id: 'user-selvix-local',
   fullName: 'Selvix Builder',
@@ -60,51 +59,6 @@ const DEFAULT_SETTINGS: WorkspaceSettings = {
   editorWordWrap: true,
 };
 
-function createSeedProject(): Project {
-  const starter = STARTER_TEMPLATES[4] ?? STARTER_TEMPLATES[0];
-  const now = new Date().toISOString();
-  return {
-    id: 'proj-demo-paybridge',
-    userId: DEFAULT_PROFILE.id,
-    name: 'PayBridge Treasury Demo',
-    description: starter.description,
-    templateId: starter.id,
-    previewImage: starter.previewImage,
-    subdomainSlug: 'paybridge-treasury',
-    visibility: 'private',
-    linkAccess: 'view',
-    collaborators: [],
-    files: structuredClone(starter.files),
-    messages: [
-      {
-        id: 'msg-welcome-1',
-        role: 'assistant',
-        content:
-          'Loaded the PayBridge Treasury starter workspace. Ask me to add charts, new currency corridors, invoice exports, or edit any file directly in the Monaco editor.',
-        plan: [
-          'Multi-currency switcher (USD, NGN, KES)',
-          'Live transaction filtering and search',
-          'Responsive tabular ledger view',
-        ],
-        createdAt: now,
-      },
-    ],
-    versions: [
-      {
-        id: 'ver-initial-seed',
-        label: 'Starter template snapshot',
-        source: 'template',
-        createdAt: now,
-        files: structuredClone(starter.files),
-      },
-    ],
-    starred: true,
-    lastPrompt: 'Starter SaaS Dashboard template',
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
 function safeReadJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -125,20 +79,31 @@ function safeWriteJson<T>(key: string, value: T): void {
 
 export const localProjectStorage: ProjectStorageAdapter = {
   getProjects(): Project[] {
-    const alreadySeeded = localStorage.getItem(KEYS.seeded) === '1';
     const stored = safeReadJson<Project[]>(KEYS.projects, []);
-    if (!alreadySeeded && stored.length === 0) {
-      const demo = createSeedProject();
-      safeWriteJson(KEYS.projects, [demo]);
-      localStorage.setItem(KEYS.seeded, '1');
-      return [demo];
+    const cleaned = stored.filter((p) => p.id !== REMOVED_DEMO_PROJECT_ID);
+    if (cleaned.length !== stored.length) {
+      safeWriteJson(KEYS.projects, cleaned);
+      try {
+        if (localStorage.getItem(KEYS.activeProject) === REMOVED_DEMO_PROJECT_ID) {
+          localStorage.removeItem(KEYS.activeProject);
+        }
+      } catch {
+        // ignore
+      }
     }
-    return stored;
+    return cleaned;
   },
 
   saveProjects(projects: Project[]): void {
-    localStorage.setItem(KEYS.seeded, '1');
-    safeWriteJson(KEYS.projects, projects);
+    try {
+      localStorage.setItem(KEYS.seeded, '1');
+    } catch {
+      // ignore
+    }
+    safeWriteJson(
+      KEYS.projects,
+      projects.filter((p) => p.id !== REMOVED_DEMO_PROJECT_ID)
+    );
   },
 
   getUsageRecords(): AIUsageRecord[] {
@@ -173,7 +138,8 @@ export const localProjectStorage: ProjectStorageAdapter = {
 
   getActiveProjectId(): string | null {
     try {
-      return localStorage.getItem(KEYS.activeProject);
+      const id = localStorage.getItem(KEYS.activeProject);
+      return id === REMOVED_DEMO_PROJECT_ID ? null : id;
     } catch {
       return null;
     }
@@ -181,7 +147,7 @@ export const localProjectStorage: ProjectStorageAdapter = {
 
   saveActiveProjectId(projectId: string | null): void {
     try {
-      if (projectId) {
+      if (projectId && projectId !== REMOVED_DEMO_PROJECT_ID) {
         localStorage.setItem(KEYS.activeProject, projectId);
       } else {
         localStorage.removeItem(KEYS.activeProject);

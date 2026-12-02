@@ -1022,11 +1022,11 @@ export default function App() {
   {
     id: 'saas-dashboard',
     name: 'SaaS Dashboard',
-    category: 'Analytics & Fintech',
-    tagline: 'Multi-currency payment analytics & ledger',
+    category: 'Analytics & Operations',
+    tagline: 'Workspace metrics, usage analytics & live ledger',
     description:
-      'Operational SaaS dashboard with currency switcher (USD, NGN, KES), tabular KPI metrics, status filtering, and live transaction search.',
-    targetUseCase: 'Fintech platforms, B2B SaaS analytics, and operations teams.',
+      'Operational SaaS dashboard with metric cards, status filtering, and searchable customer activity tables.',
+    targetUseCase: 'B2B SaaS platforms, analytics portals, and product operations teams.',
     previewImage: '/src/assets/images/tpl_saas_dashboard_1795507189815.jpg',
     files: makeFiles({
       'src/index.css': `
@@ -1042,39 +1042,24 @@ body {
 import React, { useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, Search } from 'lucide-react';
 
-type Currency = 'USD' | 'NGN' | 'KES';
-
-const RATES: Record<Currency, { symbol: string; mult: number }> = {
-  USD: { symbol: '$', mult: 1 },
-  NGN: { symbol: '₦', mult: 1580 },
-  KES: { symbol: 'KSh ', mult: 129 },
-};
-
-const TRANSACTIONS = [
-  { id: 'TX-9041', merchant: 'Kora Freight Ltd', corridor: 'Lagos → Accra', amountUsd: 4250, status: 'Settled', time: '14:22 UTC' },
-  { id: 'TX-9040', merchant: 'Nairobi Roast Co.', corridor: 'Nairobi → London', amountUsd: 1890, status: 'Settled', time: '13:58 UTC' },
-  { id: 'TX-9039', merchant: 'Amani Cloud Edu', corridor: 'Kigali → Nairobi', amountUsd: 940, status: 'Processing', time: '13:14 UTC' },
-  { id: 'TX-9038', merchant: 'Savanna Solar Grid', corridor: 'Cape Town → Lusaka', amountUsd: 7120, status: 'Settled', time: '12:40 UTC' },
-  { id: 'TX-9037', merchant: 'Dakar Retail Group', corridor: 'Dakar → Abidjan', amountUsd: 615, status: 'Flagged', time: '11:51 UTC' },
+const EVENTS = [
+  { id: 'EV-4041', workspace: 'Kora Freight Ltd', region: 'East Africa', plan: 'Pro', status: 'Active', mrr: '$149' },
+  { id: 'EV-4040', workspace: 'Nairobi Roast Co.', region: 'Kenya', plan: 'Business', status: 'Active', mrr: '$299' },
+  { id: 'EV-4039', workspace: 'Amani Cloud Edu', region: 'Rwanda', plan: 'Pro', status: 'Pending', mrr: '$49' },
+  { id: 'EV-4038', workspace: 'Savanna Solar Grid', region: 'Zambia', plan: 'Enterprise', status: 'Active', mrr: '$640' },
+  { id: 'EV-4037', workspace: 'Dakar Retail Group', region: 'Senegal', plan: 'Starter', status: 'Review', mrr: '$25' },
 ];
 
 export default function App() {
-  const [currency, setCurrency] = useState<Currency>('USD');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'Settled' | 'Processing' | 'Flagged'>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Active' | 'Pending' | 'Review'>('All');
   const [search, setSearch] = useState('');
 
-  const rate = RATES[currency];
-  const formatMoney = (usd: number) => {
-    const val = Math.round(usd * rate.mult).toLocaleString();
-    return \`\${rate.symbol}\${val}\`;
-  };
-
   const rows = useMemo(() => {
-    return TRANSACTIONS.filter((tx) => {
-      const okStatus = statusFilter === 'All' || tx.status === statusFilter;
+    return EVENTS.filter((item) => {
+      const okStatus = statusFilter === 'All' || item.status === statusFilter;
       const okSearch =
-        tx.merchant.toLowerCase().includes(search.toLowerCase()) ||
-        tx.id.toLowerCase().includes(search.toLowerCase());
+        item.workspace.toLowerCase().includes(search.toLowerCase()) ||
+        item.id.toLowerCase().includes(search.toLowerCase());
       return okStatus && okSearch;
     });
   }, [statusFilter, search]);
@@ -1084,43 +1069,31 @@ export default function App() {
       <header className="bg-white border-b border-slate-200 px-6 py-4">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 font-bold text-base text-[#0A1628]">
-            <Activity className="w-5 h-5 text-orange-600" />
-            <span>PayBridge Treasury</span>
+            <Activity className="w-5 h-5 text-blue-600" />
+            <span>PulseOps SaaS Workspace</span>
           </div>
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
-            {(['USD', 'NGN', 'KES'] as const).map((cur) => (
-              <button
-                key={cur}
-                onClick={() => setCurrency(cur)}
-                className={\`px-3 py-1 text-xs font-semibold rounded-md transition-colors \${
-                  currency === cur ? 'bg-[#0A1628] text-white' : 'text-slate-600 hover:text-slate-900'
-                }\`}
-              >
-                {cur}
-              </button>
-            ))}
-          </div>
+          <div className="text-xs font-medium text-slate-500">Live Operations Overview</div>
         </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-6 py-8 space-y-6">
         <div className="grid sm:grid-cols-3 gap-4">
           <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="text-xs text-slate-500">30-Day Settlement Volume</div>
-            <div className="text-2xl font-bold mt-1 tabular-nums">{formatMoney(284500)}</div>
+            <div className="text-xs text-slate-500">Monthly Recurring Revenue</div>
+            <div className="text-2xl font-bold mt-1 tabular-nums">$42,800</div>
             <div className="text-xs text-emerald-700 mt-2 inline-flex items-center gap-1 font-medium">
-              <ArrowUpRight className="w-3.5 h-3.5" /> +18.4% vs prior period
+              <ArrowUpRight className="w-3.5 h-3.5" /> +14.2% this month
             </div>
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="text-xs text-slate-500">Active Corridors</div>
-            <div className="text-2xl font-bold mt-1 tabular-nums">12</div>
-            <div className="text-xs text-slate-500 mt-2">Pan-African &amp; UK rails</div>
+            <div className="text-xs text-slate-500">Active Workspaces</div>
+            <div className="text-2xl font-bold mt-1 tabular-nums">318</div>
+            <div className="text-xs text-slate-500 mt-2">Across 9 regions</div>
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="text-xs text-slate-500">Average Payout Speed</div>
-            <div className="text-2xl font-bold mt-1 tabular-nums text-orange-600">4.2 min</div>
-            <div className="text-xs text-slate-500 mt-2">Instant mobile money enabled</div>
+            <div className="text-xs text-slate-500">API Uptime</div>
+            <div className="text-2xl font-bold mt-1 tabular-nums text-blue-600">99.98%</div>
+            <div className="text-xs text-slate-500 mt-2">Automated edge health checks</div>
           </div>
         </div>
 
@@ -1131,12 +1104,12 @@ export default function App() {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search merchant or ID..."
+                placeholder="Search workspace or ID..."
                 className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-lg"
               />
             </div>
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
-              {(['All', 'Settled', 'Processing', 'Flagged'] as const).map((st) => (
+              {(['All', 'Active', 'Pending', 'Review'] as const).map((st) => (
                 <button
                   key={st}
                   onClick={() => setStatusFilter(st)}
@@ -1154,37 +1127,23 @@ export default function App() {
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
                 <tr>
-                  <th className="py-3 px-4 font-semibold">Reference</th>
-                  <th className="py-3 px-4 font-semibold">Merchant</th>
-                  <th className="py-3 px-4 font-semibold">Corridor</th>
+                  <th className="py-3 px-4 font-semibold">ID</th>
+                  <th className="py-3 px-4 font-semibold">Workspace</th>
+                  <th className="py-3 px-4 font-semibold">Region</th>
                   <th className="py-3 px-4 font-semibold">Status</th>
-                  <th className="py-3 px-4 font-semibold text-right">Amount ({currency})</th>
-                  <th className="py-3 px-4 font-semibold text-right">Time</th>
+                  <th className="py-3 px-4 font-semibold text-right">MRR</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {rows.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4 font-mono text-xs text-slate-500">{tx.id}</td>
-                    <td className="py-3 px-4 font-medium text-slate-900">{tx.merchant}</td>
-                    <td className="py-3 px-4 text-slate-600">{tx.corridor}</td>
-                    <td className="py-3 px-4 text-xs font-semibold">
-                      <span
-                        className={
-                          tx.status === 'Settled'
-                            ? 'text-emerald-700'
-                            : tx.status === 'Processing'
-                            ? 'text-amber-700'
-                            : 'text-red-700'
-                        }
-                      >
-                        {tx.status}
-                      </span>
-                    </td>
+                {rows.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50">
+                    <td className="py-3 px-4 font-mono text-xs text-slate-500">{item.id}</td>
+                    <td className="py-3 px-4 font-medium text-slate-900">{item.workspace}</td>
+                    <td className="py-3 px-4 text-slate-600">{item.region}</td>
+                    <td className="py-3 px-4 text-xs font-semibold">{item.status}</td>
                     <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums">
-                      {formatMoney(tx.amountUsd)}
+                      {item.mrr}
                     </td>
-                    <td className="py-3 px-4 text-right text-xs text-slate-500 tabular-nums">{tx.time}</td>
                   </tr>
                 ))}
               </tbody>

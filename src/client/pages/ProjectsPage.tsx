@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Project } from '../../shared/types/models.ts';
 import type { ProjectListFilter } from '../components/Sidebar.tsx';
+import { fetchWatermarkEntitlements } from '../services/platformApi.ts';
 import { exportProjectAsZip } from '../services/zipExporter.ts';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { RenameModal } from '../components/RenameModal.tsx';
@@ -235,7 +236,14 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => exportProjectAsZip(proj)}
+                          onClick={async () => {
+                            let showWm = true;
+                            try {
+                              const ent = await fetchWatermarkEntitlements(proj.userId, proj.id);
+                              showWm = ent.showWatermark;
+                            } catch {}
+                            await exportProjectAsZip(proj, showWm);
+                          }}
                           className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10"
                           title="Export ZIP"
                         >

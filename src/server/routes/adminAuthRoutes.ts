@@ -19,6 +19,10 @@ import {
 } from '../middleware/adminAuth.ts';
 import { recordAuditLog } from '../services/admin/auditService.ts';
 import {
+  getWatermarkEntitlements,
+  syncUserProjectsMetadata,
+} from '../services/admin/platformCatalogService.ts';
+import {
   buildOtpAuthUri,
   constantTimeCompare,
   decryptSecret,
@@ -89,6 +93,58 @@ publicAuthRouter.post('/sync', async (req, res) => {
   } catch (err) {
     console.error('[Auth Sync Error]', err);
     res.status(500).json({ error: 'Failed to synchronize user workspace record.' });
+  }
+});
+
+/**
+ * GET /api/auth/entitlements?uid=...&projectId=...
+ * Server-authoritative plan tier, credits balance, and watermark enforcement status.
+ * Client UI, preview, ZIP export, and live deploy all respect this PostgreSQL truth.
+ */
+publicAuthRouter.get('/entitlements', async (req, res) => {
+  try {
+    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : undefined;
+    const entitlements = await getWatermarkEntitlements(uid, projectId);
+    res.json({ ok: true, entitlements });
+  } catch (err) {
+    console.error('[Auth Entitlements Error]', err);
+    res.status(500).json({ error: 'Failed to load workspace entitlements.' });
+  }
+});
+
+/**
+ * POST /api/auth/projects/sync
+ * Syncs workspace project metadata to PostgreSQL user_projects so Admin can view
+ * every user project and toggle watermark visibility per project.
+ * NEVER allows client to set watermarkOverride.
+ */
+publicAuthRouter.post('/projects/sync', async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as {
+      ownerUid?: string;
+      ownerEmail?: string;
+      projects?: Array<{
+        id: string;
+        name: string;
+        subdomainSlug?: string;
+        filesCount?: number;
+      }>;
+    };
+    const ownerUid = typeof body.ownerUid === 'string' ? body.ownerUid.trim() : '';
+    if (!ownerUid) {
+      res.status(400).json({ error: 'ownerUid is required.' });
+      return;
+    }
+    await syncUserProjectsMetadata({
+      ownerUid,
+      ownerEmail: typeof body.ownerEmail === 'string' ? body.ownerEmail : '',
+      projects: Array.isArray(body.projects) ? body.projects : [],
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[Projects Sync Error]', err);
+    res.status(500).json({ error: 'Failed to sync workspace projects.' });
   }
 });
 

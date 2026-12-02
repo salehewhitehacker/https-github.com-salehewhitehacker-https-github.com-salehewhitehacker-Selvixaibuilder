@@ -40,6 +40,16 @@ interface DeployModalProps {
   onClose: () => void;
 }
 
+const DEPLOY_DURATION_MS = 25000;
+
+const DEPLOY_STAGES = [
+  { threshold: 0, label: 'Packaging project files & dependencies' },
+  { threshold: 22, label: 'Optimizing HTML5, CSS & JS production bundle' },
+  { threshold: 48, label: 'Provisioning subdomain routing & SSL certificate' },
+  { threshold: 74, label: 'Uploading build & syncing Selvix Cloud' },
+  { threshold: 92, label: 'Verifying live site health & readiness' },
+];
+
 export const DeployModal: React.FC<DeployModalProps> = ({
   open,
   projectId,
@@ -64,12 +74,42 @@ export const DeployModal: React.FC<DeployModalProps> = ({
 
   const [copied, setCopied] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [deployProgress, setDeployProgress] = useState(0);
+  const [deployRemainingSec, setDeployRemainingSec] = useState(25);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [liveDeployment, setLiveDeployment] = useState<PublishedDeploymentDTO | null>(null);
   const [publishedToast, setPublishedToast] = useState(false);
+  const deployIntervalRef = React.useRef<number | null>(null);
+  const deployTimeoutRef = React.useRef<number | null>(null);
+  const deployAttemptIdRef = React.useRef(0);
+
+  const clearDeployTimer = () => {
+    if (deployIntervalRef.current !== null) {
+      window.clearInterval(deployIntervalRef.current);
+      deployIntervalRef.current = null;
+    }
+    if (deployTimeoutRef.current !== null) {
+      window.clearTimeout(deployTimeoutRef.current);
+      deployTimeoutRef.current = null;
+    }
+  };
 
   useEffect(() => {
-    if (!open) return;
+    return () => {
+      deployAttemptIdRef.current += 1;
+      clearDeployTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      deployAttemptIdRef.current += 1;
+      clearDeployTimer();
+      setPublishing(false);
+      setDeployProgress(0);
+      setDeployRemainingSec(Math.ceil(DEPLOY_DURATION_MS / 1000));
+      return;
+    }
     setSlugInput(currentSlug || slugifySubdomain(projectName));
     setPublishError(null);
     setPublishedToast(false);
@@ -112,33 +152,68 @@ export const DeployModal: React.FC<DeployModalProps> = ({
 
   const handlePublishLive = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (publishing) return;
+    clearDeployTimer();
+    const attemptId = ++deployAttemptIdRef.current;
     setPublishing(true);
     setPublishError(null);
+    setDeployProgress(2);
+    setDeployRemainingSec(Math.ceil(DEPLOY_DURATION_MS / 1000));
+
+    const startedAt = Date.now();
+    deployIntervalRef.current = window.setInterval(() => {
+      if (deployAttemptIdRef.current !== attemptId) return;
+      const elapsed = Date.now() - startedAt;
+      const ratio = Math.min(1, elapsed / DEPLOY_DURATION_MS);
+      const eased = Math.min(99, Math.max(2, Math.round(ratio * 100)));
+      const remaining = Math.max(0, Math.ceil((DEPLOY_DURATION_MS - elapsed) / 1000));
+      setDeployProgress(eased);
+      setDeployRemainingSec(remaining);
+    }, 200);
+
     try {
       const fileEntries = Object.values(files).map((f) => ({
         path: f.path,
         content: f.content,
       }));
-      const dep = await publishProjectLive({
-        projectId,
-        ownerUid,
-        slug: cleanSlug,
-        title: projectName,
-        customDomain: customDomain.trim() || undefined,
-        deployTarget,
-        files: fileEntries,
+      const minimumDelayPromise = new Promise<void>((resolve) => {
+        deployTimeoutRef.current = window.setTimeout(resolve, DEPLOY_DURATION_MS);
       });
+      const [dep] = await Promise.all([
+        publishProjectLive({
+          projectId,
+          ownerUid,
+          slug: cleanSlug,
+          title: projectName,
+          customDomain: customDomain.trim() || undefined,
+          deployTarget,
+          files: fileEntries,
+        }),
+        minimumDelayPromise,
+      ]);
+
+      if (deployAttemptIdRef.current !== attemptId) return;
+
+      clearDeployTimer();
+      setDeployProgress(100);
+      setDeployRemainingSec(0);
       setLiveDeployment(dep);
       setSlugInput(dep.slug);
       onSaveSubdomain(projectId, dep.slug);
       setPublishedToast(true);
       setTimeout(() => setPublishedToast(false), 2500);
     } catch (err) {
+      if (deployAttemptIdRef.current !== attemptId) return;
+      clearDeployTimer();
+      setDeployProgress(0);
       setPublishError(
         err instanceof Error ? err.message : 'Failed to bundle and deploy application.'
       );
     } finally {
-      setPublishing(false);
+      if (deployAttemptIdRef.current === attemptId) {
+        clearDeployTimer();
+        setPublishing(false);
+      }
     }
   };
 
@@ -365,7 +440,7 @@ export const DeployModal: React.FC<DeployModalProps> = ({
                     {publishing ? (
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Deploying...</span>
+                        <span className="tabular-nums">Deploying... {deployProgress}%</span>
                       </>
                     ) : (
                       <>
@@ -382,6 +457,59 @@ export const DeployModal: React.FC<DeployModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {publishing && (
+                <div className="rounded-xl border border-blue-200 dark:border-[#155EEF]/40 bg-blue-50/70 dark:bg-[#155EEF]/10 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#155EEF] dark:text-[#60A5FA]" />
+                      <span>Building &amp; deploying to {cleanSlug}.selvixtech.online</span>
+                    </div>
+                    <span className="font-mono font-semibold text-[#155EEF] dark:text-[#60A5FA] tabular-nums">
+                      {deployProgress}% · ~{deployRemainingSec}s left
+                    </span>
+                  </div>
+
+                  <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#155EEF] to-orange-500 transition-all duration-200 ease-out"
+                      style={{ width: `${deployProgress}%` }}
+                    />
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-1.5 pt-0.5">
+                    {DEPLOY_STAGES.map((stage, idx) => {
+                      const nextThreshold = DEPLOY_STAGES[idx + 1]?.threshold ?? 100;
+                      const isDone = deployProgress >= nextThreshold;
+                      const isActive =
+                        deployProgress >= stage.threshold && deployProgress < nextThreshold;
+                      return (
+                        <div
+                          key={stage.label}
+                          className={`flex items-center gap-2 text-[11px] ${
+                            isDone
+                              ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                              : isActive
+                              ? 'text-slate-900 dark:text-white font-semibold'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {isDone ? (
+                            <Check className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+                          ) : isActive ? (
+                            <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-[#155EEF]" />
+                          ) : (
+                            <span className="w-3.5 h-3.5 shrink-0 flex items-center justify-center">
+                              <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                            </span>
+                          )}
+                          <span className="truncate">{stage.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {(liveDeployment || publishedAt) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">

@@ -336,6 +336,43 @@ export const publishedDeployments = pgTable(
   ]
 );
 
+export const userProjects = pgTable(
+  'user_projects',
+  {
+    projectId: text('project_id').primaryKey(),
+    ownerUid: text('owner_uid').notNull(),
+    ownerEmail: text('owner_email').notNull().default(''),
+    name: text('name').notNull(),
+    subdomainSlug: text('subdomain_slug').notNull().default(''),
+    filesCount: integer('files_count').notNull().default(0),
+    watermarkOverride: text('watermark_override').notNull().default('auto'), // auto | force_on | force_off
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('user_projects_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_analytics','public'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('user_projects_insert_policy', {
+      for: 'insert',
+      to: 'public',
+      withCheck: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics','public'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('user_projects_update_policy', {
+      for: 'update',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('user_projects_delete_policy', {
+      for: 'delete',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
 export const platformIntegrations = pgTable(
   'platform_integrations',
   {
@@ -357,6 +394,13 @@ export const platformIntegrations = pgTable(
     netlifyTokenEncrypted: text('netlify_token_encrypted'),
     githubOauthEncrypted: text('github_oauth_encrypted'),
     supabaseOauthEncrypted: text('supabase_oauth_encrypted'),
+    cpanelHost: text('cpanel_host'),
+    cpanelUsername: text('cpanel_username'),
+    cpanelTokenEncrypted: text('cpanel_token_encrypted'),
+    resendKeyEncrypted: text('resend_key_encrypted'),
+    supportEmail: text('support_email').notNull().default('support@selvixtech.online'),
+    primaryDomain: text('primary_domain').notNull().default('builder.selvixtech.online'),
+    wildcardDomain: text('wildcard_domain').notNull().default('selvixtech.online'),
     updatedBy: text('updated_by'),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },

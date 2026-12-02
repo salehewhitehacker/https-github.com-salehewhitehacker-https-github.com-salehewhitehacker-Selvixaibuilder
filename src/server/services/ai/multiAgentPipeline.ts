@@ -7,8 +7,12 @@ import type {
   ToolStepSummary,
 } from '../../../shared/types/models.ts';
 import { sanitizeVirtualPath } from '../../middleware/validateInput.ts';
+import { sanitizeAntiWatermarkCode } from '../../../shared/watermark/selvixBadge.ts';
 import { buildUserPromptPayload, SELVIX_BUILDER_SYSTEM_INSTRUCTION } from '../../utils/promptTemplates.ts';
-import { getEffectiveGeminiRuntimeConfig } from '../admin/platformCatalogService.ts';
+import {
+  getEffectiveGeminiRuntimeConfig,
+  shouldShowWatermarkForUser,
+} from '../admin/platformCatalogService.ts';
 import { bundleVirtualProject } from '../preview/bundlerService.ts';
 import { createGeminiClientWithKey, MaintenanceModeError, MissingApiKeyError } from './geminiClient.ts';
 import { detectImageGenerationIntent, generateStudioImages } from './imageStudioService.ts';
@@ -506,6 +510,18 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
         .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
         .slice(0, 3)
     : undefined;
+
+  const enforceWatermark = await shouldShowWatermarkForUser(
+    request.userId || '',
+    request.projectId
+  );
+  if (enforceWatermark && sanitizedFiles.length > 0) {
+    sanitizedFiles = sanitizedFiles.map((f) =>
+      f.action === 'delete'
+        ? f
+        : { ...f, content: sanitizeAntiWatermarkCode(f.content) }
+    );
+  }
 
   return {
     assistantMessage: finalMessage,

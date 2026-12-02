@@ -188,6 +188,7 @@ export interface AIBuildAttachmentInput {
 export interface AIBuildRequest {
   userId?: string;
   userPlanTier?: string;
+  projectId?: string;
   prompt: string;
   mode: 'build' | 'plan' | 'fix';
   projectName: string;
@@ -466,6 +467,16 @@ export interface IntegrationConfigSummary {
   maskedGithubOauth: string;
   hasSupabaseOauth: boolean;
   maskedSupabaseOauth: string;
+  cpanelHost: string;
+  cpanelUsername: string;
+  hasCpanelToken: boolean;
+  maskedCpanelToken: string;
+  hasResendKey: boolean;
+  maskedResendKey: string;
+  supportEmail: string;
+  primaryDomain: string;
+  wildcardDomain: string;
+  keySources?: Record<string, 'database' | 'env' | 'none'>;
   updatedBy?: string | null;
   updatedAt?: string | null;
 }
@@ -531,4 +542,33 @@ export interface ReferralSummaryDTO {
   };
   history: ReferralRecordDTO[];
 }
+
+export interface AdminProjectRecord {
+  projectId: string;
+  ownerUid: string;
+  ownerEmail: string;
+  ownerPlanTier: string;
+  name: string;
+  subdomainSlug: string;
+  filesCount: number;
+  watermarkOverride: WatermarkOverride;
+  effectiveWatermark: boolean;
+  deploymentSlug: string | null;
+  deploymentStatus: 'active' | 'suspended' | null;
+  visitsCount: number;
+  updatedAt: string | null;
+  createdAt: string | null;
+}
+
+export interface WatermarkEntitlementDTO {
+  planTier: string;
+  creditsBalance: number;
+  userWatermarkOverride: WatermarkOverride;
+  projectWatermarkOverride: WatermarkOverride;
+  globalWatermarkEnabled: boolean;
+  showWatermark: boolean;
+  canRemoveByPlan: boolean;
+  requiresPlanUsd: number;
+}
+
 

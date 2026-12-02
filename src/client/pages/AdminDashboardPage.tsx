@@ -3,6 +3,8 @@ import {
   Activity,
   AlertCircle,
   ArrowLeft,
+  ArrowUpRight,
+  BadgeCheck,
   Ban,
   BarChart3,
   Check,
@@ -45,6 +47,7 @@ import type {
   AIConfigSummary,
   AdminAnalyticsDTO,
   AdminDeploymentRecord,
+  AdminProjectRecord,
   AdminSessionInfo,
   AdminUserRecord,
   AnalyticsDateRange,
@@ -59,7 +62,9 @@ import type {
   WatermarkOverride,
 } from '../../shared/types/models.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { SelvixWatermarkBadge } from '../components/SelvixWatermarkBadge.tsx';
 import {
+  applyAdminWatermarkBulk,
   changeAdminPassword,
   createAdminTemplate,
   createAdminUser,
@@ -74,6 +79,7 @@ import {
   fetchAdminMe,
   fetchAdminOverview,
   fetchAdminPlans,
+  fetchAdminProjects,
   fetchAdminReferrals,
   fetchAdminTemplates,
   fetchAdminTransactions,
@@ -83,9 +89,12 @@ import {
   restoreDefaultAdminTemplates,
   setupTwoFactor,
   testAdminAIConfig,
+  testAdminAIProvider,
+  testAdminIntegration,
   updateAdminAIConfig,
   updateAdminIntegrations,
   updateAdminPlan,
+  updateAdminProjectWatermark,
   updateAdminReferralSettings,
   updateAdminReferralStatus,
   updateAdminTemplate,
@@ -100,11 +109,14 @@ import {
 type AdminTab =
   | 'overview'
   | 'analytics'
+  | 'treasury'
   | 'users'
   | 'deployments'
+  | 'watermark'
   | 'referrals'
   | 'templates'
   | 'plans'
+  | 'api-vault'
   | 'ai'
   | 'integrations'
   | 'security';
@@ -254,9 +266,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   });
   const [testingAI, setTestingAI] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<string | null>(null);
+  const [testingProviderKey, setTestingProviderKey] = useState<string | null>(null);
+  const [providerTestResults, setProviderTestResults] = useState<
+    Record<string, { ok: boolean; text: string }>
+  >({});
 
   // Deployments & Subdomains Monitor state
   const [deploymentsList, setDeploymentsList] = useState<AdminDeploymentRecord[]>([]);
+  const [adminProjectsList, setAdminProjectsList] = useState<AdminProjectRecord[]>([]);
+  const [watermarkSearch, setWatermarkSearch] = useState('');
+  const [bulkWatermarkLoading, setBulkWatermarkLoading] = useState(false);
   const [inspectingSlug, setInspectingSlug] = useState<string | null>(null);
 
   // Payment Gateways, Hidden Deploy Engines & Transactions state
@@ -272,15 +291,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     stripeKey: '',
     paypalEnabled: false,
     paypalKey: '',
-    whatsappMerchantPhone: '+255700000000',
+    whatsappMerchantPhone: '+255755000000',
     vercelEnabled: false,
     vercelToken: '',
     netlifyEnabled: false,
     netlifyToken: '',
     githubOauthSecret: '',
     supabaseOauthSecret: '',
+    cpanelHost: '',
+    cpanelUsername: '',
+    cpanelToken: '',
+    resendKey: '',
+    supportEmail: 'support@selvixtech.online',
+    primaryDomain: 'builder.selvixtech.online',
+    wildcardDomain: 'selvixtech.online',
   });
   const [savingIntegrations, setSavingIntegrations] = useState(false);
+  const [savingAllApis, setSavingAllApis] = useState(false);
   const [transactionsList, setTransactionsList] = useState<PaymentTransactionDTO[]>([]);
 
   // Security & Audit Logs state
@@ -305,6 +332,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [referralsList, setReferralsList] = useState<ReferralRecordDTO[]>([]);
   const [savingReferrals, setSavingReferrals] = useState(false);
 
+  // PayBridge Treasury state (Admin-only multi-currency settlement monitor)
+  const [treasuryCurrency, setTreasuryCurrency] = useState<'USD' | 'NGN' | 'KES' | 'TZS'>('USD');
+  const [treasuryStatus, setTreasuryStatus] = useState<'All' | 'completed' | 'pending' | 'failed'>('All');
+  const [treasurySearch, setTreasurySearch] = useState('');
+
   const notify = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
     if (type === 'ok') {
@@ -320,7 +352,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       const meRes = await fetchAdminMe(token);
       setAdminUser(meRes.user);
 
-      const [ov, usr, tpls, plns, aiCfg, logs, admAnalytics, refData, deps, intCfg, txs] =
+      const [ov, usr, tpls, plns, aiCfg, logs, admAnalytics, refData, deps, prjs, intCfg, txs] =
         await Promise.all([
           fetchAdminOverview(token),
           fetchAdminUsers(token),
@@ -331,6 +363,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           fetchAdminAnalytics(token, analyticsRange),
           fetchAdminReferrals(token),
           fetchAdminDeployments(token).catch(() => [] as AdminDeploymentRecord[]),
+          fetchAdminProjects(token).catch(() => [] as AdminProjectRecord[]),
           fetchAdminIntegrations(token).catch(() => null),
           fetchAdminTransactions(token).catch(() => [] as PaymentTransactionDTO[]),
         ]);
@@ -363,6 +396,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       setReferralSettings(refData.settings);
       setReferralsList(refData.referrals);
       setDeploymentsList(deps);
+      setAdminProjectsList(prjs);
       if (intCfg) {
         setIntegrations(intCfg);
         setIntForm((prev) => ({
@@ -372,9 +406,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           flutterwaveEnabled: intCfg.flutterwaveEnabled,
           stripeEnabled: intCfg.stripeEnabled,
           paypalEnabled: intCfg.paypalEnabled,
-          whatsappMerchantPhone: intCfg.whatsappMerchantPhone || '+255700000000',
+          whatsappMerchantPhone: intCfg.whatsappMerchantPhone || '+255755000000',
           vercelEnabled: intCfg.vercelEnabled,
           netlifyEnabled: intCfg.netlifyEnabled,
+          cpanelHost: intCfg.cpanelHost || '',
+          cpanelUsername: intCfg.cpanelUsername || '',
+          supportEmail: intCfg.supportEmail || 'support@selvixtech.online',
+          primaryDomain: intCfg.primaryDomain || 'builder.selvixtech.online',
+          wildcardDomain: intCfg.wildcardDomain || 'selvixtech.online',
         }));
       }
       setTransactionsList(txs);
@@ -691,49 +730,217 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const handleProjectWatermarkChange = async (
+    projectId: string,
+    watermarkOverride: WatermarkOverride
+  ) => {
+    try {
+      await updateAdminProjectWatermark(token, projectId, watermarkOverride);
+      notify('ok', `Project watermark set to "${watermarkOverride}".`);
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to update project watermark.');
+    }
+  };
+
+  const handleBulkWatermark = async (
+    mode: 'disable_all' | 'enable_plan_policy' | 'force_on_all'
+  ) => {
+    setBulkWatermarkLoading(true);
+    try {
+      await applyAdminWatermarkBulk(token, mode);
+      notify(
+        'ok',
+        mode === 'disable_all'
+          ? 'Watermark disabled across ALL users, ALL projects, and ALL live sites.'
+          : mode === 'force_on_all'
+          ? 'Watermark forced ON across all users and projects.'
+          : 'Auto plan policy enabled ($25+ Pro removes watermark automatically).'
+      );
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to update global watermark policy.');
+    } finally {
+      setBulkWatermarkLoading(false);
+    }
+  };
+
+  const buildIntegrationsPayload = (): Record<string, unknown> => {
+    const payload: Record<string, unknown> = {
+      azampayEnabled: intForm.azampayEnabled,
+      selcomEnabled: intForm.selcomEnabled,
+      flutterwaveEnabled: intForm.flutterwaveEnabled,
+      stripeEnabled: intForm.stripeEnabled,
+      paypalEnabled: intForm.paypalEnabled,
+      whatsappMerchantPhone: intForm.whatsappMerchantPhone.trim(),
+      vercelEnabled: intForm.vercelEnabled,
+      netlifyEnabled: intForm.netlifyEnabled,
+      cpanelHost: intForm.cpanelHost.trim(),
+      cpanelUsername: intForm.cpanelUsername.trim(),
+      supportEmail: intForm.supportEmail.trim(),
+      primaryDomain: intForm.primaryDomain.trim(),
+      wildcardDomain: intForm.wildcardDomain.trim(),
+    };
+    if (intForm.azampayKey.trim()) payload.azampayKey = intForm.azampayKey.trim();
+    if (intForm.selcomKey.trim()) payload.selcomKey = intForm.selcomKey.trim();
+    if (intForm.flutterwaveKey.trim()) payload.flutterwaveKey = intForm.flutterwaveKey.trim();
+    if (intForm.stripeKey.trim()) payload.stripeKey = intForm.stripeKey.trim();
+    if (intForm.paypalKey.trim()) payload.paypalKey = intForm.paypalKey.trim();
+    if (intForm.vercelToken.trim()) payload.vercelToken = intForm.vercelToken.trim();
+    if (intForm.netlifyToken.trim()) payload.netlifyToken = intForm.netlifyToken.trim();
+    if (intForm.githubOauthSecret.trim()) payload.githubOauth = intForm.githubOauthSecret.trim();
+    if (intForm.supabaseOauthSecret.trim()) payload.supabaseOauth = intForm.supabaseOauthSecret.trim();
+    if (intForm.cpanelToken.trim()) payload.cpanelToken = intForm.cpanelToken.trim();
+    if (intForm.resendKey.trim()) payload.resendKey = intForm.resendKey.trim();
+    return payload;
+  };
+
+  const resetSecretInputs = () => {
+    setAiForm((prev) => ({
+      ...prev,
+      apiKeyOverride: '',
+      openrouterApiKey: '',
+      deepseekApiKey: '',
+      groqApiKey: '',
+    }));
+    setIntForm((prev) => ({
+      ...prev,
+      azampayKey: '',
+      selcomKey: '',
+      flutterwaveKey: '',
+      stripeKey: '',
+      paypalKey: '',
+      vercelToken: '',
+      netlifyToken: '',
+      githubOauthSecret: '',
+      supabaseOauthSecret: '',
+      cpanelToken: '',
+      resendKey: '',
+    }));
+  };
+
   const handleSaveIntegrations = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingIntegrations(true);
     try {
-      const payload: Record<string, unknown> = {
-        azampayEnabled: intForm.azampayEnabled,
-        selcomEnabled: intForm.selcomEnabled,
-        flutterwaveEnabled: intForm.flutterwaveEnabled,
-        stripeEnabled: intForm.stripeEnabled,
-        paypalEnabled: intForm.paypalEnabled,
-        whatsappMerchantPhone: intForm.whatsappMerchantPhone.trim(),
-        vercelEnabled: intForm.vercelEnabled,
-        netlifyEnabled: intForm.netlifyEnabled,
-      };
-      if (intForm.azampayKey.trim()) payload.azampayKey = intForm.azampayKey.trim();
-      if (intForm.selcomKey.trim()) payload.selcomKey = intForm.selcomKey.trim();
-      if (intForm.flutterwaveKey.trim()) payload.flutterwaveKey = intForm.flutterwaveKey.trim();
-      if (intForm.stripeKey.trim()) payload.stripeKey = intForm.stripeKey.trim();
-      if (intForm.paypalKey.trim()) payload.paypalKey = intForm.paypalKey.trim();
-      if (intForm.vercelToken.trim()) payload.vercelToken = intForm.vercelToken.trim();
-      if (intForm.netlifyToken.trim()) payload.netlifyToken = intForm.netlifyToken.trim();
-      if (intForm.githubOauthSecret.trim()) payload.githubOauthSecret = intForm.githubOauthSecret.trim();
-      if (intForm.supabaseOauthSecret.trim()) payload.supabaseOauthSecret = intForm.supabaseOauthSecret.trim();
-
-      const updated = await updateAdminIntegrations(token, payload);
+      const updated = await updateAdminIntegrations(token, buildIntegrationsPayload());
       setIntegrations(updated);
-      setIntForm((prev) => ({
-        ...prev,
-        azampayKey: '',
-        selcomKey: '',
-        flutterwaveKey: '',
-        stripeKey: '',
-        paypalKey: '',
-        vercelToken: '',
-        netlifyToken: '',
-        githubOauthSecret: '',
-        supabaseOauthSecret: '',
-      }));
-      notify('ok', 'Payment gateways & encrypted cloud tokens saved.');
+      resetSecretInputs();
+      notify('ok', 'Payment gateways, hosting tokens & platform settings saved.');
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Failed to save integrations.');
     } finally {
       setSavingIntegrations(false);
+    }
+  };
+
+  const handleSaveAllApis = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingAllApis(true);
+    try {
+      const [updatedAi, updatedInt] = await Promise.all([
+        updateAdminAIConfig(token, {
+          activeModel: aiForm.activeModel,
+          fallbackModel: aiForm.fallbackModel,
+          freeTierModel: aiForm.freeTierModel,
+          proTierModel: aiForm.proTierModel,
+          architectModel: aiForm.architectModel,
+          coderModel: aiForm.coderModel,
+          debuggerModel: aiForm.debuggerModel,
+          multiAgentEnabled: aiForm.multiAgentEnabled,
+          defaultWatermarkEnabled: aiForm.defaultWatermarkEnabled,
+          maxTokensPerRequest: aiForm.maxTokensPerRequest,
+          dailyFreeCredits: aiForm.dailyFreeCredits,
+          maintenanceMode: aiForm.maintenanceMode,
+          apiKeyOverride: aiForm.apiKeyOverride.trim() || undefined,
+          openrouterApiKey: aiForm.openrouterApiKey.trim() || undefined,
+          deepseekApiKey: aiForm.deepseekApiKey.trim() || undefined,
+          groqApiKey: aiForm.groqApiKey.trim() || undefined,
+        }),
+        updateAdminIntegrations(token, buildIntegrationsPayload()),
+      ]);
+      setAiConfig(updatedAi);
+      setIntegrations(updatedInt);
+      resetSecretInputs();
+      notify('ok', 'All AI, Payment, Hosting, OAuth & Platform APIs saved securely.');
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to save API settings.');
+    } finally {
+      setSavingAllApis(false);
+    }
+  };
+
+  const handleClearAISecret = async (
+    flag: 'clearApiKeyOverride' | 'clearOpenrouterKey' | 'clearDeepseekKey' | 'clearGroqKey',
+    label: string
+  ) => {
+    try {
+      const updated = await updateAdminAIConfig(token, { [flag]: true });
+      setAiConfig(updated);
+      notify('ok', `${label} override cleared from database.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : `Failed to clear ${label}.`);
+    }
+  };
+
+  const handleClearIntegrationSecret = async (clearFlag: string, label: string) => {
+    try {
+      const updated = await updateAdminIntegrations(token, { [clearFlag]: true });
+      setIntegrations(updated);
+      notify('ok', `${label} cleared from database.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : `Failed to clear ${label}.`);
+    }
+  };
+
+  const handleTestAIProvider = async (provider: 'gemini' | 'openrouter' | 'deepseek' | 'groq') => {
+    setTestingProviderKey(`ai:${provider}`);
+    try {
+      const res = await testAdminAIProvider(token, provider);
+      setProviderTestResults((prev) => ({
+        ...prev,
+        [`ai:${provider}`]: {
+          ok: true,
+          text: `${res.detail || 'Connected'} (${res.latencyMs ?? 0}ms)`,
+        },
+      }));
+    } catch (err) {
+      setProviderTestResults((prev) => ({
+        ...prev,
+        [`ai:${provider}`]: {
+          ok: false,
+          text: err instanceof Error ? err.message : 'Connection failed.',
+        },
+      }));
+    } finally {
+      setTestingProviderKey(null);
+    }
+  };
+
+  const handleTestIntegrationProvider = async (
+    provider: 'vercel' | 'netlify' | 'stripe' | 'flutterwave' | 'resend'
+  ) => {
+    setTestingProviderKey(`int:${provider}`);
+    try {
+      const res = await testAdminIntegration(token, provider);
+      setProviderTestResults((prev) => ({
+        ...prev,
+        [`int:${provider}`]: {
+          ok: true,
+          text: `${res.detail || 'Connected'} (${res.latencyMs ?? 0}ms)`,
+        },
+      }));
+    } catch (err) {
+      setProviderTestResults((prev) => ({
+        ...prev,
+        [`int:${provider}`]: {
+          ok: false,
+          text: err instanceof Error ? err.message : 'Connection failed.',
+        },
+      }));
+    } finally {
+      setTestingProviderKey(null);
     }
   };
 
@@ -800,11 +1007,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
+    { id: 'treasury', label: 'PayBridge Treasury', icon: Coins },
     { id: 'users', label: 'Users & Credits', icon: Users },
-    { id: 'deployments', label: 'Subdomains & Sites', icon: Globe },
+    { id: 'deployments', label: 'Projects & Live Sites', icon: Globe },
+    { id: 'watermark', label: 'Watermark Control', icon: BadgeCheck },
     { id: 'referrals', label: 'Referrals & Offers', icon: Gift },
     { id: 'templates', label: 'Templates & Images', icon: LayoutTemplate },
     { id: 'plans', label: 'Plans & Features', icon: CreditCard },
+    { id: 'api-vault', label: 'All APIs & Vault', icon: KeyRound },
     { id: 'ai', label: 'Multi-Agent AI & Keys', icon: Cpu },
     { id: 'integrations', label: 'Gateways & Cloud', icon: Plug },
     { id: 'security', label: 'Security & Audit Logs', icon: ShieldCheck },
@@ -1181,6 +1391,225 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* 1C. PAYBRIDGE TREASURY (ADMIN-ONLY MULTI-CURRENCY SETTLEMENTS) */}
+              {activeTab === 'treasury' && (() => {
+                const RATES: Record<'USD' | 'NGN' | 'KES' | 'TZS', { symbol: string; mult: number }> = {
+                  USD: { symbol: '$', mult: 1 },
+                  NGN: { symbol: '₦', mult: 1580 },
+                  KES: { symbol: 'KSh ', mult: 129 },
+                  TZS: { symbol: 'TZS ', mult: 2650 },
+                };
+                const rate = RATES[treasuryCurrency];
+                const formatTreasury = (usdAmount: number) =>
+                  `${rate.symbol}${Math.round(usdAmount * rate.mult).toLocaleString()}`;
+
+                const liveCompletedUsd = transactionsList
+                  .filter((t) => t.status === 'completed')
+                  .reduce(
+                    (sum, t) =>
+                      sum + (t.currency === 'TZS' ? t.amount / 2650 : t.amount),
+                    0
+                  );
+                const displayVolumeUsd = liveCompletedUsd > 0 ? liveCompletedUsd : 284500;
+                const filteredTreasuryTx = transactionsList.filter((tx) => {
+                  const okStatus = treasuryStatus === 'All' || tx.status === treasuryStatus;
+                  const q = treasurySearch.trim().toLowerCase();
+                  const okSearch =
+                    !q ||
+                    tx.reference.toLowerCase().includes(q) ||
+                    tx.userEmail.toLowerCase().includes(q) ||
+                    tx.provider.toLowerCase().includes(q) ||
+                    tx.planTier.toLowerCase().includes(q);
+                  return okStatus && okSearch;
+                });
+
+                return (
+                  <div className="max-w-6xl space-y-6">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
+                          <Activity className="w-5 h-5 text-orange-500" />
+                          <span>PayBridge Treasury</span>
+                        </h1>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                          Admin-only settlement monitor across USD, NGN, KES, and TZS mobile-money corridors.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-1">
+                        {(['USD', 'NGN', 'KES', 'TZS'] as const).map((cur) => (
+                          <button
+                            key={cur}
+                            type="button"
+                            onClick={() => setTreasuryCurrency(cur)}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                              treasuryCurrency === cur
+                                ? 'bg-[#0B57D0] text-white'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            {cur}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid sm:grid-cols-3 gap-4">
+                      <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-1">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          30-Day Settlement Volume
+                        </div>
+                        <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+                          {formatTreasury(displayVolumeUsd)}
+                        </div>
+                        <div className="text-xs text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1 font-medium pt-1">
+                          <ArrowUpRight className="w-3.5 h-3.5" />
+                          <span>
+                            {liveCompletedUsd > 0
+                              ? `${transactionsList.filter((t) => t.status === 'completed').length} verified payouts`
+                              : '+18.4% vs prior period'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-1">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          Active Corridors
+                        </div>
+                        <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+                          12
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 pt-1">
+                          Pan-African &amp; UK rails
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-1">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          Average Payout Speed
+                        </div>
+                        <div className="text-2xl font-bold tabular-nums text-orange-600 dark:text-orange-400">
+                          4.2 min
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 pt-1">
+                          Instant mobile money enabled
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden">
+                      <div className="p-4 border-b border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+                        <div className="relative w-full sm:w-64">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            value={treasurySearch}
+                            onChange={(e) => setTreasurySearch(e.target.value)}
+                            placeholder="Search reference, email, gateway..."
+                            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070B14] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-[#070B14] p-1">
+                          {(['All', 'completed', 'pending', 'failed'] as const).map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() => setTreasuryStatus(st)}
+                              className={`px-3 py-1 text-xs font-semibold rounded-md capitalize transition-colors cursor-pointer ${
+                                treasuryStatus === st
+                                  ? 'bg-white dark:bg-[#0B57D0] text-slate-900 dark:text-white shadow-2xs'
+                                  : 'text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {st}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {filteredTreasuryTx.length === 0 ? (
+                        <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                          No live settlement transactions match your filter yet. Checkout payments from AzamPay, Selcom, Flutterwave, Stripe, or PayPal appear here automatically.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-50 dark:bg-[#070B14] border-b border-slate-200 dark:border-white/10 text-slate-500">
+                              <tr>
+                                <th className="py-2.5 px-4 font-semibold">Reference</th>
+                                <th className="py-2.5 px-4 font-semibold">Customer</th>
+                                <th className="py-2.5 px-4 font-semibold">Gateway / Rail</th>
+                                <th className="py-2.5 px-4 font-semibold">Plan</th>
+                                <th className="py-2.5 px-4 font-semibold">Status</th>
+                                <th className="py-2.5 px-4 font-semibold text-right">
+                                  Converted ({treasuryCurrency})
+                                </th>
+                                <th className="py-2.5 px-4 font-semibold text-right">Action</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                              {filteredTreasuryTx.map((tx) => {
+                                const usdVal = tx.currency === 'TZS' ? tx.amount / 2650 : tx.amount;
+                                return (
+                                  <tr key={tx.id} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
+                                    <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500">
+                                      {tx.reference}
+                                    </td>
+                                    <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-white">
+                                      {tx.userEmail}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
+                                      {tx.provider} {tx.phoneNumber ? `(${tx.phoneNumber})` : ''}
+                                    </td>
+                                    <td className="py-2.5 px-4">{tx.planTier}</td>
+                                    <td className="py-2.5 px-4 font-semibold capitalize">
+                                      <span
+                                        className={
+                                          tx.status === 'completed'
+                                            ? 'text-emerald-600 dark:text-emerald-400'
+                                            : tx.status === 'pending'
+                                            ? 'text-amber-600 dark:text-amber-400'
+                                            : 'text-red-600 dark:text-red-400'
+                                        }
+                                      >
+                                        {tx.status}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+                                      {formatTreasury(usdVal)}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                                      {tx.status === 'pending' && (
+                                        <div className="inline-flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleTransactionStatus(tx.id, 'completed')}
+                                            className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
+                                          >
+                                            Settle
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleTransactionStatus(tx.id, 'failed')}
+                                            className="px-2 py-1 rounded bg-red-600 text-white text-[11px] font-semibold"
+                                          >
+                                            Flag
+                                          </button>
+                                        </div>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 2B. REFERRALS & FREE CREDIT OFFERS TAB */}
               {activeTab === 'referrals' && (
@@ -1921,6 +2350,388 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 </React.Fragment>
                               );
                             })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* All User Projects (Workspace Drafts + Published) with Per-Project Watermark Control */}
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden">
+                    <div className="px-4 py-3 border-b border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                          All User Projects ({adminProjectsList.length})
+                        </h2>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Every user project (draft &amp; live) — toggle watermark OFF or leave ON per project.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('watermark')}
+                        className="text-xs font-semibold text-[#155EEF] dark:text-[#60A5FA] hover:underline"
+                      >
+                        Open Global Watermark Control &rarr;
+                      </button>
+                    </div>
+                    {adminProjectsList.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        No workspace projects synced yet.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 dark:bg-[#070B14] border-b border-slate-200 dark:border-white/10 text-slate-500">
+                            <tr>
+                              <th className="py-3 px-4 font-semibold">Project</th>
+                              <th className="py-3 px-4 font-semibold">Owner &amp; Plan</th>
+                              <th className="py-3 px-4 font-semibold">State</th>
+                              <th className="py-3 px-4 font-semibold">Watermark Mode</th>
+                              <th className="py-3 px-4 font-semibold text-right">Quick Toggle</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                            {adminProjectsList.map((proj) => (
+                              <tr key={proj.projectId} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
+                                <td className="py-3 px-4">
+                                  <div className="font-bold text-slate-900 dark:text-white">{proj.name}</div>
+                                  <div className="text-[11px] font-mono text-slate-500">
+                                    {proj.subdomainSlug ? `${proj.subdomainSlug}.selvixtech.online` : proj.projectId}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4">
+                                  <div className="text-slate-700 dark:text-slate-200">{proj.ownerEmail}</div>
+                                  <div className="text-[10px] font-semibold text-slate-500">{proj.ownerPlanTier}</div>
+                                </td>
+                                <td className="py-3 px-4">
+                                  {proj.deploymentSlug ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 text-[10px] font-semibold">
+                                      Live (/app/{proj.deploymentSlug})
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300 text-[10px] font-semibold">
+                                      Workspace ({proj.filesCount} files)
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-3 px-4">
+                                  <select
+                                    value={proj.watermarkOverride}
+                                    disabled={!canEditCatalog}
+                                    onChange={(e) =>
+                                      handleProjectWatermarkChange(
+                                        proj.projectId,
+                                        e.target.value as WatermarkOverride
+                                      )
+                                    }
+                                    className="px-2 py-1 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                                  >
+                                    <option value="auto">Auto (Plan $25+)</option>
+                                    <option value="force_on">Force On</option>
+                                    <option value="force_off">Zima (Force Off)</option>
+                                  </select>
+                                </td>
+                                <td className="py-3 px-4 text-right">
+                                  <button
+                                    type="button"
+                                    disabled={!canEditCatalog}
+                                    onClick={() =>
+                                      handleProjectWatermarkChange(
+                                        proj.projectId,
+                                        proj.effectiveWatermark ? 'force_off' : 'auto'
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                                      proj.effectiveWatermark
+                                        ? 'border-orange-300 bg-orange-50 dark:bg-orange-950/20 text-orange-700 dark:text-orange-300 hover:bg-orange-100'
+                                        : 'border-emerald-300 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
+                                    }`}
+                                  >
+                                    {proj.effectiveWatermark ? 'Badge ON · Zima' : 'Clean · Washa'}
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 2D. WATERMARK CONTROL TAB (GLOBAL ALL USERS + PER ACCOUNT + PER PROJECT) */}
+              {activeTab === 'watermark' && (
+                <div className="max-w-6xl space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Selvix AI Watermark Control
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Dhibiti badge ya <span className="font-semibold text-sky-500">Edit with Selvix AI</span> — haifutiki kwa mtumiaji au AI hadi alipie Pro ($25/mo)+, au uzime wewe hapa kwa mtu mmoja, project moja, au watu wote.
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-[#050A18] px-4 py-3 flex items-center gap-4">
+                      <span className="text-[11px] font-semibold text-slate-400">Live Badge Preview:</span>
+                      <SelvixWatermarkBadge previewOnly />
+                    </div>
+                  </div>
+
+                  {/* Global Control Card (Watu Wote / All Users) */}
+                  <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Global Watermark Policy (Watu Wote / All Users &amp; Projects)
+                        </h2>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Current global default:{' '}
+                          <span
+                            className={`font-bold ${
+                              aiConfig?.defaultWatermarkEnabled !== false
+                                ? 'text-orange-600 dark:text-orange-400'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          >
+                            {aiConfig?.defaultWatermarkEnabled !== false
+                              ? 'ACTIVE (Required for < $25 Pro plans)'
+                              : 'DISABLED FOR ALL USERS'}
+                          </span>
+                        </p>
+                      </div>
+
+                      {canEditCatalog && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={bulkWatermarkLoading}
+                            onClick={() => handleBulkWatermark('disable_all')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+                          >
+                            {bulkWatermarkLoading ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>Zima kwa Watu Wote (Turn Off All)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={bulkWatermarkLoading}
+                            onClick={() => handleBulkWatermark('enable_plan_policy')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+                          >
+                            <BadgeCheck className="w-3.5 h-3.5" />
+                            <span>Auto Policy ($25+ Pro Removes)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={bulkWatermarkLoading}
+                            onClick={() => handleBulkWatermark('force_on_all')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-orange-300 dark:border-orange-800 text-orange-700 dark:text-orange-300 hover:bg-orange-50 dark:hover:bg-orange-950/30 disabled:opacity-60 text-xs font-semibold transition-colors"
+                          >
+                            <span>Force On Watu Wote</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Search across Accounts & Projects */}
+                  <div className="relative max-w-md">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={watermarkSearch}
+                      onChange={(e) => setWatermarkSearch(e.target.value)}
+                      placeholder="Search user email, project name, or subdomain..."
+                      className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  {/* Per-Account Table */}
+                  <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden">
+                    <div className="px-4 py-3 border-b border-slate-200 dark:border-white/10">
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Per-Account Watermark Control (Mtu Mmoja Mmoja · {usersList.length} Accounts)
+                      </h2>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 dark:bg-[#070B14] border-b border-slate-200 dark:border-white/10 text-slate-500">
+                          <tr>
+                            <th className="py-3 px-4 font-semibold">User</th>
+                            <th className="py-3 px-4 font-semibold">Plan</th>
+                            <th className="py-3 px-4 font-semibold">Override Mode</th>
+                            <th className="py-3 px-4 font-semibold text-right">Quick Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                          {usersList
+                            .filter((u) => {
+                              const q = watermarkSearch.trim().toLowerCase();
+                              if (!q) return true;
+                              return (
+                                u.email.toLowerCase().includes(q) ||
+                                u.fullName.toLowerCase().includes(q)
+                              );
+                            })
+                            .map((u) => {
+                              const isPaid = ['Pro', 'Business', 'White-Label', 'Enterprise', 'Builder Pro'].includes(
+                                u.planTier
+                              );
+                              const effectiveOn =
+                                u.watermarkOverride === 'force_off'
+                                  ? false
+                                  : u.watermarkOverride === 'force_on'
+                                  ? true
+                                  : aiConfig?.defaultWatermarkEnabled !== false && !isPaid;
+                              return (
+                                <tr key={u.uid} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
+                                  <td className="py-3 px-4">
+                                    <div className="font-bold text-slate-900 dark:text-white">{u.fullName}</div>
+                                    <div className="text-[11px] text-slate-500">{u.email}</div>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                        isPaid
+                                          ? 'bg-emerald-500/15 text-emerald-600'
+                                          : 'bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {u.planTier}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <select
+                                      value={u.watermarkOverride || 'auto'}
+                                      disabled={!canEditCatalog}
+                                      onChange={(e) =>
+                                        handleWatermarkChange(u.uid, e.target.value as WatermarkOverride)
+                                      }
+                                      className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                                    >
+                                      <option value="auto">Auto (Plan $25+)</option>
+                                      <option value="force_on">Force On</option>
+                                      <option value="force_off">Zima (Force Off)</option>
+                                    </select>
+                                  </td>
+                                  <td className="py-3 px-4 text-right">
+                                    <button
+                                      type="button"
+                                      disabled={!canEditCatalog}
+                                      onClick={() =>
+                                        handleWatermarkChange(
+                                          u.uid,
+                                          effectiveOn ? 'force_off' : 'auto'
+                                        )
+                                      }
+                                      className={`px-3 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                                        effectiveOn
+                                          ? 'border-orange-300 bg-orange-50 dark:bg-orange-950/20 text-orange-700 dark:text-orange-300'
+                                          : 'border-emerald-300 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300'
+                                      }`}
+                                    >
+                                      {effectiveOn ? 'Badge ON · Zima Kwa Huyu' : 'Clean · Washa Auto'}
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Per-Project Table */}
+                  <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden">
+                    <div className="px-4 py-3 border-b border-slate-200 dark:border-white/10">
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Per-Project Watermark Control (Projects Zao Zote · {adminProjectsList.length} Projects)
+                      </h2>
+                    </div>
+                    {adminProjectsList.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        No projects found yet.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 dark:bg-[#070B14] border-b border-slate-200 dark:border-white/10 text-slate-500">
+                            <tr>
+                              <th className="py-3 px-4 font-semibold">Project &amp; Slug</th>
+                              <th className="py-3 px-4 font-semibold">Owner &amp; Plan</th>
+                              <th className="py-3 px-4 font-semibold">Mode</th>
+                              <th className="py-3 px-4 font-semibold text-right">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                            {adminProjectsList
+                              .filter((p) => {
+                                const q = watermarkSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (
+                                  p.name.toLowerCase().includes(q) ||
+                                  p.ownerEmail.toLowerCase().includes(q) ||
+                                  p.subdomainSlug.toLowerCase().includes(q)
+                                );
+                              })
+                              .map((proj) => (
+                                <tr key={proj.projectId} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
+                                  <td className="py-3 px-4">
+                                    <div className="font-bold text-slate-900 dark:text-white">{proj.name}</div>
+                                    <div className="text-[11px] font-mono text-slate-500">
+                                      {proj.subdomainSlug ? `${proj.subdomainSlug}.selvixtech.online` : proj.projectId}
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <div className="text-slate-700 dark:text-slate-200">{proj.ownerEmail}</div>
+                                    <div className="text-[10px] text-slate-500">{proj.ownerPlanTier}</div>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <select
+                                      value={proj.watermarkOverride}
+                                      disabled={!canEditCatalog}
+                                      onChange={(e) =>
+                                        handleProjectWatermarkChange(
+                                          proj.projectId,
+                                          e.target.value as WatermarkOverride
+                                        )
+                                      }
+                                      className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                                    >
+                                      <option value="auto">Auto (Plan $25+)</option>
+                                      <option value="force_on">Force On</option>
+                                      <option value="force_off">Zima (Force Off)</option>
+                                    </select>
+                                  </td>
+                                  <td className="py-3 px-4 text-right">
+                                    <button
+                                      type="button"
+                                      disabled={!canEditCatalog}
+                                      onClick={() =>
+                                        handleProjectWatermarkChange(
+                                          proj.projectId,
+                                          proj.effectiveWatermark ? 'force_off' : 'auto'
+                                        )
+                                      }
+                                      className={`px-3 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                                        proj.effectiveWatermark
+                                          ? 'border-orange-300 bg-orange-50 dark:bg-orange-950/20 text-orange-700 dark:text-orange-300'
+                                          : 'border-emerald-300 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300'
+                                      }`}
+                                    >
+                                      {proj.effectiveWatermark ? 'Badge ON · Zima Project' : 'Clean · Washa Auto'}
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
                           </tbody>
                         </table>
                       </div>
@@ -2815,6 +3626,712 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </div>
               )}
 
+              {/* 4B. ALL APIS & VAULT (UNIFIED PLATFORM API KEYS & SETTINGS) */}
+              {activeTab === 'api-vault' && aiConfig && (
+                <form onSubmit={handleSaveAllApis} className="max-w-6xl space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        All Platform APIs, Tokens &amp; Infrastructure Vault
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Configure, test, and manage every AI, Payment, Cloud Hosting, cPanel, OAuth, Email, and Domain setting in one place. All keys are AES-256-GCM encrypted in PostgreSQL (and override .env when set).
+                      </p>
+                    </div>
+                    {isSuperAdmin && (
+                      <button
+                        type="submit"
+                        disabled={savingAllApis}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#155EEF] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold shrink-0"
+                      >
+                        {savingAllApis ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <KeyRound className="w-3.5 h-3.5" />
+                        )}
+                        <span>{savingAllApis ? 'Encrypting & Saving...' : 'Save All APIs & Settings'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Section 1: AI Engine APIs */}
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                          1. Multi-Agent AI Engine APIs
+                        </h2>
+                        <p className="text-[11px] text-slate-500">
+                          Google AI Studio (Gemini), OpenRouter (DeepSeek V3 / Qwen Coder / R1), DeepSeek Direct, and Groq.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('ai')}
+                        className="text-xs font-semibold text-[#155EEF] hover:underline"
+                      >
+                        Model Routing Settings →
+                      </button>
+                    </div>
+
+                    <div className="grid md:grid-cols-2 gap-4">
+                      {[
+                        {
+                          id: 'gemini' as const,
+                          label: 'Google AI Studio / Gemini API Key',
+                          envVar: 'GEMINI_API_KEY',
+                          configured: aiConfig.keySource !== 'unconfigured',
+                          canClear: aiConfig.hasOverrideKey,
+                          masked: aiConfig.maskedKey,
+                          sourceText:
+                            aiConfig.keySource === 'database_override'
+                              ? 'Saved in Admin DB'
+                              : aiConfig.keySource === 'environment_secret'
+                              ? 'Loaded from .env'
+                              : 'Not set',
+                          value: aiForm.apiKeyOverride,
+                          onChange: (val: string) => setAiForm((f) => ({ ...f, apiKeyOverride: val })),
+                          onClear: () => handleClearAISecret('clearApiKeyOverride', 'Gemini Override Key'),
+                          placeholder: 'AIza...',
+                        },
+                        {
+                          id: 'openrouter' as const,
+                          label: 'OpenRouter API Key (DeepSeek V3 / Qwen)',
+                          envVar: 'OPENROUTER_API_KEY',
+                          configured: aiConfig.hasOpenrouterKey,
+                          canClear: aiConfig.hasOpenrouterKey,
+                          masked: aiConfig.maskedOpenrouterKey,
+                          sourceText: aiConfig.hasOpenrouterKey ? 'Configured' : 'Not set',
+                          value: aiForm.openrouterApiKey,
+                          onChange: (val: string) => setAiForm((f) => ({ ...f, openrouterApiKey: val })),
+                          onClear: () => handleClearAISecret('clearOpenrouterKey', 'OpenRouter API Key'),
+                          placeholder: 'sk-or-v1-...',
+                        },
+                        {
+                          id: 'deepseek' as const,
+                          label: 'DeepSeek Direct API Key',
+                          envVar: 'DEEPSEEK_API_KEY',
+                          configured: aiConfig.hasDeepseekKey,
+                          canClear: aiConfig.hasDeepseekKey,
+                          masked: aiConfig.maskedDeepseekKey,
+                          sourceText: aiConfig.hasDeepseekKey ? 'Configured' : 'Not set',
+                          value: aiForm.deepseekApiKey,
+                          onChange: (val: string) => setAiForm((f) => ({ ...f, deepseekApiKey: val })),
+                          onClear: () => handleClearAISecret('clearDeepseekKey', 'DeepSeek Direct API Key'),
+                          placeholder: 'sk-...',
+                        },
+                        {
+                          id: 'groq' as const,
+                          label: 'Groq Fast Inference API Key',
+                          envVar: 'GROQ_API_KEY',
+                          configured: aiConfig.hasGroqKey,
+                          canClear: aiConfig.hasGroqKey,
+                          masked: aiConfig.maskedGroqKey,
+                          sourceText: aiConfig.hasGroqKey ? 'Configured' : 'Not set',
+                          value: aiForm.groqApiKey,
+                          onChange: (val: string) => setAiForm((f) => ({ ...f, groqApiKey: val })),
+                          onClear: () => handleClearAISecret('clearGroqKey', 'Groq API Key'),
+                          placeholder: 'gsk_...',
+                        },
+                      ].map((item) => {
+                        const testState = providerTestResults[`ai:${item.id}`];
+                        const isTesting = testingProviderKey === `ai:${item.id}`;
+                        return (
+                          <div
+                            key={item.id}
+                            className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                                  {item.label}
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-400">{item.envVar}</div>
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                  item.configured
+                                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                    : 'bg-slate-200 dark:bg-white/10 text-slate-500'
+                                }`}
+                              >
+                                {item.sourceText}
+                              </span>
+                            </div>
+
+                            <input
+                              type="password"
+                              disabled={!isSuperAdmin}
+                              value={item.value}
+                              onChange={(e) => item.onChange(e.target.value)}
+                              placeholder={item.configured ? `Current: ${item.masked}` : item.placeholder}
+                              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                            />
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                {canEditCatalog && (
+                                  <button
+                                    type="button"
+                                    disabled={isTesting}
+                                    onClick={() => handleTestAIProvider(item.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[11px] font-semibold hover:border-[#155EEF] disabled:opacity-50"
+                                  >
+                                    {isTesting && <Loader2 className="w-3 h-3 animate-spin" />}
+                                    <span>Test Key</span>
+                                  </button>
+                                )}
+                                {isSuperAdmin && item.canClear && (
+                                  <button
+                                    type="button"
+                                    onClick={item.onClear}
+                                    className="px-2.5 py-1 rounded-md border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 text-[11px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/30"
+                                  >
+                                    Clear DB Key
+                                  </button>
+                                )}
+                              </div>
+                              {testState && (
+                                <span
+                                  className={`text-[11px] font-mono ${
+                                    testState.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'
+                                  }`}
+                                >
+                                  {testState.text}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Section 2: Payment Gateways */}
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-4">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        2. Payment Gateway APIs (East Africa Mobile Money &amp; Global Cards)
+                      </h2>
+                      <p className="text-[11px] text-slate-500">
+                        Enable or disable billing gateways and store API secrets for Tanzania (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa) and International cards.
+                      </p>
+                    </div>
+
+                    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {[
+                        {
+                          key: 'azampay',
+                          title: 'AzamPay (Tanzania)',
+                          envVar: 'AZAMPAY_API_KEY',
+                          enabled: intForm.azampayEnabled,
+                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, azampayEnabled: v })),
+                          hasKey: Boolean(integrations?.hasAzampayKey),
+                          masked: integrations?.maskedAzampayKey || 'Not set',
+                          source: integrations?.keySources?.azampay,
+                          value: intForm.azampayKey,
+                          onChange: (v: string) => setIntForm((f) => ({ ...f, azampayKey: v })),
+                          clearFlag: 'clearAzampayKey',
+                          placeholder: 'Paste AzamPay Key',
+                        },
+                        {
+                          key: 'selcom',
+                          title: 'Selcom Pay (Tanzania)',
+                          envVar: 'SELCOM_API_KEY',
+                          enabled: intForm.selcomEnabled,
+                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, selcomEnabled: v })),
+                          hasKey: Boolean(integrations?.hasSelcomKey),
+                          masked: integrations?.maskedSelcomKey || 'Not set',
+                          source: integrations?.keySources?.selcom,
+                          value: intForm.selcomKey,
+                          onChange: (v: string) => setIntForm((f) => ({ ...f, selcomKey: v })),
+                          clearFlag: 'clearSelcomKey',
+                          placeholder: 'Paste Selcom Secret',
+                        },
+                        {
+                          key: 'flutterwave',
+                          title: 'Flutterwave (East Africa)',
+                          envVar: 'FLUTTERWAVE_SECRET_KEY',
+                          enabled: intForm.flutterwaveEnabled,
+                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, flutterwaveEnabled: v })),
+                          hasKey: Boolean(integrations?.hasFlutterwaveKey),
+                          masked: integrations?.maskedFlutterwaveKey || 'Not set',
+                          source: integrations?.keySources?.flutterwave,
+                          value: intForm.flutterwaveKey,
+                          onChange: (v: string) => setIntForm((f) => ({ ...f, flutterwaveKey: v })),
+                          clearFlag: 'clearFlutterwaveKey',
+                          testId: 'flutterwave' as const,
+                          placeholder: 'FLWSECK-...',
+                        },
+                        {
+                          key: 'stripe',
+                          title: 'Stripe (Visa / Mastercard)',
+                          envVar: 'STRIPE_SECRET_KEY',
+                          enabled: intForm.stripeEnabled,
+                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, stripeEnabled: v })),
+                          hasKey: Boolean(integrations?.hasStripeKey),
+                          masked: integrations?.maskedStripeKey || 'Not set',
+                          source: integrations?.keySources?.stripe,
+                          value: intForm.stripeKey,
+                          onChange: (v: string) => setIntForm((f) => ({ ...f, stripeKey: v })),
+                          clearFlag: 'clearStripeKey',
+                          testId: 'stripe' as const,
+                          placeholder: 'sk_live_...',
+                        },
+                        {
+                          key: 'paypal',
+                          title: 'PayPal (International)',
+                          envVar: 'PAYPAL_CLIENT_SECRET',
+                          enabled: intForm.paypalEnabled,
+                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, paypalEnabled: v })),
+                          hasKey: Boolean(integrations?.hasPaypalKey),
+                          masked: integrations?.maskedPaypalKey || 'Not set',
+                          source: integrations?.keySources?.paypal,
+                          value: intForm.paypalKey,
+                          onChange: (v: string) => setIntForm((f) => ({ ...f, paypalKey: v })),
+                          clearFlag: 'clearPaypalKey',
+                          placeholder: 'Paste PayPal Secret',
+                        },
+                      ].map((gw) => {
+                        const testState = gw.testId ? providerTestResults[`int:${gw.testId}`] : undefined;
+                        const isTesting = gw.testId ? testingProviderKey === `int:${gw.testId}` : false;
+                        return (
+                          <div
+                            key={gw.key}
+                            className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2"
+                          >
+                            <label className="flex items-center justify-between text-xs font-bold">
+                              <span>{gw.title}</span>
+                              <input
+                                type="checkbox"
+                                disabled={!isSuperAdmin}
+                                checked={gw.enabled}
+                                onChange={(e) => gw.onToggle(e.target.checked)}
+                                className="accent-orange-500"
+                              />
+                            </label>
+                            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                              <span>{gw.envVar}</span>
+                              <span className={gw.hasKey ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                                {gw.source === 'database' ? 'DB Encrypted' : gw.source === 'env' ? '.env' : 'Not set'}
+                              </span>
+                            </div>
+                            <input
+                              type="password"
+                              disabled={!isSuperAdmin}
+                              value={gw.value}
+                              onChange={(e) => gw.onChange(e.target.value)}
+                              placeholder={gw.hasKey ? `Saved: ${gw.masked}` : gw.placeholder}
+                              className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                            />
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {gw.testId && canEditCatalog && (
+                                <button
+                                  type="button"
+                                  disabled={isTesting}
+                                  onClick={() => handleTestIntegrationProvider(gw.testId!)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[10px] font-semibold"
+                                >
+                                  {isTesting && <Loader2 className="w-3 h-3 animate-spin" />}
+                                  <span>Test</span>
+                                </button>
+                              )}
+                              {isSuperAdmin && gw.hasKey && gw.source === 'database' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleClearIntegrationSecret(gw.clearFlag, gw.title)}
+                                  className="px-2 py-1 rounded border border-red-200 dark:border-red-900/50 text-red-600 text-[10px] font-semibold"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                              {testState && (
+                                <span className={`text-[10px] font-mono ${testState.ok ? 'text-emerald-600' : 'text-red-500'}`}>
+                                  {testState.text}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <label className="block text-xs font-bold">
+                          WhatsApp Merchant Phone (Agiza Order)
+                        </label>
+                        <div className="text-[10px] text-slate-400">Used for Tanzania manual/WhatsApp checkout orders</div>
+                        <input
+                          type="text"
+                          disabled={!isSuperAdmin}
+                          value={intForm.whatsappMerchantPhone}
+                          onChange={(e) =>
+                            setIntForm((f) => ({ ...f, whatsappMerchantPhone: e.target.value }))
+                          }
+                          placeholder="+255755000000"
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Section 3: Hosting, Cloud Deploy & cPanel */}
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-4">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        3. Cloud Deploy Engines &amp; cPanel Wildcard Hosting (*.selvixtech.online)
+                      </h2>
+                      <p className="text-[11px] text-slate-500">
+                        Manage Hidden Edge Cloud deployment tokens (Vercel / Netlify) and your cPanel API credentials for wildcard subdomains.
+                      </p>
+                    </div>
+
+                    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <label className="flex items-center justify-between text-xs font-bold">
+                          <span>Vercel API Token</span>
+                          <input
+                            type="checkbox"
+                            disabled={!isSuperAdmin}
+                            checked={intForm.vercelEnabled}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, vercelEnabled: e.target.checked }))
+                            }
+                            className="accent-[#0B57D0]"
+                          />
+                        </label>
+                        <input
+                          type="password"
+                          disabled={!isSuperAdmin}
+                          value={intForm.vercelToken}
+                          onChange={(e) => setIntForm((f) => ({ ...f, vercelToken: e.target.value }))}
+                          placeholder={
+                            integrations?.hasVercelToken
+                              ? `Saved: ${integrations.maskedVercelToken}`
+                              : 'Vercel Bearer Token'
+                          }
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={testingProviderKey === 'int:vercel'}
+                            onClick={() => handleTestIntegrationProvider('vercel')}
+                            className="px-2 py-1 rounded border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[10px] font-semibold"
+                          >
+                            Test Token
+                          </button>
+                          {isSuperAdmin && integrations?.keySources?.vercel === 'database' && (
+                            <button
+                              type="button"
+                              onClick={() => handleClearIntegrationSecret('clearVercelToken', 'Vercel Token')}
+                              className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          {providerTestResults['int:vercel'] && (
+                            <span
+                              className={`text-[10px] font-mono ${
+                                providerTestResults['int:vercel'].ok ? 'text-emerald-600' : 'text-red-500'
+                              }`}
+                            >
+                              {providerTestResults['int:vercel'].text}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <label className="flex items-center justify-between text-xs font-bold">
+                          <span>Netlify API Token</span>
+                          <input
+                            type="checkbox"
+                            disabled={!isSuperAdmin}
+                            checked={intForm.netlifyEnabled}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, netlifyEnabled: e.target.checked }))
+                            }
+                            className="accent-[#0B57D0]"
+                          />
+                        </label>
+                        <input
+                          type="password"
+                          disabled={!isSuperAdmin}
+                          value={intForm.netlifyToken}
+                          onChange={(e) => setIntForm((f) => ({ ...f, netlifyToken: e.target.value }))}
+                          placeholder={
+                            integrations?.hasNetlifyToken
+                              ? `Saved: ${integrations.maskedNetlifyToken}`
+                              : 'Netlify Personal Token'
+                          }
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={testingProviderKey === 'int:netlify'}
+                            onClick={() => handleTestIntegrationProvider('netlify')}
+                            className="px-2 py-1 rounded border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[10px] font-semibold"
+                          >
+                            Test Token
+                          </button>
+                          {isSuperAdmin && integrations?.keySources?.netlify === 'database' && (
+                            <button
+                              type="button"
+                              onClick={() => handleClearIntegrationSecret('clearNetlifyToken', 'Netlify Token')}
+                              className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          {providerTestResults['int:netlify'] && (
+                            <span
+                              className={`text-[10px] font-mono ${
+                                providerTestResults['int:netlify'].ok ? 'text-emerald-600' : 'text-red-500'
+                              }`}
+                            >
+                              {providerTestResults['int:netlify'].text}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span>cPanel Hosting API</span>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            {integrations?.hasCpanelToken ? 'Configured' : 'Optional'}
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          disabled={!isSuperAdmin}
+                          value={intForm.cpanelHost}
+                          onChange={(e) => setIntForm((f) => ({ ...f, cpanelHost: e.target.value }))}
+                          placeholder="https://server.selvixtech.online:2083"
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            disabled={!isSuperAdmin}
+                            value={intForm.cpanelUsername}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, cpanelUsername: e.target.value }))
+                            }
+                            placeholder="cPanel Username"
+                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                          <input
+                            type="password"
+                            disabled={!isSuperAdmin}
+                            value={intForm.cpanelToken}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, cpanelToken: e.target.value }))
+                            }
+                            placeholder={
+                              integrations?.hasCpanelToken
+                                ? `Token: ${integrations.maskedCpanelToken}`
+                                : 'cPanel API Token'
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                        </div>
+                        {isSuperAdmin && integrations?.keySources?.cpanel === 'database' && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearIntegrationSecret('clearCpanelToken', 'cPanel API Token')}
+                            className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
+                          >
+                            Clear Token
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Section 4: OAuth, Email & Platform Domains */}
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-4">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        4. OAuth Secrets, Email Service &amp; Selvix Domains
+                      </h2>
+                      <p className="text-[11px] text-slate-500">
+                        Manage GitHub &amp; Supabase OAuth secrets, Resend transactional email API key, support email, and Selvix builder domains.
+                      </p>
+                    </div>
+
+                    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span>GitHub OAuth Secret</span>
+                          <span className="text-[10px] font-mono text-slate-400">GITHUB_OAUTH_SECRET</span>
+                        </div>
+                        <input
+                          type="password"
+                          disabled={!isSuperAdmin}
+                          value={intForm.githubOauthSecret}
+                          onChange={(e) =>
+                            setIntForm((f) => ({ ...f, githubOauthSecret: e.target.value }))
+                          }
+                          placeholder={
+                            integrations?.hasGithubOauth
+                              ? `Saved: ${integrations.maskedGithubOauth}`
+                              : 'Paste GitHub OAuth Secret'
+                          }
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                        {isSuperAdmin && integrations?.keySources?.github === 'database' && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearIntegrationSecret('clearGithubOauth', 'GitHub OAuth Secret')}
+                            className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span>Supabase OAuth Secret</span>
+                          <span className="text-[10px] font-mono text-slate-400">SUPABASE_OAUTH_SECRET</span>
+                        </div>
+                        <input
+                          type="password"
+                          disabled={!isSuperAdmin}
+                          value={intForm.supabaseOauthSecret}
+                          onChange={(e) =>
+                            setIntForm((f) => ({ ...f, supabaseOauthSecret: e.target.value }))
+                          }
+                          placeholder={
+                            integrations?.hasSupabaseOauth
+                              ? `Saved: ${integrations.maskedSupabaseOauth}`
+                              : 'Paste Supabase OAuth Secret'
+                          }
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                        {isSuperAdmin && integrations?.keySources?.supabase === 'database' && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearIntegrationSecret('clearSupabaseOauth', 'Supabase OAuth Secret')}
+                            className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span>Resend Email API Key</span>
+                          <span className="text-[10px] font-mono text-slate-400">RESEND_API_KEY</span>
+                        </div>
+                        <input
+                          type="password"
+                          disabled={!isSuperAdmin}
+                          value={intForm.resendKey}
+                          onChange={(e) => setIntForm((f) => ({ ...f, resendKey: e.target.value }))}
+                          placeholder={
+                            integrations?.hasResendKey
+                              ? `Saved: ${integrations.maskedResendKey}`
+                              : 're_...'
+                          }
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={testingProviderKey === 'int:resend'}
+                            onClick={() => handleTestIntegrationProvider('resend')}
+                            className="px-2 py-1 rounded border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[10px] font-semibold"
+                          >
+                            Test Key
+                          </button>
+                          {isSuperAdmin && integrations?.keySources?.resend === 'database' && (
+                            <button
+                              type="button"
+                              onClick={() => handleClearIntegrationSecret('clearResendKey', 'Resend API Key')}
+                              className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          {providerTestResults['int:resend'] && (
+                            <span
+                              className={`text-[10px] font-mono ${
+                                providerTestResults['int:resend'].ok ? 'text-emerald-600' : 'text-red-500'
+                              }`}
+                            >
+                              {providerTestResults['int:resend'].text}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <label className="block text-xs font-bold">Platform Support Email</label>
+                        <input
+                          type="email"
+                          disabled={!isSuperAdmin}
+                          value={intForm.supportEmail}
+                          onChange={(e) =>
+                            setIntForm((f) => ({ ...f, supportEmail: e.target.value }))
+                          }
+                          placeholder="support@selvixtech.online"
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <label className="block text-xs font-bold">Primary Builder Domain</label>
+                        <input
+                          type="text"
+                          disabled={!isSuperAdmin}
+                          value={intForm.primaryDomain}
+                          onChange={(e) =>
+                            setIntForm((f) => ({ ...f, primaryDomain: e.target.value }))
+                          }
+                          placeholder="builder.selvixtech.online"
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <label className="block text-xs font-bold">Wildcard Hosting Root Domain</label>
+                        <input
+                          type="text"
+                          disabled={!isSuperAdmin}
+                          value={intForm.wildcardDomain}
+                          onChange={(e) =>
+                            setIntForm((f) => ({ ...f, wildcardDomain: e.target.value }))
+                          }
+                          placeholder="selvixtech.online"
+                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {isSuperAdmin && (
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={savingAllApis}
+                        className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#155EEF] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold"
+                      >
+                        {savingAllApis ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        <span>{savingAllApis ? 'Encrypting & Saving...' : 'Save All APIs & Settings'}</span>
+                      </button>
+                    </div>
+                  )}
+                </form>
+              )}
+
               {/* 5. MULTI-AGENT AI & PROVIDER API KEYS TAB */}
               {activeTab === 'ai' && aiConfig && (
                 <div className="max-w-5xl space-y-6">
@@ -3052,10 +4569,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         </div>
 
                         <div className="grid sm:grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                              Google AI Studio / Gemini API Key
-                            </label>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                Google AI Studio / Gemini API Key
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => handleTestAIProvider('gemini')}
+                                className="text-[11px] font-semibold text-[#155EEF] hover:underline"
+                              >
+                                Test
+                              </button>
+                            </div>
                             <input
                               type="password"
                               value={aiForm.apiKeyOverride}
@@ -3067,10 +4593,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                              OpenRouter API Key (DeepSeek V3 / Qwen Coder)
-                            </label>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                OpenRouter API Key (DeepSeek V3 / Qwen Coder)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleTestAIProvider('openrouter')}
+                                  className="text-[11px] font-semibold text-[#155EEF] hover:underline"
+                                >
+                                  Test
+                                </button>
+                                {aiConfig.hasOpenrouterKey && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleClearAISecret('clearOpenrouterKey', 'OpenRouter API Key')
+                                    }
+                                    className="text-[11px] font-semibold text-red-600 hover:underline"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                             <input
                               type="password"
                               value={aiForm.openrouterApiKey}
@@ -3086,10 +4634,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                              DeepSeek Direct API Key
-                            </label>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                DeepSeek Direct API Key
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleTestAIProvider('deepseek')}
+                                  className="text-[11px] font-semibold text-[#155EEF] hover:underline"
+                                >
+                                  Test
+                                </button>
+                                {aiConfig.hasDeepseekKey && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleClearAISecret('clearDeepseekKey', 'DeepSeek Direct API Key')
+                                    }
+                                    className="text-[11px] font-semibold text-red-600 hover:underline"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                             <input
                               type="password"
                               value={aiForm.deepseekApiKey}
@@ -3105,10 +4675,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                              Groq Fast Inference API Key
-                            </label>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                Groq Fast Inference API Key
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleTestAIProvider('groq')}
+                                  className="text-[11px] font-semibold text-[#155EEF] hover:underline"
+                                >
+                                  Test
+                                </button>
+                                {aiConfig.hasGroqKey && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleClearAISecret('clearGroqKey', 'Groq API Key')
+                                    }
+                                    className="text-[11px] font-semibold text-red-600 hover:underline"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                             <input
                               type="password"
                               value={aiForm.groqApiKey}
@@ -3124,6 +4716,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             />
                           </div>
                         </div>
+
+                        {(['gemini', 'openrouter', 'deepseek', 'groq'] as const).some(
+                          (k) => providerTestResults[`ai:${k}`]
+                        ) && (
+                          <div className="grid sm:grid-cols-2 gap-2">
+                            {(['gemini', 'openrouter', 'deepseek', 'groq'] as const).map((k) => {
+                              const r = providerTestResults[`ai:${k}`];
+                              if (!r) return null;
+                              return (
+                                <div
+                                  key={k}
+                                  className={`px-3 py-2 rounded-lg border text-[11px] font-mono ${
+                                    r.ok
+                                      ? 'border-emerald-200 bg-emerald-50/70 text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/20 dark:text-emerald-300'
+                                      : 'border-red-200 bg-red-50/70 text-red-700 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-300'
+                                  }`}
+                                >
+                                  <strong className="uppercase">{k}:</strong> {r.text}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
 
                         <div className="flex flex-wrap gap-5 pt-1">
                           <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
@@ -3201,13 +4816,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               {/* 5B. PAYMENT GATEWAYS, HIDDEN CLOUD ENGINES & TRANSACTIONS LEDGER */}
               {activeTab === 'integrations' && (
                 <div className="max-w-6xl space-y-6">
-                  <div>
-                    <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                      Payment Gateways, Private Cloud Engines &amp; Transactions
-                    </h1>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Configure encrypted API keys for Tanzania/East Africa &amp; International billing, WhatsApp merchant orders, OAuth, and Private Edge Hosting tokens (hidden from users).
-                    </p>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Payment Gateways, Private Cloud Engines &amp; Transactions
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Configure encrypted API keys for Tanzania/East Africa &amp; International billing, WhatsApp merchant orders, cPanel/Resend, OAuth, and Private Edge Hosting tokens.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('api-vault')}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/15 text-xs font-semibold hover:border-[#155EEF]"
+                    >
+                      Open Unified API Vault
+                    </button>
                   </div>
 
                   <form
@@ -3376,10 +5000,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                     <div className="pt-4 border-t border-slate-100 dark:border-white/10">
                       <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-1">
-                        Hidden Private Edge Hosting &amp; OAuth Secrets
+                        Hidden Private Edge Hosting, cPanel, OAuth &amp; Email Secrets
                       </h2>
                       <p className="text-[11px] text-slate-500 mb-3">
-                        Used server-side only when deploying projects via Private Edge Hosting. Vendor names are never shown to end users.
+                        Used server-side only when deploying projects via Private Edge Hosting, cPanel subdomains, or sending platform emails.
                       </p>
                       <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">

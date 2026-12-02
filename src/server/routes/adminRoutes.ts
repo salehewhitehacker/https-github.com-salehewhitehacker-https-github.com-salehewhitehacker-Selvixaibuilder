@@ -9,11 +9,13 @@ import {
   platformIntegrations,
   platformTemplates,
   publishedDeployments,
+  userProjects,
   userRoles,
   users,
 } from '../../db/schema.ts';
 import type {
   AdminDeploymentRecord,
+  AdminProjectRecord,
   AdminUserRecord,
   AnalyticsDateRange,
   PlatformRole,
@@ -30,9 +32,11 @@ import { recordAuditLog } from '../services/admin/auditService.ts';
 import { encryptSecret } from '../services/admin/cryptoSecurity.ts';
 import {
   ensurePlatformCatalogSeeded,
+  getDecryptedIntegrationTokens,
   getEffectiveGeminiRuntimeConfig,
   getSafeAIConfigSummary,
   getSafeIntegrationsSummary,
+  resolveEffectiveWatermark,
   restoreDefaultTemplates,
 } from '../services/admin/platformCatalogService.ts';
 import { STARTER_TEMPLATES } from '../../shared/templates/starterTemplates.ts';
@@ -1160,18 +1164,130 @@ adminRouter.post(
         'AI_API_TESTED',
         'ai_config',
         cfg.activeModel,
-        { latencyMs, ok: true },
+        { provider: 'gemini', latencyMs, ok: true },
         actor.ipAddress
       );
 
       res.json({
         ok: true,
+        provider: 'gemini',
         model: cfg.activeModel,
         latencyMs,
         reply: (ping.text ?? 'OK').trim().slice(0, 60),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Gemini test request failed.';
+      res.status(502).json({ ok: false, error: message });
+    }
+  }
+);
+
+adminRouter.post(
+  '/ai-config/test-provider',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim().toLowerCase() : '';
+      const cfg = await getEffectiveGeminiRuntimeConfig();
+      const started = Date.now();
+
+      if (provider === 'gemini') {
+        if (!cfg.apiKey) {
+          res.status(400).json({ ok: false, error: 'Gemini API key is not configured.' });
+          return;
+        }
+        const client = createGeminiClientWithKey(cfg.apiKey);
+        const ping = await client.models.generateContent({
+          model: cfg.activeModel,
+          contents: 'Reply with OK in one word.',
+        });
+        const latencyMs = Date.now() - started;
+        await recordAuditLog(actor, 'AI_API_TESTED', 'ai_config', 'gemini', { latencyMs, ok: true }, actor.ipAddress);
+        res.json({
+          ok: true,
+          provider: 'gemini',
+          latencyMs,
+          detail: `Connected (${cfg.activeModel}): "${(ping.text ?? 'OK').trim().slice(0, 40)}"`,
+        });
+        return;
+      }
+
+      if (provider === 'openrouter') {
+        if (!cfg.openrouterApiKey) {
+          res.status(400).json({ ok: false, error: 'OpenRouter API key is not configured.' });
+          return;
+        }
+        const response = await fetch('https://openrouter.ai/api/v1/auth/key', {
+          headers: { Authorization: `Bearer ${cfg.openrouterApiKey}` },
+        });
+        const data = (await response.json().catch(() => ({}))) as { data?: { label?: string }; error?: { message?: string } };
+        if (!response.ok) {
+          res.status(502).json({ ok: false, error: data.error?.message || `OpenRouter rejected key (${response.status}).` });
+          return;
+        }
+        const latencyMs = Date.now() - started;
+        await recordAuditLog(actor, 'AI_API_TESTED', 'ai_config', 'openrouter', { latencyMs, ok: true }, actor.ipAddress);
+        res.json({
+          ok: true,
+          provider: 'openrouter',
+          latencyMs,
+          detail: `OpenRouter key verified${data.data?.label ? ` (${data.data.label})` : ''}`,
+        });
+        return;
+      }
+
+      if (provider === 'deepseek') {
+        if (!cfg.deepseekApiKey) {
+          res.status(400).json({ ok: false, error: 'DeepSeek Direct API key is not configured.' });
+          return;
+        }
+        const response = await fetch('https://api.deepseek.com/models', {
+          headers: { Authorization: `Bearer ${cfg.deepseekApiKey}` },
+        });
+        const data = (await response.json().catch(() => ({}))) as { error?: { message?: string }; data?: unknown[] };
+        if (!response.ok) {
+          res.status(502).json({ ok: false, error: data.error?.message || `DeepSeek rejected key (${response.status}).` });
+          return;
+        }
+        const latencyMs = Date.now() - started;
+        await recordAuditLog(actor, 'AI_API_TESTED', 'ai_config', 'deepseek', { latencyMs, ok: true }, actor.ipAddress);
+        res.json({
+          ok: true,
+          provider: 'deepseek',
+          latencyMs,
+          detail: `DeepSeek API verified (${Array.isArray(data.data) ? data.data.length : 0} models available)`,
+        });
+        return;
+      }
+
+      if (provider === 'groq') {
+        if (!cfg.groqApiKey) {
+          res.status(400).json({ ok: false, error: 'Groq API key is not configured.' });
+          return;
+        }
+        const response = await fetch('https://api.groq.com/openai/v1/models', {
+          headers: { Authorization: `Bearer ${cfg.groqApiKey}` },
+        });
+        const data = (await response.json().catch(() => ({}))) as { error?: { message?: string }; data?: unknown[] };
+        if (!response.ok) {
+          res.status(502).json({ ok: false, error: data.error?.message || `Groq rejected key (${response.status}).` });
+          return;
+        }
+        const latencyMs = Date.now() - started;
+        await recordAuditLog(actor, 'AI_API_TESTED', 'ai_config', 'groq', { latencyMs, ok: true }, actor.ipAddress);
+        res.json({
+          ok: true,
+          provider: 'groq',
+          latencyMs,
+          detail: `Groq API verified (${Array.isArray(data.data) ? data.data.length : 0} models available)`,
+        });
+        return;
+      }
+
+      res.status(400).json({ ok: false, error: 'Unsupported AI provider. Use gemini, openrouter, deepseek, or groq.' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Provider test request failed.';
       res.status(502).json({ ok: false, error: message });
     }
   }
@@ -1342,7 +1458,37 @@ adminRouter.patch(
           .set({ watermarkOverride: mode })
           .where(eq(users.uid, targetUid))
           .returning();
-        return rows[0] ?? null;
+        if (!rows[0]) return null;
+
+        const settingsRows = await tx
+          .select()
+          .from(aiSystemSettings)
+          .where(eq(aiSystemSettings.id, 'default'));
+        const globalEnabled = settingsRows[0]?.defaultWatermarkEnabled ?? true;
+        const projRows = await tx
+          .select()
+          .from(userProjects)
+          .where(eq(userProjects.ownerUid, targetUid));
+        const projOverrideById = new Map(projRows.map((p) => [p.projectId, p.watermarkOverride]));
+        const depRows = await tx
+          .select()
+          .from(publishedDeployments)
+          .where(eq(publishedDeployments.ownerUid, targetUid));
+
+        for (const dep of depRows) {
+          const nextShow = resolveEffectiveWatermark({
+            globalEnabled,
+            planTier: rows[0].planTier,
+            userOverride: mode,
+            projectOverride: projOverrideById.get(dep.projectId) ?? 'auto',
+          });
+          await tx
+            .update(publishedDeployments)
+            .set({ showWatermark: nextShow, updatedAt: new Date() })
+            .where(eq(publishedDeployments.slug, dep.slug));
+        }
+
+        return rows[0];
       });
 
       if (!updated) {
@@ -1363,6 +1509,283 @@ adminRouter.patch(
     } catch (err) {
       console.error('[Admin Watermark Override Error]', err);
       res.status(500).json({ error: 'Failed to update user watermark setting.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/projects
+ * Lists all user workspace projects (drafts & published) with per-project watermark status.
+ */
+adminRouter.get('/projects', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const result: AdminProjectRecord[] = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      const [settingsRows, userRows, projRows, depRows] = await Promise.all([
+        tx.select().from(aiSystemSettings).where(eq(aiSystemSettings.id, 'default')),
+        tx.select().from(users),
+        tx.select().from(userProjects).orderBy(desc(userProjects.updatedAt)).limit(250),
+        tx.select().from(publishedDeployments).orderBy(desc(publishedDeployments.updatedAt)).limit(250),
+      ]);
+
+      const globalEnabled = settingsRows[0]?.defaultWatermarkEnabled ?? true;
+      const userByUid = new Map(userRows.map((u) => [u.uid, u]));
+      const depByProjectId = new Map(depRows.map((d) => [d.projectId, d]));
+      const seenProjectIds = new Set<string>();
+
+      const list: AdminProjectRecord[] = [];
+
+      for (const p of projRows) {
+        seenProjectIds.add(p.projectId);
+        const owner = userByUid.get(p.ownerUid);
+        const dep = depByProjectId.get(p.projectId);
+        const projMode: WatermarkOverride =
+          p.watermarkOverride === 'force_on'
+            ? 'force_on'
+            : p.watermarkOverride === 'force_off'
+            ? 'force_off'
+            : 'auto';
+
+        const effectiveWatermark = resolveEffectiveWatermark({
+          globalEnabled,
+          planTier: owner?.planTier ?? 'Free',
+          userOverride: owner?.watermarkOverride ?? 'auto',
+          projectOverride: projMode,
+          deploymentShowWatermark: dep?.showWatermark ?? null,
+        });
+
+        list.push({
+          projectId: p.projectId,
+          ownerUid: p.ownerUid,
+          ownerEmail: p.ownerEmail || owner?.email || p.ownerUid,
+          ownerPlanTier: owner?.planTier ?? 'Free',
+          name: p.name,
+          subdomainSlug: dep?.slug || p.subdomainSlug,
+          filesCount: dep?.filesCount ?? p.filesCount,
+          watermarkOverride: projMode,
+          effectiveWatermark,
+          deploymentSlug: dep?.slug ?? null,
+          deploymentStatus: dep ? (dep.status === 'suspended' ? 'suspended' : 'active') : null,
+          visitsCount: dep?.visitsCount ?? 0,
+          updatedAt: p.updatedAt ? p.updatedAt.toISOString() : null,
+          createdAt: p.createdAt ? p.createdAt.toISOString() : null,
+        });
+      }
+
+      for (const dep of depRows) {
+        if (seenProjectIds.has(dep.projectId)) continue;
+        const owner = userByUid.get(dep.ownerUid);
+        const projMode: WatermarkOverride = dep.showWatermark ? 'auto' : 'force_off';
+        list.push({
+          projectId: dep.projectId,
+          ownerUid: dep.ownerUid,
+          ownerEmail: owner?.email || dep.ownerUid,
+          ownerPlanTier: owner?.planTier ?? 'Free',
+          name: dep.title,
+          subdomainSlug: dep.slug,
+          filesCount: dep.filesCount,
+          watermarkOverride: projMode,
+          effectiveWatermark: resolveEffectiveWatermark({
+            globalEnabled,
+            planTier: owner?.planTier ?? 'Free',
+            userOverride: owner?.watermarkOverride ?? 'auto',
+            projectOverride: projMode,
+            deploymentShowWatermark: dep.showWatermark,
+          }),
+          deploymentSlug: dep.slug,
+          deploymentStatus: dep.status === 'suspended' ? 'suspended' : 'active',
+          visitsCount: dep.visitsCount,
+          updatedAt: dep.updatedAt ? dep.updatedAt.toISOString() : null,
+          createdAt: dep.publishedAt ? dep.publishedAt.toISOString() : null,
+        });
+      }
+
+      return list;
+    });
+
+    res.json({ projects: result });
+  } catch (err) {
+    console.error('[Admin Projects List Error]', err);
+    res.status(500).json({ error: 'Failed to load user projects.' });
+  }
+});
+
+/**
+ * PATCH /api/admin/projects/:projectId/watermark
+ * Override watermark badge per project ('auto' | 'force_on' | 'force_off') and sync matching deployment.
+ */
+adminRouter.patch(
+  '/projects/:projectId/watermark',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const projectId = req.params.projectId;
+      const mode: WatermarkOverride =
+        req.body?.watermarkOverride === 'force_on'
+          ? 'force_on'
+          : req.body?.watermarkOverride === 'force_off'
+          ? 'force_off'
+          : 'auto';
+
+      const updated = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const projRows = await tx
+          .select()
+          .from(userProjects)
+          .where(eq(userProjects.projectId, projectId));
+        const depRows = await tx
+          .select()
+          .from(publishedDeployments)
+          .where(eq(publishedDeployments.projectId, projectId));
+
+        if (!projRows[0] && !depRows[0]) return null;
+
+        let ownerUid = projRows[0]?.ownerUid || depRows[0]!.ownerUid;
+        if (projRows[0]) {
+          await tx
+            .update(userProjects)
+            .set({ watermarkOverride: mode, updatedAt: new Date() })
+            .where(eq(userProjects.projectId, projectId));
+        } else if (depRows[0]) {
+          await tx.insert(userProjects).values({
+            projectId,
+            ownerUid: depRows[0].ownerUid,
+            ownerEmail: '',
+            name: depRows[0].title,
+            subdomainSlug: depRows[0].slug,
+            filesCount: depRows[0].filesCount,
+            watermarkOverride: mode,
+            updatedAt: new Date(),
+          });
+        }
+
+        const [settingsRows, userRows] = await Promise.all([
+          tx.select().from(aiSystemSettings).where(eq(aiSystemSettings.id, 'default')),
+          tx.select().from(users).where(eq(users.uid, ownerUid)),
+        ]);
+
+        const effectiveWatermark = resolveEffectiveWatermark({
+          globalEnabled: settingsRows[0]?.defaultWatermarkEnabled ?? true,
+          planTier: userRows[0]?.planTier ?? 'Free',
+          userOverride: userRows[0]?.watermarkOverride ?? 'auto',
+          projectOverride: mode,
+        });
+
+        if (depRows[0]) {
+          await tx
+            .update(publishedDeployments)
+            .set({ showWatermark: effectiveWatermark, updatedAt: new Date() })
+            .where(eq(publishedDeployments.projectId, projectId));
+        }
+
+        return { projectId, watermarkOverride: mode, effectiveWatermark };
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'PROJECT_WATERMARK_UPDATED',
+        'project',
+        projectId,
+        {
+          watermarkOverride: updated.watermarkOverride,
+          effectiveWatermark: updated.effectiveWatermark,
+        },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, ...updated });
+    } catch (err) {
+      console.error('[Admin Project Watermark Error]', err);
+      res.status(500).json({ error: 'Failed to update project watermark setting.' });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/watermark/bulk
+ * One-click control for ALL users & projects:
+ * - 'disable_all': Turns OFF watermark across all users, all projects, and all live deployments
+ * - 'enable_plan_policy': Turns ON watermark policy (auto-removed only for $25+ Pro plans)
+ * - 'force_on_all': Forces watermark ON across all users and live sites
+ */
+adminRouter.post(
+  '/watermark/bulk',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const mode =
+        req.body?.mode === 'disable_all'
+          ? 'disable_all'
+          : req.body?.mode === 'force_on_all'
+          ? 'force_on_all'
+          : 'enable_plan_policy';
+
+      await ensurePlatformCatalogSeeded();
+      await withRlsContext(actor.uid, actor.role, async (tx) => {
+        if (mode === 'disable_all') {
+          await tx
+            .update(aiSystemSettings)
+            .set({ defaultWatermarkEnabled: false, updatedBy: actor.email, updatedAt: new Date() })
+            .where(eq(aiSystemSettings.id, 'default'));
+          await tx.update(users).set({ watermarkOverride: 'force_off' });
+          await tx.update(userProjects).set({ watermarkOverride: 'force_off', updatedAt: new Date() });
+          await tx.update(publishedDeployments).set({ showWatermark: false, updatedAt: new Date() });
+        } else if (mode === 'force_on_all') {
+          await tx
+            .update(aiSystemSettings)
+            .set({ defaultWatermarkEnabled: true, updatedBy: actor.email, updatedAt: new Date() })
+            .where(eq(aiSystemSettings.id, 'default'));
+          await tx.update(users).set({ watermarkOverride: 'force_on' });
+          await tx.update(userProjects).set({ watermarkOverride: 'force_on', updatedAt: new Date() });
+          await tx.update(publishedDeployments).set({ showWatermark: true, updatedAt: new Date() });
+        } else {
+          await tx
+            .update(aiSystemSettings)
+            .set({ defaultWatermarkEnabled: true, updatedBy: actor.email, updatedAt: new Date() })
+            .where(eq(aiSystemSettings.id, 'default'));
+          await tx.update(users).set({ watermarkOverride: 'auto' });
+          await tx.update(userProjects).set({ watermarkOverride: 'auto', updatedAt: new Date() });
+
+          const [allUsers, allDeps] = await Promise.all([
+            tx.select().from(users),
+            tx.select().from(publishedDeployments),
+          ]);
+          const userByUid = new Map(allUsers.map((u) => [u.uid, u]));
+          for (const dep of allDeps) {
+            const owner = userByUid.get(dep.ownerUid);
+            const show = resolveEffectiveWatermark({
+              globalEnabled: true,
+              planTier: owner?.planTier ?? 'Free',
+              userOverride: 'auto',
+              projectOverride: 'auto',
+            });
+            await tx
+              .update(publishedDeployments)
+              .set({ showWatermark: show, updatedAt: new Date() })
+              .where(eq(publishedDeployments.slug, dep.slug));
+          }
+        }
+      });
+
+      await recordAuditLog(
+        actor,
+        'WATERMARK_BULK_POLICY',
+        'watermark',
+        'all',
+        { mode },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, mode });
+    } catch (err) {
+      console.error('[Admin Bulk Watermark Error]', err);
+      res.status(500).json({ error: 'Failed to apply global watermark policy.' });
     }
   }
 );
@@ -1455,6 +1878,16 @@ adminRouter.patch(
           })
           .where(eq(publishedDeployments.slug, slug))
           .returning();
+
+        if (typeof body.showWatermark === 'boolean' && saved[0]) {
+          await tx
+            .update(userProjects)
+            .set({
+              watermarkOverride: body.showWatermark ? 'force_on' : 'force_off',
+              updatedAt: new Date(),
+            })
+            .where(eq(userProjects.projectId, saved[0].projectId));
+        }
         return saved[0];
       });
 
@@ -1531,6 +1964,15 @@ adminRouter.patch(
           return existing ?? null;
         };
 
+        const incomingGithub =
+          typeof body.githubOauth === 'string' && body.githubOauth.trim()
+            ? body.githubOauth
+            : body.githubOauthSecret;
+        const incomingSupabase =
+          typeof body.supabaseOauth === 'string' && body.supabaseOauth.trim()
+            ? body.supabaseOauth
+            : body.supabaseOauthSecret;
+
         await tx
           .update(platformIntegrations)
           .set({
@@ -1602,15 +2044,45 @@ adminRouter.patch(
               row?.netlifyTokenEncrypted
             ),
             githubOauthEncrypted: maybeEncrypt(
-              body.githubOauth,
+              incomingGithub,
               body.clearGithubOauth,
               row?.githubOauthEncrypted
             ),
             supabaseOauthEncrypted: maybeEncrypt(
-              body.supabaseOauth,
+              incomingSupabase,
               body.clearSupabaseOauth,
               row?.supabaseOauthEncrypted
             ),
+            cpanelHost:
+              typeof body.cpanelHost === 'string'
+                ? body.cpanelHost.trim().slice(0, 160) || null
+                : row?.cpanelHost ?? null,
+            cpanelUsername:
+              typeof body.cpanelUsername === 'string'
+                ? body.cpanelUsername.trim().slice(0, 80) || null
+                : row?.cpanelUsername ?? null,
+            cpanelTokenEncrypted: maybeEncrypt(
+              body.cpanelToken,
+              body.clearCpanelToken,
+              row?.cpanelTokenEncrypted
+            ),
+            resendKeyEncrypted: maybeEncrypt(
+              body.resendKey,
+              body.clearResendKey,
+              row?.resendKeyEncrypted
+            ),
+            supportEmail:
+              typeof body.supportEmail === 'string' && body.supportEmail.trim()
+                ? body.supportEmail.trim().slice(0, 120)
+                : row?.supportEmail ?? 'support@selvixtech.online',
+            primaryDomain:
+              typeof body.primaryDomain === 'string' && body.primaryDomain.trim()
+                ? body.primaryDomain.trim().slice(0, 120)
+                : row?.primaryDomain ?? 'builder.selvixtech.online',
+            wildcardDomain:
+              typeof body.wildcardDomain === 'string' && body.wildcardDomain.trim()
+                ? body.wildcardDomain.trim().slice(0, 120)
+                : row?.wildcardDomain ?? 'selvixtech.online',
             updatedBy: actor.email,
             updatedAt: new Date(),
           })
@@ -1632,6 +2104,9 @@ adminRouter.patch(
           paypalEnabled: integrations.paypalEnabled,
           vercelEnabled: integrations.vercelEnabled,
           netlifyEnabled: integrations.netlifyEnabled,
+          hasCpanelToken: integrations.hasCpanelToken,
+          hasResendKey: integrations.hasResendKey,
+          primaryDomain: integrations.primaryDomain,
         },
         actor.ipAddress
       );
@@ -1640,6 +2115,119 @@ adminRouter.patch(
     } catch (err) {
       console.error('[Admin Integrations Update Error]', err);
       res.status(500).json({ error: 'Failed to update payment & deploy integrations.' });
+    }
+  }
+);
+
+adminRouter.post(
+  '/integrations/test',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim().toLowerCase() : '';
+      const tokens = await getDecryptedIntegrationTokens();
+      const started = Date.now();
+
+      if (provider === 'vercel') {
+        if (!tokens.vercelToken) {
+          res.status(400).json({ ok: false, error: 'Vercel API token is not configured.' });
+          return;
+        }
+        const response = await fetch('https://api.vercel.com/v2/user', {
+          headers: { Authorization: `Bearer ${tokens.vercelToken}` },
+        });
+        const data = (await response.json().catch(() => ({}))) as { user?: { username?: string }; error?: { message?: string } };
+        if (!response.ok) {
+          res.status(502).json({ ok: false, error: data.error?.message || `Vercel rejected token (${response.status}).` });
+          return;
+        }
+        const latencyMs = Date.now() - started;
+        await recordAuditLog(actor, 'INTEGRATION_API_TESTED', 'gateway', 'vercel', { latencyMs, ok: true }, actor.ipAddress);
+        res.json({ ok: true, provider: 'vercel', latencyMs, detail: `Vercel verified (@${data.user?.username || 'account'})` });
+        return;
+      }
+
+      if (provider === 'netlify') {
+        if (!tokens.netlifyToken) {
+          res.status(400).json({ ok: false, error: 'Netlify API token is not configured.' });
+          return;
+        }
+        const response = await fetch('https://api.netlify.com/api/v1/user', {
+          headers: { Authorization: `Bearer ${tokens.netlifyToken}` },
+        });
+        const data = (await response.json().catch(() => ({}))) as { email?: string; message?: string };
+        if (!response.ok) {
+          res.status(502).json({ ok: false, error: data.message || `Netlify rejected token (${response.status}).` });
+          return;
+        }
+        const latencyMs = Date.now() - started;
+        await recordAuditLog(actor, 'INTEGRATION_API_TESTED', 'gateway', 'netlify', { latencyMs, ok: true }, actor.ipAddress);
+        res.json({ ok: true, provider: 'netlify', latencyMs, detail: `Netlify verified (${data.email || 'account'})` });
+        return;
+      }
+
+      if (provider === 'stripe') {
+        if (!tokens.stripeKey) {
+          res.status(400).json({ ok: false, error: 'Stripe secret key is not configured.' });
+          return;
+        }
+        const response = await fetch('https://api.stripe.com/v1/balance', {
+          headers: { Authorization: `Bearer ${tokens.stripeKey}` },
+        });
+        const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+        if (!response.ok) {
+          res.status(502).json({ ok: false, error: data.error?.message || `Stripe rejected key (${response.status}).` });
+          return;
+        }
+        const latencyMs = Date.now() - started;
+        await recordAuditLog(actor, 'INTEGRATION_API_TESTED', 'gateway', 'stripe', { latencyMs, ok: true }, actor.ipAddress);
+        res.json({ ok: true, provider: 'stripe', latencyMs, detail: 'Stripe API key verified cleanly' });
+        return;
+      }
+
+      if (provider === 'flutterwave') {
+        if (!tokens.flutterwaveKey) {
+          res.status(400).json({ ok: false, error: 'Flutterwave secret key is not configured.' });
+          return;
+        }
+        const response = await fetch('https://api.flutterwave.com/v3/balances', {
+          headers: { Authorization: `Bearer ${tokens.flutterwaveKey}` },
+        });
+        const data = (await response.json().catch(() => ({}))) as { status?: string; message?: string };
+        if (!response.ok || data.status === 'error') {
+          res.status(502).json({ ok: false, error: data.message || `Flutterwave rejected key (${response.status}).` });
+          return;
+        }
+        const latencyMs = Date.now() - started;
+        await recordAuditLog(actor, 'INTEGRATION_API_TESTED', 'gateway', 'flutterwave', { latencyMs, ok: true }, actor.ipAddress);
+        res.json({ ok: true, provider: 'flutterwave', latencyMs, detail: 'Flutterwave secret key verified cleanly' });
+        return;
+      }
+
+      if (provider === 'resend') {
+        if (!tokens.resendKey) {
+          res.status(400).json({ ok: false, error: 'Resend API key is not configured.' });
+          return;
+        }
+        const response = await fetch('https://api.resend.com/domains', {
+          headers: { Authorization: `Bearer ${tokens.resendKey}` },
+        });
+        const data = (await response.json().catch(() => ({}))) as { message?: string };
+        if (!response.ok) {
+          res.status(502).json({ ok: false, error: data.message || `Resend rejected key (${response.status}).` });
+          return;
+        }
+        const latencyMs = Date.now() - started;
+        await recordAuditLog(actor, 'INTEGRATION_API_TESTED', 'gateway', 'resend', { latencyMs, ok: true }, actor.ipAddress);
+        res.json({ ok: true, provider: 'resend', latencyMs, detail: 'Resend email API key verified' });
+        return;
+      }
+
+      res.status(400).json({ ok: false, error: 'Live testing supports vercel, netlify, stripe, flutterwave, or resend.' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Integration test request failed.';
+      res.status(502).json({ ok: false, error: message });
     }
   }
 );
