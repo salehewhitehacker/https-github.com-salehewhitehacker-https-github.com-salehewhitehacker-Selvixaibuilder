@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { auth, googleAuthProvider } from '../../lib/firebase.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { LanguageSelector } from '../components/LanguageSelector.tsx';
 import {
   verifyFirebaseUserSession,
   type VerifiedPublicUserDTO,
@@ -255,9 +256,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           <span>Back to Selvix AI Studio</span>
         </button>
 
-        <span className="text-xs text-slate-500 dark:text-slate-400 font-medium hidden sm:inline">
-          {studioDomain}
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium hidden sm:inline">
+            {studioDomain}
+          </span>
+          <LanguageSelector variant="compact" />
+        </div>
       </header>
 
       {/* Main Centered Auth Container */}

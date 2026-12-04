@@ -29,6 +29,7 @@ import {
 import type { AppRoute, UserProfile } from '../../shared/types/models.ts';
 import type { ThemeMode } from '../hooks/useTheme.ts';
 import { BrandLogo } from './BrandLogo.tsx';
+import { LanguageSelector } from './LanguageSelector.tsx';
 
 export type ProjectListFilter = 'all' | 'recent' | 'starred';
 
@@ -51,6 +52,7 @@ interface SidebarProps {
   userProfile: UserProfile;
   totalProjects: number;
   totalTokensUsed: number;
+  templatesAvailable?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -72,6 +74,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   userProfile,
   totalProjects,
   totalTokensUsed,
+  templatesAvailable = false,
 }) => {
   const firstName = userProfile.fullName.split(' ')[0] || 'Selvix';
 
@@ -261,16 +264,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
 
-          <button
-            onClick={() => handleNav('templates')}
-            title={collapsed ? 'Templates' : undefined}
-            className={navLinkClass(activeRoute === 'templates')}
-          >
-            <span className="flex items-center gap-2.5">
-              <LayoutTemplate className="w-4 h-4 shrink-0" />
-              {!collapsed && <span>Templates</span>}
-            </span>
-          </button>
+          {templatesAvailable && (
+            <button
+              onClick={() => handleNav('templates')}
+              title={collapsed ? 'Templates' : undefined}
+              className={navLinkClass(activeRoute === 'templates')}
+            >
+              <span className="flex items-center gap-2.5">
+                <LayoutTemplate className="w-4 h-4 shrink-0" />
+                {!collapsed && <span>Templates</span>}
+              </span>
+            </button>
+          )}
 
           <button
             onClick={() => handleNav('usage')}
@@ -422,6 +427,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           <div className={`flex items-center gap-1.5 shrink-0 ${collapsed ? 'flex-col' : ''}`}>
+            <LanguageSelector variant="icon" />
             {onOpenAppearance && (
               <button
                 type="button"

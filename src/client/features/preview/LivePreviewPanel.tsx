@@ -16,6 +16,7 @@ import type {
 } from '../../../shared/types/models.ts';
 import { bundleProjectForPreview } from '../../services/apiClient.ts';
 import { getClientDomainConfig } from '../../services/domainRuntime.ts';
+import { SELVIX_FAVICON_HEAD_TAG } from '../../../shared/watermark/selvixBadge.ts';
 import { SelvixWatermarkBadge } from '../../components/SelvixWatermarkBadge.tsx';
 
 interface LivePreviewPanelProps {
@@ -155,11 +156,14 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     );
     const safeCode = resolvedCode.replace(/<\/script>/gi, '<\\/script>');
 
+    const faviconTag = showWatermark ? `\n    ${SELVIX_FAVICON_HEAD_TAG}` : '';
+
     return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${projectName.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</title>${faviconTag}
     <script src="https://cdn.tailwindcss.com"></script>
     <style>${safeCss}
       [data-selvix-hover="1"] {
@@ -254,7 +258,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     <script>${safeCode}</script>
   </body>
 </html>`;
-  }, [bundleResult, clickToEditActive]);
+  }, [bundleResult, clickToEditActive, projectName, showWatermark]);
 
   const buildErrors = bundleResult && !bundleResult.success ? bundleResult.errors ?? [] : [];
   const combinedErrorText =

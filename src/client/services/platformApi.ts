@@ -210,8 +210,9 @@ export async function fetchPublishedDeployments(
   return data.deployments ?? [];
 }
 
-export async function fetchPaymentMethods(): Promise<PublicPaymentMethodsDTO> {
-  const res = await fetch('/api/payments/methods');
+export async function fetchPaymentMethods(countryCode?: string): Promise<PublicPaymentMethodsDTO> {
+  const qs = countryCode ? `?country=${encodeURIComponent(countryCode)}` : '';
+  const res = await fetch(`/api/payments/methods${qs}`);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to load payment methods.');
   return data.methods;
@@ -220,7 +221,8 @@ export async function fetchPaymentMethods(): Promise<PublicPaymentMethodsDTO> {
 export async function submitPaymentCheckout(payload: {
   userUid: string;
   userEmail: string;
-  market: 'local_tz' | 'international';
+  countryCode: string;
+  paymentMethod: 'mobile_money' | 'card' | 'whatsapp';
   provider: string;
   mobileNetwork?: string;
   currency: 'TZS' | 'KES' | 'UGX' | 'USD' | 'EUR';
@@ -232,6 +234,7 @@ export async function submitPaymentCheckout(payload: {
   ok: boolean;
   status: 'pending' | 'completed' | 'failed';
   reference: string;
+  checkoutUrl?: string;
   whatsappUrl?: string;
   transaction: PaymentTransactionDTO;
   message: string;
@@ -311,6 +314,7 @@ export interface VerifiedPublicUserDTO {
   planTier: string;
   monthlyCreditsLimit: number;
   topUpCredits: number;
+  templatesEnabled?: boolean;
   role: string;
 }
 

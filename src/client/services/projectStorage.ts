@@ -12,28 +12,27 @@ export interface WorkspaceSettings {
 }
 
 /**
- * Modular Storage Adapter Interface.
+ * Modular Storage Adapter Interface (scoped per authenticated user UID).
  */
 export interface ProjectStorageAdapter {
-  getProjects(): Project[];
-  saveProjects(projects: Project[]): void;
-  getUsageRecords(): AIUsageRecord[];
-  saveUsageRecords(records: AIUsageRecord[]): void;
+  getProjects(uid?: string): Project[];
+  saveProjects(projects: Project[], uid?: string): void;
+  getUsageRecords(uid?: string): AIUsageRecord[];
+  saveUsageRecords(records: AIUsageRecord[], uid?: string): void;
   getUserProfile(): UserProfile;
   saveUserProfile(profile: UserProfile): void;
   getSettings(): WorkspaceSettings;
   saveSettings(settings: WorkspaceSettings): void;
-  getActiveProjectId(): string | null;
-  saveActiveProjectId(projectId: string | null): void;
+  getActiveProjectId(uid?: string): string | null;
+  saveActiveProjectId(projectId: string | null, uid?: string): void;
 }
 
 const KEYS = {
-  projects: 'selvix_mvp_projects_v1',
-  usage: 'selvix_mvp_usage_v1',
+  projectsBase: 'selvix_mvp_projects_v2',
+  usageBase: 'selvix_mvp_usage_v2',
+  activeProjectBase: 'selvix_mvp_active_project_v2',
   profile: 'selvix_mvp_profile_v1',
   settings: 'selvix_mvp_settings_v1',
-  activeProject: 'selvix_mvp_active_project_v1',
-  seeded: 'selvix_mvp_seeded_v1',
 };
 
 const REMOVED_DEMO_PROJECT_ID = 'proj-demo-paybridge';
@@ -49,6 +48,7 @@ const DEFAULT_PROFILE: UserProfile = {
   monthlyCreditsLimit: 30,
   topUpCredits: 0,
   billingCycle: 'monthly',
+  templatesEnabled: false,
   createdAt: new Date().toISOString(),
 };
 
@@ -58,6 +58,11 @@ const DEFAULT_SETTINGS: WorkspaceSettings = {
   editorFontSize: 13,
   editorWordWrap: true,
 };
+
+function scopedKey(base: string, uid?: string): string {
+  const safeUid = (uid || DEFAULT_PROFILE.id).trim().replace(/[^a-zA-Z0-9._-]/g, '_') || DEFAULT_PROFILE.id;
+  return `${base}_${safeUid}`;
+}
 
 function safeReadJson<T>(key: string, fallback: T): T {
   try {
@@ -78,14 +83,16 @@ function safeWriteJson<T>(key: string, value: T): void {
 }
 
 export const localProjectStorage: ProjectStorageAdapter = {
-  getProjects(): Project[] {
-    const stored = safeReadJson<Project[]>(KEYS.projects, []);
+  getProjects(uid?: string): Project[] {
+    const key = scopedKey(KEYS.projectsBase, uid);
+    const activeKey = scopedKey(KEYS.activeProjectBase, uid);
+    const stored = safeReadJson<Project[]>(key, []);
     const cleaned = stored.filter((p) => p.id !== REMOVED_DEMO_PROJECT_ID);
     if (cleaned.length !== stored.length) {
-      safeWriteJson(KEYS.projects, cleaned);
+      safeWriteJson(key, cleaned);
       try {
-        if (localStorage.getItem(KEYS.activeProject) === REMOVED_DEMO_PROJECT_ID) {
-          localStorage.removeItem(KEYS.activeProject);
+        if (localStorage.getItem(activeKey) === REMOVED_DEMO_PROJECT_ID) {
+          localStorage.removeItem(activeKey);
         }
       } catch {
         // ignore
@@ -94,24 +101,20 @@ export const localProjectStorage: ProjectStorageAdapter = {
     return cleaned;
   },
 
-  saveProjects(projects: Project[]): void {
-    try {
-      localStorage.setItem(KEYS.seeded, '1');
-    } catch {
-      // ignore
-    }
+  saveProjects(projects: Project[], uid?: string): void {
+    const key = scopedKey(KEYS.projectsBase, uid);
     safeWriteJson(
-      KEYS.projects,
+      key,
       projects.filter((p) => p.id !== REMOVED_DEMO_PROJECT_ID)
     );
   },
 
-  getUsageRecords(): AIUsageRecord[] {
-    return safeReadJson<AIUsageRecord[]>(KEYS.usage, []);
+  getUsageRecords(uid?: string): AIUsageRecord[] {
+    return safeReadJson<AIUsageRecord[]>(scopedKey(KEYS.usageBase, uid), []);
   },
 
-  saveUsageRecords(records: AIUsageRecord[]): void {
-    safeWriteJson(KEYS.usage, records);
+  saveUsageRecords(records: AIUsageRecord[], uid?: string): void {
+    safeWriteJson(scopedKey(KEYS.usageBase, uid), records);
   },
 
   getUserProfile(): UserProfile {
@@ -136,21 +139,22 @@ export const localProjectStorage: ProjectStorageAdapter = {
     safeWriteJson(KEYS.settings, settings);
   },
 
-  getActiveProjectId(): string | null {
+  getActiveProjectId(uid?: string): string | null {
     try {
-      const id = localStorage.getItem(KEYS.activeProject);
+      const id = localStorage.getItem(scopedKey(KEYS.activeProjectBase, uid));
       return id === REMOVED_DEMO_PROJECT_ID ? null : id;
     } catch {
       return null;
     }
   },
 
-  saveActiveProjectId(projectId: string | null): void {
+  saveActiveProjectId(projectId: string | null, uid?: string): void {
+    const activeKey = scopedKey(KEYS.activeProjectBase, uid);
     try {
       if (projectId && projectId !== REMOVED_DEMO_PROJECT_ID) {
-        localStorage.setItem(KEYS.activeProject, projectId);
+        localStorage.setItem(activeKey, projectId);
       } else {
-        localStorage.removeItem(KEYS.activeProject);
+        localStorage.removeItem(activeKey);
       }
     } catch {
       // ignore

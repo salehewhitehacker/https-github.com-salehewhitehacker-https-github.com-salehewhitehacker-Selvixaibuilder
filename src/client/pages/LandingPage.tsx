@@ -27,6 +27,8 @@ import type {
   TemplateDefinition,
 } from '../../shared/types/models.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { LanguageSelector } from '../components/LanguageSelector.tsx';
+import { useLanguage } from '../i18n/LanguageContext.tsx';
 
 interface LandingPageProps {
   domainConfig: DomainConfigDTO;
@@ -98,6 +100,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onStartWithPrompt,
   onStartWithTemplate,
 }) => {
+  const { t } = useLanguage();
   const [heroPrompt, setHeroPrompt] = useState('');
   const [heroMode, setHeroMode] = useState<'build' | 'plan'>('build');
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -141,7 +144,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   useEffect(() => {
     if (heroPrompt.length > 0 || heroFocused) return;
-    const phrase = HERO_TYPING_PROMPTS[phraseIdx] ?? HERO_TYPING_PROMPTS[0];
+    const rawPhrase = HERO_TYPING_PROMPTS[phraseIdx] ?? HERO_TYPING_PROMPTS[0];
+    const phrase = t(rawPhrase);
     const delay = deleting ? 22 : charIdx === phrase.length ? 1600 : 38;
 
     const timer = window.setTimeout(() => {
@@ -164,7 +168,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }, delay);
 
     return () => window.clearTimeout(timer);
-  }, [heroPrompt, heroFocused, phraseIdx, charIdx, deleting]);
+  }, [heroPrompt, heroFocused, phraseIdx, charIdx, deleting, t]);
 
   const templates = useMemo(() => resolveCatalogTemplates(templatesCatalog), [templatesCatalog]);
 
@@ -367,7 +371,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Selvix AI Studio
                 </span>
               </div>
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2">
+                <LanguageSelector variant="compact" />
                 <button
                   type="button"
                   onClick={() => {
@@ -495,16 +500,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       className="overflow-hidden"
                     >
                       <div className="mt-2.5 pl-3 space-y-2 border-l border-slate-200 dark:border-white/10">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            setTemplatesModalOpen(true);
-                          }}
-                          className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] transition-colors cursor-pointer"
-                        >
-                          Starter Templates Gallery
-                        </button>
+                        {templates.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              setTemplatesModalOpen(true);
+                            }}
+                            className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] transition-colors cursor-pointer"
+                          >
+                            Starter Templates Gallery
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => scrollToSection(capabilitiesRef)}
@@ -646,7 +653,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   handleHeroSubmit();
                 }
               }}
-              placeholder={heroFocused ? 'Describe the website or app you want to build...' : typedPlaceholder || HERO_TYPING_PROMPTS[0]}
+              placeholder={
+                heroFocused
+                  ? t('Describe the website or app you want to build...')
+                  : typedPlaceholder || t(HERO_TYPING_PROMPTS[0])
+              }
               className="w-full resize-none bg-transparent text-sm sm:text-base text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none leading-relaxed"
             />
 
@@ -763,13 +774,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             Endless possibilities.
           </h2>
           <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => setTemplatesModalOpen(true)}
-              className="px-5 py-2.5 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-xs sm:text-sm font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
-            >
-              View templates
-            </button>
+            {templates.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setTemplatesModalOpen(true)}
+                className="px-5 py-2.5 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-xs sm:text-sm font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                View templates
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onOpenAuth('signup')}
@@ -921,49 +934,51 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
 
-        {/* Starter Templates Row (Real local assets with CSS fallback) */}
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-2">
-          {templates.slice(0, 4).map((tpl) => (
-            <button
-              key={tpl.id}
-              type="button"
-              onClick={() => onStartWithTemplate(tpl)}
-              className="group text-left rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden hover:border-[#0B57D0]/60 transition-colors cursor-pointer flex flex-col"
-            >
-              <div className="relative aspect-[16/10] w-full bg-gradient-to-br from-[#0B57D0]/15 via-slate-100 to-orange-500/15 dark:from-[#0B57D0]/25 dark:via-[#0D1322] dark:to-orange-500/20 overflow-hidden">
-                {tpl.previewImage ? (
-                  <img
-                    src={tpl.previewImage}
-                    alt={tpl.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    <Layers className="w-7 h-7 text-[#0B57D0]" />
-                  </div>
-                )}
-              </div>
-              <div className="p-4 flex-1 flex flex-col justify-between gap-2">
-                <div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {tpl.category}
-                  </div>
-                  <div className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                    {tpl.name}
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">
-                    {tpl.tagline}
-                  </p>
+        {/* Starter Templates Row (Only shown if Admin enabled templates) */}
+        {templates.length > 0 && (
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-2">
+            {templates.slice(0, 4).map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => onStartWithTemplate(tpl)}
+                className="group text-left rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden hover:border-[#0B57D0]/60 transition-colors cursor-pointer flex flex-col"
+              >
+                <div className="relative aspect-[16/10] w-full bg-gradient-to-br from-[#0B57D0]/15 via-slate-100 to-orange-500/15 dark:from-[#0B57D0]/25 dark:via-[#0D1322] dark:to-orange-500/20 overflow-hidden">
+                  {tpl.previewImage ? (
+                    <img
+                      src={tpl.previewImage}
+                      alt={tpl.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center">
+                      <Layers className="w-7 h-7 text-[#0B57D0]" />
+                    </div>
+                  )}
                 </div>
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA] pt-1">
-                  <span>Use template</span>
-                  <ArrowRight className="w-3 h-3" />
-                </span>
-              </div>
-            </button>
-          ))}
-        </div>
+                <div className="p-4 flex-1 flex flex-col justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {tpl.category}
+                    </div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
+                      {tpl.name}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">
+                      {tpl.tagline}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA] pt-1">
+                    <span>Use template</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* 3. CAPABILITIES STACK (Reference Image 5 — Payments, Hosting, Security, Multi-Agent) */}
@@ -1483,11 +1498,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     AI App Builder
                   </button>
                 </li>
-                <li>
-                  <button type="button" onClick={() => setTemplatesModalOpen(true)} className="hover:text-white cursor-pointer">
-                    Starter Templates
-                  </button>
-                </li>
+                {templates.length > 0 && (
+                  <li>
+                    <button type="button" onClick={() => setTemplatesModalOpen(true)} className="hover:text-white cursor-pointer">
+                      Starter Templates
+                    </button>
+                  </li>
+                )}
                 <li>
                   <button type="button" onClick={() => scrollToSection(pricingRef)} className="hover:text-white cursor-pointer">
                     Plans &amp; Pricing
@@ -1568,11 +1585,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
 
-          <div className="pt-8 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-[11px] text-slate-500">
-            <span>© {new Date().getFullYear()} Selvix AI Studio. All rights reserved.</span>
-            <span className="inline-flex items-center gap-1.5 text-slate-400">
-              <Globe className="w-3.5 h-3.5" />
-              <span>EN / SW · Global &amp; East Africa Ready</span>
+          <div className="pt-8 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-[11px] text-slate-400">
+            <LanguageSelector variant="footer" />
+            <span className="text-slate-500">
+              © {new Date().getFullYear()} Selvix AI Studio. All rights reserved.
             </span>
           </div>
         </div>

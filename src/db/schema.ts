@@ -11,6 +11,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type {
   DeploymentLogEntry,
+  GatewayCapabilityConfig,
   GeneratedFile,
   ProjectValidationSummary,
 } from '../shared/types/models.ts';
@@ -30,6 +31,7 @@ export const users = pgTable(
     topUpCredits: integer('top_up_credits').notNull().default(0),
     status: text('status').notNull().default('active'),
     watermarkOverride: text('watermark_override').notNull().default('auto'), // auto | force_on | force_off
+    templatesEnabled: boolean('templates_enabled').notNull().default(false),
     lastActiveAt: timestamp('last_active_at').defaultNow(),
     createdAt: timestamp('created_at').defaultNow(),
   },
@@ -146,7 +148,7 @@ export const platformTemplates = pgTable(
     targetUseCase: text('target_use_case').notNull(),
     previewImage: text('preview_image').notNull(),
     filesJson: jsonb('files_json').$type<Record<string, GeneratedFile>>(),
-    isActive: boolean('is_active').notNull().default(true),
+    isActive: boolean('is_active').notNull().default(false),
     updatedBy: text('updated_by'),
     updatedAt: timestamp('updated_at').defaultNow(),
   },
@@ -216,6 +218,7 @@ export const aiSystemSettings = pgTable(
     maxTokensPerRequest: integer('max_tokens_per_request').notNull().default(32000),
     dailyFreeCredits: integer('daily_free_credits').notNull().default(5),
     maintenanceMode: boolean('maintenance_mode').notNull().default(false),
+    request10Migrated: boolean('request10_migrated').notNull().default(false),
     updatedBy: text('updated_by'),
     updatedAt: timestamp('updated_at').defaultNow(),
   },
@@ -474,17 +477,19 @@ export const platformIntegrations = pgTable(
   'platform_integrations',
   {
     id: text('id').primaryKey(), // 'default'
-    azampayEnabled: boolean('azampay_enabled').notNull().default(true),
+    azampayEnabled: boolean('azampay_enabled').notNull().default(false),
     azampayKeyEncrypted: text('azampay_key_encrypted'),
-    selcomEnabled: boolean('selcom_enabled').notNull().default(true),
+    selcomEnabled: boolean('selcom_enabled').notNull().default(false),
     selcomKeyEncrypted: text('selcom_key_encrypted'),
-    flutterwaveEnabled: boolean('flutterwave_enabled').notNull().default(true),
+    flutterwaveEnabled: boolean('flutterwave_enabled').notNull().default(false),
     flutterwaveKeyEncrypted: text('flutterwave_key_encrypted'),
-    stripeEnabled: boolean('stripe_enabled').notNull().default(true),
+    stripeEnabled: boolean('stripe_enabled').notNull().default(false),
     stripeKeyEncrypted: text('stripe_key_encrypted'),
-    paypalEnabled: boolean('paypal_enabled').notNull().default(true),
+    paypalEnabled: boolean('paypal_enabled').notNull().default(false),
     paypalKeyEncrypted: text('paypal_key_encrypted'),
     whatsappMerchantPhone: text('whatsapp_merchant_phone').notNull().default('+255755000000'),
+    whatsappEnabled: boolean('whatsapp_enabled').notNull().default(false),
+    paymentGatewayRulesJson: jsonb('payment_gateway_rules_json').$type<Record<string, GatewayCapabilityConfig>>(),
     vercelEnabled: boolean('vercel_enabled').notNull().default(false),
     vercelTokenEncrypted: text('vercel_token_encrypted'),
     netlifyEnabled: boolean('netlify_enabled').notNull().default(false),

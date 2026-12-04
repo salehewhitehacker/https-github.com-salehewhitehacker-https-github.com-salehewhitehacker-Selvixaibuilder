@@ -14,7 +14,11 @@ import { buildCustomTemplateFiles } from '../../../shared/templates/templateReso
 import { isPaidNoWatermarkTier } from '../../../shared/watermark/selvixBadge.ts';
 import type {
   AIConfigSummary,
+  AvailablePaymentGatewayDTO,
+  DomainConfigDTO,
+  GatewayCapabilityConfig,
   IntegrationConfigSummary,
+  PaymentGatewayId,
   PlanConfigDTO,
   PlatformTemplateSummary,
   PublicPaymentMethodsDTO,
@@ -28,7 +32,16 @@ import {
   getDeploymentInfrastructureStatus,
 } from '../deployment/vpsInfrastructure.ts';
 import { getEnvDomainDefaults } from '../../../shared/config/domainConfig.ts';
-import type { DomainConfigDTO } from '../../../shared/types/models.ts';
+import {
+  COUNTRY_MOBILE_NETWORKS,
+  DEFAULT_GATEWAY_RULES,
+  GATEWAY_METADATA,
+  SUPPORTED_PAYMENT_COUNTRIES,
+  gatewaySupportsCountry,
+  normalizeCountryCode,
+  parseSupportedCountriesList,
+  resolveCountryOption,
+} from '../../../shared/config/paymentConfig.ts';
 
 export function buildDefaultPlanSeeds(publishDomain = getEnvDomainDefaults().publishDomain): PlanConfigDTO[] {
   return [
@@ -43,7 +56,7 @@ export function buildDefaultPlanSeeds(publishDomain = getEnvDomainDefaults().pub
         `Public projects & *.${publishDomain} preview link`,
         'Free Auto-Fix bug repairs (0 credits)',
         'Monaco code editor & live sandbox',
-        'Clean cPanel HTML/PHP + Vite ZIP export',
+        'Universal Web Bundle (.zip) + Vite/React export',
         'Includes Built with Selvix AI viral badge',
       ],
       tiers: [{ credits: 30, monthlyUsd: 0 }],
@@ -57,9 +70,9 @@ export function buildDefaultPlanSeeds(publishDomain = getEnvDomainDefaults().pub
       highlighted: false,
       features: [
         'Instant +25 AI credits from TZS 2,000',
-        'M-Pesa, Mixx by Yas, Airtel Money & HaloPesa',
+        'Mobile Money & Card options by your country',
         'Free Auto-Fix & One-Click Undo rollback',
-        `Instant *.${publishDomain} hosting + cPanel ZIP`,
+        `Instant *.${publishDomain} hosting + Universal ZIP`,
       ],
       tiers: [
         { credits: 25, monthlyUsd: 1 },
@@ -125,7 +138,7 @@ export function buildDefaultPlanSeeds(publishDomain = getEnvDomainDefaults().pub
       features: [
         '100% White-Label sites & client exports',
         'Remove Selvix badge globally across all projects',
-        'Custom client domains + cPanel PHP packages',
+        'Custom client domains + Universal portable web ZIP',
         'Priority Multi-Agent Architect + Coder + Auto-Debugger',
       ],
       tiers: [
@@ -179,12 +192,59 @@ export function normalizeSupportedGeminiModel(
   return cleaned;
 }
 
+export function normalizeGatewayRules(
+  rawRules: Record<string, unknown> | null | undefined,
+  row?: {
+    azampayEnabled?: boolean;
+    selcomEnabled?: boolean;
+    flutterwaveEnabled?: boolean;
+    stripeEnabled?: boolean;
+    paypalEnabled?: boolean;
+  } | null
+): Record<PaymentGatewayId, GatewayCapabilityConfig> {
+  const ids: PaymentGatewayId[] = ['azampay', 'selcom', 'flutterwave', 'stripe', 'paypal'];
+  const out = {} as Record<PaymentGatewayId, GatewayCapabilityConfig>;
+
+  for (const id of ids) {
+    const def = DEFAULT_GATEWAY_RULES[id];
+    const entry =
+      rawRules && typeof rawRules[id] === 'object' && rawRules[id] !== null
+        ? (rawRules[id] as Record<string, unknown>)
+        : {};
+    const rowEnabled =
+      id === 'azampay'
+        ? Boolean(row?.azampayEnabled)
+        : id === 'selcom'
+        ? Boolean(row?.selcomEnabled)
+        : id === 'flutterwave'
+        ? Boolean(row?.flutterwaveEnabled)
+        : id === 'stripe'
+        ? Boolean(row?.stripeEnabled)
+        : Boolean(row?.paypalEnabled);
+
+    out[id] = {
+      enabled: typeof entry.enabled === 'boolean' ? entry.enabled && rowEnabled : rowEnabled,
+      supportedCountries: parseSupportedCountriesList(
+        entry.supportedCountries,
+        def.supportedCountries
+      ),
+      supportsMobileMoney:
+        typeof entry.supportsMobileMoney === 'boolean'
+          ? entry.supportsMobileMoney
+          : def.supportsMobileMoney,
+      supportsCard:
+        typeof entry.supportsCard === 'boolean' ? entry.supportsCard : def.supportsCard,
+    };
+  }
+  return out;
+}
+
 let catalogSeeded = false;
 
 export async function ensurePlatformCatalogSeeded(): Promise<void> {
   if (catalogSeeded) return;
   await withRlsContext('system', 'system_auth', async (tx) => {
-    // Only seed starter templates on initial empty database boot so admin deletions persist cleanly
+    // Only seed starter templates on initial empty database boot — default OFF (isActive: false)
     const existingPlans = await tx.select({ id: planConfigs.id }).from(planConfigs).limit(1);
     if (existingPlans.length === 0) {
       for (const tpl of STARTER_TEMPLATES) {
@@ -199,7 +259,7 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
             targetUseCase: tpl.targetUseCase,
             previewImage: tpl.previewImage ?? '',
             filesJson: tpl.files,
-            isActive: true,
+            isActive: false,
             updatedBy: 'system',
           })
           .onConflictDoNothing({ target: platformTemplates.id });
@@ -240,6 +300,7 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
         maxTokensPerRequest: 32000,
         dailyFreeCredits: 5,
         maintenanceMode: false,
+        request10Migrated: true,
         updatedBy: 'system',
       })
       .onConflictDoNothing({ target: aiSystemSettings.id });
@@ -285,18 +346,80 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
       .insert(platformIntegrations)
       .values({
         id: 'default',
-        azampayEnabled: true,
-        selcomEnabled: true,
-        flutterwaveEnabled: true,
-        stripeEnabled: true,
-        paypalEnabled: true,
+        azampayEnabled: false,
+        selcomEnabled: false,
+        flutterwaveEnabled: false,
+        stripeEnabled: false,
+        paypalEnabled: false,
         whatsappMerchantPhone: '+255755000000',
+        whatsappEnabled: false,
+        paymentGatewayRulesJson: DEFAULT_GATEWAY_RULES,
         supportEmail: envDomains.supportEmail,
         primaryDomain: envDomains.studioDomain,
         wildcardDomain: envDomains.publishDomain,
         updatedBy: 'system',
       })
       .onConflictDoNothing({ target: platformIntegrations.id });
+
+    // One-time migration for Request 10: disable all starter templates & unconfigured gateway defaults once
+    if (aiRow && !aiRow.request10Migrated) {
+      await tx.update(platformTemplates).set({ isActive: false });
+      await tx.update(users).set({ templatesEnabled: false });
+
+      const existingPlanRows = await tx.select().from(planConfigs);
+      for (const pRow of existingPlanRows) {
+        const cleanedFeatures = Array.isArray(pRow.featuresJson)
+          ? pRow.featuresJson.map((f) =>
+              f
+                .replace('Clean cPanel HTML/PHP + Vite ZIP export', 'Universal Web Bundle (.zip) + Vite/React export')
+                .replace('cPanel PHP packages', 'Universal portable web ZIP')
+                .replace('cPanel ZIP', 'Universal ZIP')
+                .replace('M-Pesa, Mixx by Yas, Airtel Money & HaloPesa', 'Mobile Money & Card options by your country')
+            )
+          : [];
+        await tx
+          .update(planConfigs)
+          .set({ featuresJson: cleanedFeatures, updatedAt: new Date() })
+          .where(eq(planConfigs.id, pRow.id));
+      }
+
+      const intRows = await tx
+        .select()
+        .from(platformIntegrations)
+        .where(eq(platformIntegrations.id, 'default'));
+      const intRow = intRows[0];
+      if (intRow) {
+        const hasKey = (enc?: string | null, env?: string) =>
+          Boolean((enc ? decryptSecret(enc) : '') || env?.trim());
+        await tx
+          .update(platformIntegrations)
+          .set({
+            azampayEnabled: hasKey(intRow.azampayKeyEncrypted, process.env.AZAMPAY_API_KEY)
+              ? intRow.azampayEnabled
+              : false,
+            selcomEnabled: hasKey(intRow.selcomKeyEncrypted, process.env.SELCOM_API_KEY)
+              ? intRow.selcomEnabled
+              : false,
+            flutterwaveEnabled: hasKey(intRow.flutterwaveKeyEncrypted, process.env.FLUTTERWAVE_SECRET_KEY)
+              ? intRow.flutterwaveEnabled
+              : false,
+            stripeEnabled: hasKey(intRow.stripeKeyEncrypted, process.env.STRIPE_SECRET_KEY)
+              ? intRow.stripeEnabled
+              : false,
+            paypalEnabled: hasKey(intRow.paypalKeyEncrypted, process.env.PAYPAL_CLIENT_SECRET)
+              ? intRow.paypalEnabled
+              : false,
+            paymentGatewayRulesJson: intRow.paymentGatewayRulesJson ?? DEFAULT_GATEWAY_RULES,
+            updatedAt: new Date(),
+          })
+          .where(eq(platformIntegrations.id, 'default'));
+      }
+
+      await tx
+        .update(aiSystemSettings)
+        .set({ request10Migrated: true, updatedAt: new Date() })
+        .where(eq(aiSystemSettings.id, 'default'));
+    }
   });
   catalogSeeded = true;
 }
@@ -320,7 +443,7 @@ export async function restoreDefaultTemplates(
           targetUseCase: tpl.targetUseCase,
           previewImage: tpl.previewImage ?? '',
           filesJson: tpl.files,
-          isActive: true,
+          isActive: false,
           updatedBy: actorUid,
           updatedAt: new Date(),
         })
@@ -348,21 +471,35 @@ export async function restoreDefaultTemplates(
   });
 }
 
-export async function getPublicCatalog(): Promise<{
+export async function getPublicCatalog(ownerUid?: string): Promise<{
   templates: PlatformTemplateSummary[];
+  templatesEnabledForUser: boolean;
   plans: PlanConfigDTO[];
   domains: DomainConfigDTO;
 }> {
   await ensurePlatformCatalogSeeded();
   const starterById = new Map(STARTER_TEMPLATES.map((t) => [t.id, t]));
   const domains = await getEffectiveDomainConfig();
-  return withRlsContext('public', 'public', async (tx) => {
-    const [tplRows, planRows] = await Promise.all([
+  return withRlsContext(ownerUid || 'public', ownerUid ? 'system_auth' : 'public', async (tx) => {
+    const [tplRows, planRows, userRows] = await Promise.all([
       tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name)),
       tx.select().from(planConfigs),
+      ownerUid
+        ? tx
+            .select({ templatesEnabled: users.templatesEnabled })
+            .from(users)
+            .where(eq(users.uid, ownerUid))
+            .limit(1)
+        : Promise.resolve([]),
     ]);
 
-    const templates: PlatformTemplateSummary[] = tplRows.map((row) => {
+    const templatesEnabledForUser = Boolean(userRows[0]?.templatesEnabled);
+    const activeRows = tplRows.filter((row) => row.isActive === true);
+
+    // Only expose templates if templates are enabled for that registered user AND marked active by Admin
+    const visibleRows = templatesEnabledForUser ? activeRows : [];
+
+    const templates: PlatformTemplateSummary[] = visibleRows.map((row) => {
       const starter = starterById.get(row.id);
       const files =
         row.filesJson && Object.keys(row.filesJson).length > 0
@@ -408,7 +545,7 @@ export async function getPublicCatalog(): Promise<{
         return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
       });
 
-    return { templates, plans, domains };
+    return { templates, templatesEnabledForUser, plans, domains };
   });
 }
 
@@ -590,23 +727,27 @@ export async function getSafeIntegrationsSummary(
   const cpanel = resolve(row?.cpanelTokenEncrypted, process.env.CPANEL_API_TOKEN);
   const resend = resolve(row?.resendKeyEncrypted, process.env.RESEND_API_KEY);
 
+  const gatewayRules = normalizeGatewayRules(row?.paymentGatewayRulesJson ?? null, row);
+
   return {
-    azampayEnabled: row?.azampayEnabled ?? true,
+    azampayEnabled: row?.azampayEnabled ?? false,
     hasAzampayKey: Boolean(azam.effective),
     maskedAzampayKey: maskApiKey(azam.effective),
-    selcomEnabled: row?.selcomEnabled ?? true,
+    selcomEnabled: row?.selcomEnabled ?? false,
     hasSelcomKey: Boolean(selcom.effective),
     maskedSelcomKey: maskApiKey(selcom.effective),
-    flutterwaveEnabled: row?.flutterwaveEnabled ?? true,
+    flutterwaveEnabled: row?.flutterwaveEnabled ?? false,
     hasFlutterwaveKey: Boolean(flw.effective),
     maskedFlutterwaveKey: maskApiKey(flw.effective),
-    stripeEnabled: row?.stripeEnabled ?? true,
+    stripeEnabled: row?.stripeEnabled ?? false,
     hasStripeKey: Boolean(stripe.effective),
     maskedStripeKey: maskApiKey(stripe.effective),
-    paypalEnabled: row?.paypalEnabled ?? true,
+    paypalEnabled: row?.paypalEnabled ?? false,
     hasPaypalKey: Boolean(paypal.effective),
     maskedPaypalKey: maskApiKey(paypal.effective),
     whatsappMerchantPhone: row?.whatsappMerchantPhone ?? '+255755000000',
+    whatsappEnabled: row?.whatsappEnabled ?? false,
+    gatewayRules,
     vpsHostingEnabled: hosting.vpsHostingEnabled,
     vpsHost: hosting.vpsHost,
     vpsAgentUrl: hosting.vpsAgentUrl,
@@ -651,8 +792,11 @@ export async function getSafeIntegrationsSummary(
 }
 
 export async function getDecryptedIntegrationTokens(): Promise<{
-  stripeKey: string;
+  azampayKey: string;
+  selcomKey: string;
   flutterwaveKey: string;
+  stripeKey: string;
+  paypalKey: string;
   resendKey: string;
 }> {
   await ensurePlatformCatalogSeeded();
@@ -663,13 +807,25 @@ export async function getDecryptedIntegrationTokens(): Promise<{
       .where(eq(platformIntegrations.id, 'default'));
     const row = rows[0];
     return {
-      stripeKey:
-        (row?.stripeKeyEncrypted ? decryptSecret(row.stripeKeyEncrypted) ?? '' : '') ||
-        process.env.STRIPE_SECRET_KEY?.trim() ||
+      azampayKey:
+        (row?.azampayKeyEncrypted ? decryptSecret(row.azampayKeyEncrypted) ?? '' : '') ||
+        process.env.AZAMPAY_API_KEY?.trim() ||
+        '',
+      selcomKey:
+        (row?.selcomKeyEncrypted ? decryptSecret(row.selcomKeyEncrypted) ?? '' : '') ||
+        process.env.SELCOM_API_KEY?.trim() ||
         '',
       flutterwaveKey:
         (row?.flutterwaveKeyEncrypted ? decryptSecret(row.flutterwaveKeyEncrypted) ?? '' : '') ||
         process.env.FLUTTERWAVE_SECRET_KEY?.trim() ||
+        '',
+      stripeKey:
+        (row?.stripeKeyEncrypted ? decryptSecret(row.stripeKeyEncrypted) ?? '' : '') ||
+        process.env.STRIPE_SECRET_KEY?.trim() ||
+        '',
+      paypalKey:
+        (row?.paypalKeyEncrypted ? decryptSecret(row.paypalKeyEncrypted) ?? '' : '') ||
+        process.env.PAYPAL_CLIENT_SECRET?.trim() ||
         '',
       resendKey:
         (row?.resendKeyEncrypted ? decryptSecret(row.resendKeyEncrypted) ?? '' : '') ||
@@ -679,9 +835,13 @@ export async function getDecryptedIntegrationTokens(): Promise<{
   });
 }
 
-export async function getPublicPaymentMethods(): Promise<PublicPaymentMethodsDTO> {
+export async function getPublicPaymentMethods(params?: {
+  countryCode?: string;
+  detectedCountryCode?: string;
+  detectionSource?: PublicPaymentMethodsDTO['detectionSource'];
+}): Promise<PublicPaymentMethodsDTO> {
   await ensurePlatformCatalogSeeded();
-  const [infraStatus, row] = await Promise.all([
+  const [infraStatus, row, tokens] = await Promise.all([
     getDeploymentInfrastructureStatus(),
     withRlsContext('public', 'public', async (tx) => {
       const rows = await tx
@@ -690,15 +850,77 @@ export async function getPublicPaymentMethods(): Promise<PublicPaymentMethodsDTO
         .where(eq(platformIntegrations.id, 'default'));
       return rows[0];
     }),
+    getDecryptedIntegrationTokens(),
   ]);
 
+  const detectedCountryCode = normalizeCountryCode(params?.detectedCountryCode || 'TZ');
+  const selectedCountryCode = normalizeCountryCode(params?.countryCode || detectedCountryCode);
+  const selectedCountry = resolveCountryOption(selectedCountryCode);
+
+  const rules = normalizeGatewayRules(row?.paymentGatewayRulesJson ?? null, row);
+
+  const keyPresent: Record<PaymentGatewayId, boolean> = {
+    azampay: Boolean(tokens.azampayKey),
+    selcom: Boolean(tokens.selcomKey),
+    flutterwave: Boolean(tokens.flutterwaveKey),
+    stripe: Boolean(tokens.stripeKey),
+    paypal: Boolean(tokens.paypalKey),
+  };
+
+  const countryMobileNetworks = COUNTRY_MOBILE_NETWORKS[selectedCountryCode] ?? [];
+  const orderedIds: PaymentGatewayId[] = ['azampay', 'selcom', 'flutterwave', 'stripe', 'paypal'];
+
+  const availableGateways: AvailablePaymentGatewayDTO[] = [];
+  for (const id of orderedIds) {
+    const cfg = rules[id];
+    const hasKey = keyPresent[id];
+    const isEnabled = cfg.enabled && hasKey;
+    if (!isEnabled) continue;
+    if (!gatewaySupportsCountry(cfg.supportedCountries, selectedCountryCode)) continue;
+
+    const canMobile = cfg.supportsMobileMoney && countryMobileNetworks.length > 0;
+    const canCard = cfg.supportsCard;
+    if (!canMobile && !canCard) continue;
+
+    availableGateways.push({
+      id,
+      label: GATEWAY_METADATA[id].label,
+      description: GATEWAY_METADATA[id].description,
+      supportsMobileMoney: canMobile,
+      supportsCard: canCard,
+      supportedCountries: cfg.supportedCountries,
+      mobileNetworks: canMobile ? countryMobileNetworks : [],
+    });
+  }
+
+  const hasMobileMoney = availableGateways.some((g) => g.supportsMobileMoney);
+  const hasCardPayment = availableGateways.some((g) => g.supportsCard);
+  const whatsappPhone = (row?.whatsappMerchantPhone ?? '').trim();
+  const whatsappAvailable =
+    Boolean(row?.whatsappEnabled) && whatsappPhone.replace(/[^\d]/g, '').length >= 9;
+
+  const countries = SUPPORTED_PAYMENT_COUNTRIES.some((c) => c.code === selectedCountry.code)
+    ? SUPPORTED_PAYMENT_COUNTRIES
+    : [selectedCountry, ...SUPPORTED_PAYMENT_COUNTRIES];
+
   return {
-    azampayEnabled: row?.azampayEnabled ?? true,
-    selcomEnabled: row?.selcomEnabled ?? true,
-    flutterwaveEnabled: row?.flutterwaveEnabled ?? true,
-    stripeEnabled: row?.stripeEnabled ?? true,
-    paypalEnabled: row?.paypalEnabled ?? true,
-    whatsappMerchantPhone: row?.whatsappMerchantPhone ?? '+255755000000',
+    detectedCountryCode,
+    selectedCountryCode,
+    detectionSource: params?.detectionSource ?? 'fallback',
+    selectedCountry,
+    countries,
+    availableGateways,
+    mobileMoneyNetworks: hasMobileMoney ? countryMobileNetworks : [],
+    hasMobileMoney,
+    hasCardPayment,
+    hasAutomatedGateway: availableGateways.length > 0,
+    whatsappAvailable,
+    whatsappMerchantPhone: whatsappAvailable ? whatsappPhone : '',
+    azampayEnabled: availableGateways.some((g) => g.id === 'azampay'),
+    selcomEnabled: availableGateways.some((g) => g.id === 'selcom'),
+    flutterwaveEnabled: availableGateways.some((g) => g.id === 'flutterwave'),
+    stripeEnabled: availableGateways.some((g) => g.id === 'stripe'),
+    paypalEnabled: availableGateways.some((g) => g.id === 'paypal'),
     vpsProductionReady: infraStatus.vpsConfigured,
     hostingBaseDomain: infraStatus.hostingBaseDomain,
   };
@@ -776,6 +998,7 @@ export async function getWatermarkEntitlements(
         projectWatermarkOverride,
         globalWatermarkEnabled,
         showWatermark,
+        templatesEnabled: Boolean(u?.templatesEnabled),
         canRemoveByPlan: isPaidNoWatermarkTier(planTier),
         requiresPlanUsd: 25,
       };
@@ -788,6 +1011,7 @@ export async function getWatermarkEntitlements(
       projectWatermarkOverride: 'auto',
       globalWatermarkEnabled: true,
       showWatermark: true,
+      templatesEnabled: false,
       canRemoveByPlan: false,
       requiresPlanUsd: 25,
     };

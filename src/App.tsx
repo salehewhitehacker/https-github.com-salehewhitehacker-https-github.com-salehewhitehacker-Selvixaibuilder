@@ -178,10 +178,18 @@ export default function App() {
   const [adminSession, setAdminSession] = useState<AdminSessionInfo | null>(null);
 
   const refreshCatalog = useCallback(() => {
-    fetchPublicCatalog()
+    const uid = isAuthenticated ? userProfile.id : undefined;
+    fetchPublicCatalog(uid)
       .then((catalog) => {
         setTemplatesCatalog(catalog.templates ?? []);
         setPlansCatalog(catalog.plans ?? []);
+        if (typeof catalog.templatesEnabledForUser === 'boolean') {
+          setUserProfile((prev) =>
+            prev.templatesEnabled === catalog.templatesEnabledForUser
+              ? prev
+              : { ...prev, templatesEnabled: catalog.templatesEnabledForUser }
+          );
+        }
         if (catalog.domains) {
           setDomainConfig(catalog.domains);
           setClientDomainConfig(catalog.domains);
@@ -191,7 +199,7 @@ export default function App() {
     fetchReferralOfferInfo()
       .then((cfg) => setReferralOffer(cfg))
       .catch(() => {});
-  }, []);
+  }, [isAuthenticated, userProfile.id, setUserProfile]);
 
   useEffect(() => {
     checkServerHealth()
@@ -281,20 +289,26 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [isAuthenticated, userProfile.id, userProfile.email, projects]);
 
-  // Sync authoritative plan tier from PostgreSQL on initial boot / route return
+  // Sync authoritative plan tier & per-user templatesEnabled from PostgreSQL on initial boot / route return
   useEffect(() => {
     if (!isAuthenticated || !userProfile.id) return;
     fetchWatermarkEntitlements(userProfile.id)
       .then((ent) => {
-        if (ent.planTier && ent.planTier !== userProfile.planTier) {
-          setUserProfile((prev) => ({
+        setUserProfile((prev) => {
+          const nextPlan = (ent.planTier as typeof prev.planTier) || prev.planTier;
+          const nextTplEnabled = Boolean(ent.templatesEnabled);
+          if (nextPlan === prev.planTier && nextTplEnabled === Boolean(prev.templatesEnabled)) {
+            return prev;
+          }
+          return {
             ...prev,
-            planTier: ent.planTier as typeof prev.planTier,
-          }));
-        }
+            planTier: nextPlan,
+            templatesEnabled: nextTplEnabled,
+          };
+        });
       })
       .catch(() => {});
-  }, [isAuthenticated, userProfile.id]);
+  }, [isAuthenticated, userProfile.id, setUserProfile]);
 
   // Keep browser URL synced with /admin and /admin/login and support back/forward
   useEffect(() => {
@@ -362,9 +376,17 @@ export default function App() {
   const totalTokensUsed = usageRecords.reduce((sum, r) => sum + r.totalTokens, 0);
   const totalCreditsUsed = usageRecords.reduce((sum, r) => sum + r.creditsUsed, 0);
 
+  const templatesAvailableForUser =
+    Boolean(userProfile.templatesEnabled) && (templatesCatalog?.length ?? 0) > 0;
+
   const handleNavigate = useCallback(
     (nextRoute: AppRoute, filter?: ProjectListFilter) => {
       if (filter) setProjectFilter(filter);
+      if (nextRoute === 'templates' && !templatesAvailableForUser) {
+        setRoute('dashboard');
+        syncUrlForRoute('dashboard');
+        return;
+      }
       if (nextRoute === 'admin' && (!adminToken || !adminSession)) {
         setRoute('admin-login');
         syncUrlForRoute('admin-login');
@@ -373,7 +395,7 @@ export default function App() {
       setRoute(nextRoute);
       syncUrlForRoute(nextRoute);
     },
-    [adminToken, adminSession, syncUrlForRoute]
+    [adminToken, adminSession, syncUrlForRoute, templatesAvailableForUser]
   );
 
   const handleStartFromPrompt = useCallback(
@@ -422,6 +444,7 @@ export default function App() {
         planTier: (verified.planTier as PlanTier) || prev.planTier,
         monthlyCreditsLimit: verified.monthlyCreditsLimit ?? prev.monthlyCreditsLimit,
         topUpCredits: verified.topUpCredits ?? prev.topUpCredits,
+        templatesEnabled: Boolean(verified.templatesEnabled),
       }));
 
       const nextAuth: SavedPublicAuthState = {
@@ -433,17 +456,19 @@ export default function App() {
       setSavedAuthState(nextAuth);
       setPublicAuthScreen('landing');
 
-      if (pendingLandingTemplate) {
+      if (pendingLandingTemplate && verified.templatesEnabled) {
         const tpl = pendingLandingTemplate;
         setPendingLandingTemplate(null);
         createProjectFromTemplate(tpl);
         setRoute('builder');
         syncUrlForRoute('builder');
       } else if (pendingPrompt) {
+        setPendingLandingTemplate(null);
         createBlankProject('Untitled App', pendingPrompt.prompt.slice(0, 120));
         setRoute('builder');
         syncUrlForRoute('builder');
       } else {
+        setPendingLandingTemplate(null);
         setRoute('dashboard');
         syncUrlForRoute('dashboard');
       }
@@ -567,6 +592,7 @@ export default function App() {
         userProfile={userProfile}
         totalProjects={projects.length}
         totalTokensUsed={totalTokensUsed}
+        templatesAvailable={templatesAvailableForUser}
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
@@ -586,12 +612,13 @@ export default function App() {
           </div>
         )}
 
-        {route === 'dashboard' && (
+        {(route === 'dashboard' || (route === 'templates' && !templatesAvailableForUser)) && (
           <DashboardPage
             userId={userProfile.id}
             userName={userProfile.fullName}
             projects={projects}
             templatesCatalog={templatesCatalog}
+            templatesAvailable={templatesAvailableForUser}
             dashboardBackground={dashboardBackground}
             onOpenAppearance={() => setAppearanceOpen(true)}
             onStartFromPrompt={handleStartFromPrompt}
@@ -661,7 +688,7 @@ export default function App() {
           </div>
         )}
 
-        {route === 'templates' && (
+        {route === 'templates' && templatesAvailableForUser && (
           <div className="flex-1 overflow-y-auto flex flex-col">
             <TemplatesPage
               templatesCatalog={templatesCatalog}
@@ -746,6 +773,7 @@ export default function App() {
         open={searchOpen}
         projects={projects}
         templatesCatalog={templatesCatalog}
+        templatesAvailable={templatesAvailableForUser}
         onSelectProject={handleOpenProject}
         onSelectTemplate={handleUseTemplate}
         onClose={() => setSearchOpen(false)}

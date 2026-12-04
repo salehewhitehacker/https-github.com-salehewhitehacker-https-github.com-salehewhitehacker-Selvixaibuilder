@@ -20,12 +20,14 @@ import type {
   WatermarkOverride,
 } from '../../shared/types/models.ts';
 
-export async function fetchPublicCatalog(): Promise<{
+export async function fetchPublicCatalog(uid?: string): Promise<{
   templates: PlatformTemplateSummary[];
+  templatesEnabledForUser?: boolean;
   plans: PlanConfigDTO[];
   domains?: DomainConfigDTO;
 }> {
-  const res = await fetch('/api/public/catalog');
+  const qs = uid ? `?uid=${encodeURIComponent(uid)}` : '';
+  const res = await fetch(`/api/public/catalog${qs}`);
   if (!res.ok) throw new Error('Failed to load platform catalog.');
   return res.json();
 }
@@ -290,6 +292,23 @@ export async function updateAdminUserWatermark(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to update watermark override.');
+}
+
+export async function updateAdminUserTemplatesAccess(
+  token: string,
+  uid: string,
+  templatesEnabled: boolean
+): Promise<void> {
+  const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/templates`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ templatesEnabled }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update user template access.');
 }
 
 export async function fetchAdminTemplates(token: string): Promise<PlatformTemplateSummary[]> {

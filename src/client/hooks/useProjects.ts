@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AIFileMutation,
   AIUsageRecord,
@@ -74,36 +74,60 @@ export default function App() {
 }
 
 export function useProjects() {
-  const [projects, setProjects] = useState<Project[]>(() => localProjectStorage.getProjects());
+  const [userProfile, setUserProfile] = useState<UserProfile>(() =>
+    localProjectStorage.getUserProfile()
+  );
+  const loadedUidRef = useRef<string>(userProfile.id);
+
+  const [projects, setProjects] = useState<Project[]>(() =>
+    localProjectStorage.getProjects(userProfile.id)
+  );
   const [activeProjectId, setActiveProjectId] = useState<string | null>(() => {
-    const initial = localProjectStorage.getProjects();
-    const savedId = localProjectStorage.getActiveProjectId();
+    const initial = localProjectStorage.getProjects(userProfile.id);
+    const savedId = localProjectStorage.getActiveProjectId(userProfile.id);
     if (savedId && initial.some((p) => p.id === savedId)) {
       return savedId;
     }
     return initial[0]?.id ?? null;
   });
   const [usageRecords, setUsageRecords] = useState<AIUsageRecord[]>(() =>
-    localProjectStorage.getUsageRecords()
-  );
-  const [userProfile, setUserProfile] = useState<UserProfile>(() =>
-    localProjectStorage.getUserProfile()
+    localProjectStorage.getUsageRecords(userProfile.id)
   );
   const [settings, setSettings] = useState<WorkspaceSettings>(() =>
     localProjectStorage.getSettings()
   );
 
+  // When authenticated user changes (signup/login/switch), load that user's isolated project history cleanly
   useEffect(() => {
-    localProjectStorage.saveProjects(projects);
-  }, [projects]);
+    if (loadedUidRef.current === userProfile.id) return;
+    const nextProjects = localProjectStorage.getProjects(userProfile.id);
+    const savedId = localProjectStorage.getActiveProjectId(userProfile.id);
+    const nextUsage = localProjectStorage.getUsageRecords(userProfile.id);
+
+    loadedUidRef.current = userProfile.id;
+    setProjects(nextProjects);
+    setActiveProjectId(
+      savedId && nextProjects.some((p) => p.id === savedId)
+        ? savedId
+        : nextProjects[0]?.id ?? null
+    );
+    setUsageRecords(nextUsage);
+  }, [userProfile.id]);
 
   useEffect(() => {
-    localProjectStorage.saveActiveProjectId(activeProjectId);
-  }, [activeProjectId]);
+    if (loadedUidRef.current !== userProfile.id) return;
+    localProjectStorage.saveProjects(projects, userProfile.id);
+  }, [projects, userProfile.id]);
 
   useEffect(() => {
-    localProjectStorage.saveUsageRecords(usageRecords);
-  }, [usageRecords]);
+    if (loadedUidRef.current !== userProfile.id) return;
+    localProjectStorage.saveActiveProjectId(activeProjectId, userProfile.id);
+  }, [activeProjectId, userProfile.id]);
+
+  useEffect(() => {
+    if (loadedUidRef.current !== userProfile.id) return;
+    localProjectStorage.saveUsageRecords(usageRecords, userProfile.id);
+  }, [usageRecords, userProfile.id]);
 
   useEffect(() => {
     localProjectStorage.saveUserProfile(userProfile);
@@ -414,11 +438,11 @@ export function useProjects() {
 
   const clearAllLocalData = useCallback(() => {
     localStorage.clear();
-    const fresh = localProjectStorage.getProjects();
+    const fresh = localProjectStorage.getProjects(userProfile.id);
     setProjects(fresh);
     setActiveProjectId(fresh[0]?.id ?? null);
     setUsageRecords([]);
-  }, []);
+  }, [userProfile.id]);
 
   return {
     projects,

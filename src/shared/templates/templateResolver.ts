@@ -123,7 +123,7 @@ export function resolveCatalogTemplates(
   includeInactive = false
 ): Array<TemplateDefinition & { isActive: boolean }> {
   if (templatesCatalog === null || templatesCatalog === undefined) {
-    return STARTER_TEMPLATES.map((tpl) => ({ ...tpl, isActive: true }));
+    return [];
   }
 
   return templatesCatalog

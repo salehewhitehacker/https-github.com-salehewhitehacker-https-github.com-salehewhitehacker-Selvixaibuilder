@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
+import { SELVIX_FAVICON_DATA_URI } from '../../shared/watermark/selvixBadge.ts';
 import { getClientDomainConfig } from '../services/domainRuntime.ts';
 
 interface SelvixWatermarkBadgeProps {
@@ -9,10 +10,10 @@ interface SelvixWatermarkBadgeProps {
 }
 
 /**
- * Compact "Edit with [S] Selvix AI | ×" glowing neon-blue pill badge.
- * Clicking "×" in the live preview only dismisses the badge temporarily for that
- * single current view in memory (it never modifies project state, exports, or
- * published deployments — and reappears on refresh, publish, or for any visitor).
+ * Compact Selvix AI Favicon-style watermark badge: "[Selvix Favicon] Built with Selvix AI | ×".
+ * Only shown after a user builds/creates a website or web app (never upfront on blank state).
+ * Clicking "×" dismisses the badge temporarily for that single current view in memory only —
+ * it reappears on refresh, publish, or share until Pro ($25/mo)+ or Admin disables it.
  */
 export const SelvixWatermarkBadge: React.FC<SelvixWatermarkBadgeProps> = ({
   onRequestUpgrade,
@@ -54,10 +55,10 @@ export const SelvixWatermarkBadge: React.FC<SelvixWatermarkBadgeProps> = ({
         >
           <div className="font-bold text-white mb-0.5 flex items-center gap-1">
             <Sparkles className="w-3 h-3 text-sky-400 shrink-0" />
-            <span>Watermark Protected</span>
+            <span>Selvix AI Watermark &amp; Favicon</span>
           </div>
           <p className="text-slate-300">
-            Hii badge haifutiki hadi ulipie kifurushi cha{' '}
+            Hii badge &amp; favicon ya Selvix AI huonekana baada ya kutengeneza website/app, na haifutiki hadi ulipie{' '}
             <span className="font-bold text-white">Pro ($25/mo)</span> au kikubwa zaidi.
           </p>
           {onRequestUpgrade && (
@@ -76,66 +77,43 @@ export const SelvixWatermarkBadge: React.FC<SelvixWatermarkBadgeProps> = ({
       )}
 
       <div
-        className="inline-flex items-center gap-[5px] px-2 h-6 rounded-full text-white transition-transform hover:scale-[1.02]"
+        className="inline-flex items-center gap-1.5 pl-1.5 pr-2 h-7 rounded-[10px] text-white transition-transform hover:scale-[1.02]"
         style={{
           background: 'linear-gradient(180deg, #08152C 0%, #030814 100%)',
           border: '1px solid rgba(14, 165, 233, 0.78)',
           boxShadow:
-            '0 0 10px rgba(14, 165, 233, 0.38), 0 4px 12px rgba(0, 0, 0, 0.58)',
+            '0 0 12px rgba(14, 165, 233, 0.34), 0 4px 14px rgba(0, 0, 0, 0.58)',
         }}
-        title="Edit with Selvix AI — Pro ($25/mo)+ removes watermark permanently"
+        title="Built with Selvix AI — Pro ($25/mo)+ removes watermark & favicon permanently"
       >
         <a
           href={resolvedStudioUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 text-[10.5px] leading-none tracking-tight no-underline whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 text-[11px] leading-none tracking-tight no-underline whitespace-nowrap"
         >
-          <span className="font-medium text-slate-200">Edit with</span>
-          <svg
-            width="13"
-            height="13"
-            viewBox="0 0 64 64"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            aria-hidden="true"
-            className="shrink-0"
-          >
-            <defs>
-              <linearGradient id="svxBadgeTop" x1="12" y1="6" x2="52" y2="36" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#22D3EE" />
-                <stop offset="55%" stopColor="#0EA5E9" />
-                <stop offset="100%" stopColor="#0284C7" />
-              </linearGradient>
-              <linearGradient id="svxBadgeBot" x1="12" y1="30" x2="52" y2="58" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#FFA726" />
-                <stop offset="55%" stopColor="#FF7A00" />
-                <stop offset="100%" stopColor="#EA580C" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M47 11H27C18.5 11 13 15.8 13 22.6C13 28.8 17.8 32.5 26.8 34.4L34.5 36C38.5 36.8 40.5 38.2 40.5 40.2C40.5 42.5 37.8 44 33 44H18L12 52.5C15.8 54.4 20.6 55.2 26.2 55.2H36.5C45.8 55.2 51.5 50 51.5 42.8C51.5 36.2 46.6 32.4 37.2 30.5L29.5 28.9C25.5 28.1 23.6 26.7 23.6 24.7C23.6 22.4 26.2 21 31 21H42.5L47 11Z"
-              fill="url(#svxBadgeTop)"
-            />
-            <path
-              d="M35.5 30.2C45.8 32.1 51.5 36.1 51.5 42.8C51.5 50 45.8 55.2 36.5 55.2H24.5C18.8 55.2 14.4 53.6 11.5 51L17.5 42.8C20.2 44.5 23.5 45.3 27.5 45.3H34.5C38.8 45.3 41.2 43.8 41.2 41.3C41.2 38.9 38.9 37.4 34 36.4L27 35C22.5 34.1 19 32.4 16.8 29.8L35.5 30.2Z"
-              fill="url(#svxBadgeBot)"
-            />
-          </svg>
+          <img
+            src={SELVIX_FAVICON_DATA_URI}
+            alt="Selvix AI Favicon"
+            width={18}
+            height={18}
+            className="w-[18px] h-[18px] rounded-[5px] shrink-0"
+          />
+          <span className="font-medium text-slate-300">Built with</span>
           <span className="font-bold inline-flex items-baseline gap-0.5">
             <span className="text-white">Selvix</span>
             <span className="text-[#38BDF8]">AI</span>
           </span>
         </a>
 
-        <span className="w-px h-2.5 bg-white/20 shrink-0" />
+        <span className="w-px h-3 bg-white/20 shrink-0" />
 
         <button
           type="button"
           onClick={handleCloseClick}
           aria-label="Close watermark for this view"
           title="Close for this view (still included when published until Pro $25/mo)"
-          className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full text-slate-300 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+          className="inline-flex items-center justify-center w-4 h-4 rounded-md text-slate-300 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
         >
           <X className="w-2.5 h-2.5" strokeWidth={2.5} />
         </button>

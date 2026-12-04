@@ -426,10 +426,10 @@ export const DeployModal: React.FC<DeployModalProps> = ({
           <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="text-sm font-bold text-slate-900 dark:text-white">
-                Preview or Export Static Archive
+                Preview or Export Portable Web Archive
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                Download standalone HTML/PHP or Vite + React source anytime.
+                Download a portable Universal Web Bundle (.zip) for any host or Vite + React source anytime.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -454,7 +454,7 @@ export const DeployModal: React.FC<DeployModalProps> = ({
                   className="hidden md:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Static HTML ZIP</span>
+                  <span>Universal Web ZIP</span>
                 </button>
               )}
               <button

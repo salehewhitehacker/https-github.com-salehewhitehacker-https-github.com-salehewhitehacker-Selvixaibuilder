@@ -49,6 +49,7 @@ export interface UserProfile {
   monthlyCreditsLimit?: number;
   topUpCredits?: number;
   billingCycle?: 'monthly' | 'annual';
+  templatesEnabled?: boolean;
   createdAt: string;
 }
 
@@ -270,6 +271,7 @@ export interface AdminUserRecord {
   topUpCredits: number;
   status: 'active' | 'suspended';
   watermarkOverride: WatermarkOverride;
+  templatesEnabled: boolean;
   role: PlatformRole;
   lastActiveAt: string | null;
   createdAt: string | null;
@@ -559,6 +561,8 @@ export interface IntegrationConfigSummary {
   hasPaypalKey: boolean;
   maskedPaypalKey: string;
   whatsappMerchantPhone: string;
+  whatsappEnabled: boolean;
+  gatewayRules: Record<PaymentGatewayId, GatewayCapabilityConfig>;
   vpsHostingEnabled: boolean;
   vpsHost: string;
   vpsAgentUrl: string;
@@ -587,13 +591,53 @@ export interface IntegrationConfigSummary {
   updatedAt?: string | null;
 }
 
+export type PaymentGatewayId = 'azampay' | 'selcom' | 'flutterwave' | 'stripe' | 'paypal';
+export type PaymentMethodCategory = 'mobile_money' | 'card' | 'whatsapp';
+
+export interface GatewayCapabilityConfig {
+  enabled: boolean;
+  supportedCountries: string[];
+  supportsMobileMoney: boolean;
+  supportsCard: boolean;
+}
+
+export interface PaymentCountryOption {
+  code: string;
+  name: string;
+  flag: string;
+  currency: 'TZS' | 'KES' | 'UGX' | 'USD' | 'EUR';
+  usdRate: number;
+  region: 'east_africa' | 'africa' | 'international';
+}
+
+export interface AvailablePaymentGatewayDTO {
+  id: PaymentGatewayId;
+  label: string;
+  description: string;
+  supportsMobileMoney: boolean;
+  supportsCard: boolean;
+  supportedCountries: string[];
+  mobileNetworks: string[];
+}
+
 export interface PublicPaymentMethodsDTO {
+  detectedCountryCode: string;
+  selectedCountryCode: string;
+  detectionSource: 'ip_header' | 'ip_lookup' | 'accept_language' | 'manual' | 'fallback';
+  selectedCountry: PaymentCountryOption;
+  countries: PaymentCountryOption[];
+  availableGateways: AvailablePaymentGatewayDTO[];
+  mobileMoneyNetworks: string[];
+  hasMobileMoney: boolean;
+  hasCardPayment: boolean;
+  hasAutomatedGateway: boolean;
+  whatsappAvailable: boolean;
+  whatsappMerchantPhone: string;
   azampayEnabled: boolean;
   selcomEnabled: boolean;
   flutterwaveEnabled: boolean;
   stripeEnabled: boolean;
   paypalEnabled: boolean;
-  whatsappMerchantPhone: string;
   vpsProductionReady: boolean;
   hostingBaseDomain: string;
 }
@@ -602,7 +646,7 @@ export interface PaymentTransactionDTO {
   id: number;
   userUid: string;
   userEmail: string;
-  market: 'local_tz' | 'international';
+  market: 'local_tz' | 'international' | string;
   provider: string;
   currency: string;
   amount: number;
@@ -674,6 +718,7 @@ export interface WatermarkEntitlementDTO {
   projectWatermarkOverride: WatermarkOverride;
   globalWatermarkEnabled: boolean;
   showWatermark: boolean;
+  templatesEnabled: boolean;
   canRemoveByPlan: boolean;
   requiresPlanUsd: number;
 }

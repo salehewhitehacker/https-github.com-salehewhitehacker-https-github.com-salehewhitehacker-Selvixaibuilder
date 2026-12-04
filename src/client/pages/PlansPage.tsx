@@ -3,11 +3,13 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Clock,
   Coins,
   CreditCard,
   ExternalLink,
   Globe,
   Loader2,
+  MapPin,
   Menu,
   MessageCircle,
   Minus,
@@ -20,11 +22,20 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  AvailablePaymentGatewayDTO,
+  PaymentMethodCategory,
   PlanConfigDTO,
   PlanTier,
   PublicPaymentMethodsDTO,
   UserProfile,
 } from '../../shared/types/models.ts';
+import {
+  SUPPORTED_PAYMENT_COUNTRIES,
+  convertUsdToCountryAmount,
+  formatCurrencyAmount,
+  normalizeCountryCode,
+  resolveCountryOption,
+} from '../../shared/config/paymentConfig.ts';
 import { fetchPaymentMethods, submitPaymentCheckout } from '../services/platformApi.ts';
 import { getClientDomainConfig } from '../services/domainRuntime.ts';
 
@@ -41,8 +52,6 @@ interface CreditTierOption {
   credits: number;
   monthlyUsd: number;
 }
-
-const TZS_PER_USD = 2650;
 
 const DEFAULT_PRO_CREDIT_TIERS: CreditTierOption[] = [
   { credits: 100, monthlyUsd: 25 },
@@ -65,18 +74,11 @@ const DEFAULT_BUSINESS_CREDIT_TIERS: CreditTierOption[] = [
 ];
 
 const CREDIT_PACK_PRESETS = [
-  { credits: 25, usd: 1, tzsOverride: 2000, label: 'Pay-As-You-Go TZ' },
+  { credits: 25, usd: 1, tzsOverride: 2000, label: 'Pay-As-You-Go Starter' },
   { credits: 40, usd: 10, label: 'Starter Top-Up' },
   { credits: 100, usd: 25, label: 'Builder Pack' },
   { credits: 220, usd: 50, label: 'Growth Pack' },
   { credits: 480, usd: 100, label: 'Scale Pack' },
-];
-
-const MOBILE_NETWORKS = [
-  { id: 'M-Pesa', label: 'Vodacom M-Pesa' },
-  { id: 'Mixx by Yas', label: 'Mixx by Yas (Tigo Pesa)' },
-  { id: 'Airtel Money', label: 'Airtel Money' },
-  { id: 'HaloPesa', label: 'Halotel HaloPesa' },
 ];
 
 export const PlansPage: React.FC<PlansPageProps> = ({
@@ -91,23 +93,24 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>(
     userProfile.billingCycle ?? 'monthly'
   );
-  const [paymentMarket, setPaymentMarket] = useState<'local_tz' | 'international'>('local_tz');
-  const [mobileNetwork, setMobileNetwork] = useState('M-Pesa');
-  const [localGateway, setLocalGateway] = useState<'azampay' | 'selcom' | 'flutterwave' | 'whatsapp'>('azampay');
-  const [intlProvider, setIntlProvider] = useState<'stripe' | 'paypal'>('stripe');
+
+  // Country & dynamic Admin-configured payment methods
+  const [selectedCountryCode, setSelectedCountryCode] = useState<string>('');
+  const [paymentMethods, setPaymentMethods] = useState<PublicPaymentMethodsDTO | null>(null);
+  const [loadingMethods, setLoadingMethods] = useState<boolean>(true);
+  const [methodsError, setMethodsError] = useState<string | null>(null);
+
+  // Active checkout method/provider state
+  const [activeMethodCategory, setActiveMethodCategory] =
+    useState<PaymentMethodCategory>('mobile_money');
+  const [selectedGatewayId, setSelectedGatewayId] = useState<string>('');
+  const [mobileNetwork, setMobileNetwork] = useState<string>('');
   const [phoneInput, setPhoneInput] = useState('');
 
-  const [paymentMethods, setPaymentMethods] = useState<PublicPaymentMethodsDTO | null>(null);
   const [proTierIdx, setProTierIdx] = useState(0);
   const [bizTierIdx, setBizTierIdx] = useState(0);
   const [customTopUpCredits, setCustomTopUpCredits] = useState(100);
   const [customCreditsDraft, setCustomCreditsDraft] = useState('100');
-
-  const updateCustomCredits = (next: number) => {
-    const clamped = Math.min(1500, Math.max(40, Math.round(next)));
-    setCustomTopUpCredits(clamped);
-    setCustomCreditsDraft(String(clamped));
-  };
 
   const [checkoutNotice, setCheckoutNotice] = useState<{
     title: string;
@@ -124,19 +127,133 @@ export const PlansPage: React.FC<PlansPageProps> = ({
     status: 'pending' | 'completed' | 'failed';
     reference: string;
     message: string;
+    checkoutUrl?: string;
     whatsappUrl?: string;
   } | null>(null);
 
+  const loadPaymentMethods = async (countryOverride?: string) => {
+    setLoadingMethods(true);
+    setMethodsError(null);
+    try {
+      const m = await fetchPaymentMethods(countryOverride);
+      setPaymentMethods(m);
+      setSelectedCountryCode(m.selectedCountryCode);
+    } catch (err) {
+      setMethodsError(
+        err instanceof Error ? err.message : 'Unable to detect country or load payment options.'
+      );
+      if (!selectedCountryCode) {
+        setSelectedCountryCode('TZ');
+      }
+    } finally {
+      setLoadingMethods(false);
+    }
+  };
+
   useEffect(() => {
-    fetchPaymentMethods()
-      .then((m) => setPaymentMethods(m))
-      .catch(() => {});
+    loadPaymentMethods();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const planById = useMemo(
-    () => new Map((plansCatalog ?? []).map((p) => [p.id, p])),
-    [plansCatalog]
+  const handleCountryChange = (nextCode: string) => {
+    const normalized = normalizeCountryCode(nextCode);
+    setSelectedCountryCode(normalized);
+    setCheckoutError(null);
+    loadPaymentMethods(normalized);
+  };
+
+  const activeCountryOption = useMemo(
+    () => paymentMethods?.selectedCountry || resolveCountryOption(selectedCountryCode || 'TZ'),
+    [paymentMethods, selectedCountryCode]
   );
+
+  const countryListOptions = useMemo(() => {
+    const base = paymentMethods?.countries?.length
+      ? paymentMethods.countries
+      : SUPPORTED_PAYMENT_COUNTRIES;
+    if (base.some((c) => c.code === activeCountryOption.code)) return base;
+    return [activeCountryOption, ...base];
+  }, [paymentMethods, activeCountryOption]);
+
+  const mobileMoneyGateways = useMemo<AvailablePaymentGatewayDTO[]>(
+    () => (paymentMethods?.availableGateways ?? []).filter((g) => g.supportsMobileMoney),
+    [paymentMethods]
+  );
+
+  const cardGateways = useMemo<AvailablePaymentGatewayDTO[]>(
+    () => (paymentMethods?.availableGateways ?? []).filter((g) => g.supportsCard),
+    [paymentMethods]
+  );
+
+  const availableMobileNetworks = useMemo(
+    () => paymentMethods?.mobileMoneyNetworks ?? [],
+    [paymentMethods]
+  );
+
+  const hasMobileMoneyOption = Boolean(
+    paymentMethods?.hasMobileMoney &&
+      availableMobileNetworks.length > 0 &&
+      mobileMoneyGateways.length > 0
+  );
+  const hasCardOption = Boolean(paymentMethods?.hasCardPayment && cardGateways.length > 0);
+  const hasWhatsappOption = Boolean(paymentMethods?.whatsappAvailable);
+  const hasAnyPaymentOption = hasMobileMoneyOption || hasCardOption || hasWhatsappOption;
+
+  // Keep selected payment category, gateway, and mobile network valid as country/config changes
+  useEffect(() => {
+    if (activeMethodCategory === 'mobile_money' && !hasMobileMoneyOption) {
+      if (hasCardOption) setActiveMethodCategory('card');
+      else if (hasWhatsappOption) setActiveMethodCategory('whatsapp');
+    } else if (activeMethodCategory === 'card' && !hasCardOption) {
+      if (hasMobileMoneyOption) setActiveMethodCategory('mobile_money');
+      else if (hasWhatsappOption) setActiveMethodCategory('whatsapp');
+    } else if (activeMethodCategory === 'whatsapp' && !hasWhatsappOption) {
+      if (hasMobileMoneyOption) setActiveMethodCategory('mobile_money');
+      else if (hasCardOption) setActiveMethodCategory('card');
+    }
+  }, [activeMethodCategory, hasMobileMoneyOption, hasCardOption, hasWhatsappOption]);
+
+  useEffect(() => {
+    const candidates =
+      activeMethodCategory === 'mobile_money'
+        ? mobileMoneyGateways
+        : activeMethodCategory === 'card'
+        ? cardGateways
+        : [];
+    if (candidates.length === 0) {
+      if (selectedGatewayId) setSelectedGatewayId('');
+      return;
+    }
+    if (!candidates.some((g) => g.id === selectedGatewayId)) {
+      setSelectedGatewayId(candidates[0].id);
+    }
+  }, [activeMethodCategory, mobileMoneyGateways, cardGateways, selectedGatewayId]);
+
+  useEffect(() => {
+    if (availableMobileNetworks.length === 0) {
+      setMobileNetwork('');
+      return;
+    }
+    if (!availableMobileNetworks.includes(mobileNetwork)) {
+      setMobileNetwork(availableMobileNetworks[0]);
+    }
+  }, [availableMobileNetworks, mobileNetwork]);
+
+  const updateCustomCredits = (next: number) => {
+    const clamped = Math.min(1500, Math.max(40, Math.round(next)));
+    setCustomTopUpCredits(clamped);
+    setCustomCreditsDraft(String(clamped));
+  };
+
+  // Normalize DB plan IDs ('Free', 'Pay-As-You-Go', 'Pro', 'Business', 'White-Label', 'Enterprise')
+  const planById = useMemo(() => {
+    const map = new Map<string, PlanConfigDTO>();
+    for (const p of plansCatalog ?? []) {
+      map.set(p.id, p);
+      map.set(p.id.toLowerCase().replace(/[^a-z0-9]+/g, '_'), p);
+    }
+    return map;
+  }, [plansCatalog]);
 
   const freePlan = planById.get('free');
   const paygoPlan = planById.get('pay_as_you_go');
@@ -156,12 +273,17 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   const getPrice = (monthlyUsd: number) =>
     billingCycle === 'annual' ? Math.round(monthlyUsd * 0.8) : monthlyUsd;
 
-  const formatDisplayPrice = (usdAmount: number, fixedTzs?: number) => {
-    if (paymentMarket === 'local_tz') {
-      const tzs = fixedTzs ?? Math.round(usdAmount * TZS_PER_USD);
-      return `TZS ${tzs.toLocaleString()}`;
+  const computeCheckoutAmount = (usdAmount: number, fixedTzs?: number): number => {
+    if (usdAmount <= 0) return 0;
+    if (activeCountryOption.currency === 'TZS' && typeof fixedTzs === 'number' && fixedTzs > 0) {
+      return fixedTzs;
     }
-    return `$${usdAmount}`;
+    return convertUsdToCountryAmount(usdAmount, activeCountryOption);
+  };
+
+  const formatDisplayPrice = (usdAmount: number, fixedTzs?: number) => {
+    const amt = computeCheckoutAmount(usdAmount, fixedTzs);
+    return formatCurrencyAmount(amt, activeCountryOption.currency);
   };
 
   const customTopUpUsd = useMemo(() => {
@@ -180,36 +302,69 @@ export const PlansPage: React.FC<PlansPageProps> = ({
     setCheckoutNotice(notice);
   };
 
-  const executeCheckout = async (overrideProvider?: string) => {
+  const executeCheckout = async (overrideCategory?: PaymentMethodCategory) => {
     if (!checkoutNotice) return;
-    const chosenProvider =
-      overrideProvider ?? (paymentMarket === 'local_tz' ? localGateway : intlProvider);
 
-    if (
-      paymentMarket === 'local_tz' &&
-      chosenProvider !== 'whatsapp' &&
-      checkoutNotice.amountUsd > 0 &&
-      phoneInput.trim().length < 8
-    ) {
-      setCheckoutError('Weka namba yako ya simu (M-Pesa / Mixx by Yas / Airtel / HaloPesa).');
+    if (checkoutNotice.amountUsd <= 0) {
+      onUpdateProfile({
+        ...userProfile,
+        planTier: checkoutNotice.planTier,
+        monthlyCreditsLimit: checkoutNotice.monthlyCreditsLimit,
+        billingCycle,
+      });
+      setCheckoutNotice(null);
       return;
     }
+
+    const category = overrideCategory ?? activeMethodCategory;
+
+    if (category === 'whatsapp') {
+      if (!hasWhatsappOption) {
+        setCheckoutError('Manual WhatsApp checkout is not enabled in Admin Panel.');
+        return;
+      }
+    } else if (category === 'mobile_money') {
+      if (!hasMobileMoneyOption || !selectedGatewayId) {
+        setCheckoutError(
+          `No Mobile Money payment gateway is currently configured for ${activeCountryOption.name}.`
+        );
+        return;
+      }
+      if (!mobileNetwork) {
+        setCheckoutError('Please select your Mobile Money network.');
+        return;
+      }
+      const digits = phoneInput.replace(/[^\d]/g, '');
+      if (digits.length < 9) {
+        setCheckoutError(
+          'Please enter a valid Mobile Money phone number (at least 9 digits, e.g. +2557XXXXXXXX).'
+        );
+        return;
+      }
+    } else if (category === 'card') {
+      if (!hasCardOption || !selectedGatewayId) {
+        setCheckoutError(
+          `No card payment gateway is currently configured for ${activeCountryOption.name}.`
+        );
+        return;
+      }
+    }
+
+    const chosenProvider = category === 'whatsapp' ? 'whatsapp' : selectedGatewayId;
 
     setSubmittingCheckout(true);
     setCheckoutError(null);
     try {
-      const currency = paymentMarket === 'local_tz' ? 'TZS' : 'USD';
-      const amount =
-        paymentMarket === 'local_tz'
-          ? checkoutNotice.fixedTzs ?? Math.round(checkoutNotice.amountUsd * TZS_PER_USD)
-          : checkoutNotice.amountUsd;
+      const currency = activeCountryOption.currency;
+      const amount = computeCheckoutAmount(checkoutNotice.amountUsd, checkoutNotice.fixedTzs);
 
       const res = await submitPaymentCheckout({
         userUid: userProfile.id,
         userEmail: userProfile.email,
-        market: paymentMarket,
+        countryCode: activeCountryOption.code,
+        paymentMethod: category,
         provider: chosenProvider,
-        mobileNetwork: paymentMarket === 'local_tz' ? mobileNetwork : undefined,
+        mobileNetwork: category === 'mobile_money' ? mobileNetwork : undefined,
         currency,
         amount,
         planTier: checkoutNotice.planTier,
@@ -217,13 +372,14 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           checkoutNotice.addTopUpCredits > 0
             ? checkoutNotice.addTopUpCredits
             : checkoutNotice.monthlyCreditsLimit,
-        phoneNumber: phoneInput.trim() || undefined,
+        phoneNumber: category === 'mobile_money' ? phoneInput.trim() : undefined,
       });
 
       setCheckoutResult({
         status: res.status,
         reference: res.reference,
         message: res.message,
+        checkoutUrl: res.checkoutUrl,
         whatsappUrl: res.whatsappUrl,
       });
 
@@ -236,16 +392,23 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           billingCycle,
         });
       }
-
-      if (chosenProvider === 'whatsapp' && res.whatsappUrl) {
-        window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
-      }
     } catch (err) {
       setCheckoutError(err instanceof Error ? err.message : 'Checkout request failed.');
     } finally {
       setSubmittingCheckout(false);
     }
   };
+
+  const detectionBadgeText = useMemo(() => {
+    if (loadingMethods && !paymentMethods) return 'Detecting country...';
+    if (!paymentMethods) return `${activeCountryOption.flag} ${activeCountryOption.name}`;
+    if (paymentMethods.detectionSource === 'manual') {
+      return `Selected: ${activeCountryOption.flag} ${activeCountryOption.name}`;
+    }
+    return `Auto-detected: ${activeCountryOption.flag} ${activeCountryOption.name}`;
+  }, [loadingMethods, paymentMethods, activeCountryOption]);
+
+  const activeGatewaysCount = paymentMethods?.availableGateways.length ?? 0;
 
   return (
     <div className="flex-1 flex flex-col min-h-full bg-slate-50 dark:bg-[#05070D]">
@@ -276,47 +439,46 @@ export const PlansPage: React.FC<PlansPageProps> = ({
       </header>
 
       <main className="max-w-6xl w-full mx-auto px-4 sm:px-8 py-8 space-y-8">
-        {/* Hero Header + Smart Market & Billing Controls */}
+        {/* Hero Header + IP Geolocation Country Selector + Billing Cycle */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
           <div className="space-y-1.5">
             <h2
               className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white"
               style={{ textWrap: 'balance' }}
             >
-              Anza kwa TZS 2,000 au upgrade hadi White-Label SaaS
+              Flexible AI Builder Plans for Local &amp; Global Teams
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-              Lipa kwa urahisi kupitia M-Pesa, Mixx by Yas, Airtel Money, HaloPesa, WhatsApp Order, au Kadi ya Kimataifa (Stripe / PayPal).
+              {hasMobileMoneyOption && hasCardOption
+                ? `Showing Mobile Money (${availableMobileNetworks.join(', ')}) and Card payment gateways available in ${activeCountryOption.name}.`
+                : hasMobileMoneyOption
+                ? `Showing Mobile Money payment options (${availableMobileNetworks.join(', ')}) configured for ${activeCountryOption.name}.`
+                : hasCardOption
+                ? `Showing card payment gateways configured for ${activeCountryOption.name} (${activeCountryOption.currency}).`
+                : `Pricing displayed in ${activeCountryOption.currency}. Switch country or configure active payment gateways in the Admin Panel.`}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {/* Smart Payment Routing Toggle */}
-            <div className="inline-flex items-center gap-1 bg-slate-200/80 dark:bg-[#0D1322] p-1 rounded-xl border border-slate-200 dark:border-white/10">
-              <button
-                type="button"
-                onClick={() => setPaymentMarket('local_tz')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  paymentMarket === 'local_tz'
-                    ? 'bg-orange-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
+            {/* Country Selector (Auto-detected + Manual Override) */}
+            <div className="inline-flex items-center gap-2 bg-white dark:bg-[#0D1322] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 shadow-xs">
+              <MapPin className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+              <select
+                aria-label="Billing Country"
+                value={activeCountryOption.code}
+                onChange={(e) => handleCountryChange(e.target.value)}
+                className="bg-transparent text-xs font-semibold text-slate-800 dark:text-white focus:outline-none cursor-pointer"
               >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>Lipa kwa Simu (TZ / EA)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentMarket('international')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  paymentMarket === 'international'
-                    ? 'bg-[#0B57D0] text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                <Globe className="w-3.5 h-3.5" />
-                <span>Pay with Card (Global)</span>
-              </button>
+                {countryListOptions.map((c) => (
+                  <option
+                    key={c.code}
+                    value={c.code}
+                    className="bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                  >
+                    {c.flag} {c.name} ({c.currency})
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Monthly / Annual */}
@@ -347,41 +509,74 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           </div>
         </div>
 
-        {/* Highlight Banner for Pay-As-You-Go TZ 2,000 + Local Mobile Networks */}
-        {paymentMarket === 'local_tz' && (
-          <div className="rounded-2xl border border-orange-500/35 bg-gradient-to-r from-orange-500/10 via-white dark:via-[#0D1322] to-[#155EEF]/10 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400">
-                <Smartphone className="w-4 h-4" />
-                <span>Lipa kwa Simu — Tanzania &amp; Afrika Mashariki (TZS)</span>
-              </div>
-              <div className="text-sm font-bold text-slate-900 dark:text-white">
-                {paygoPlan?.name || 'Pay-As-You-Go'} — TZS 2,000 kwa {paygoPlan?.defaultMonthlyCredits ?? 25} AI Credits + Free Auto-Fix
-              </div>
-              <div className="text-xs text-slate-600 dark:text-slate-300">
-                M-Pesa · Mixx by Yas · Airtel Money · HaloPesa · au Agiza moja kwa moja WhatsApp ({paymentMethods?.whatsappMerchantPhone || '+255 700 000 000'})
-              </div>
+        {/* Country Payment Readiness Banner */}
+        <div className="rounded-2xl border border-[#0B57D0]/25 bg-gradient-to-r from-[#0B57D0]/8 via-white dark:via-[#0D1322] to-orange-500/10 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#0B57D0] dark:text-[#60A5FA]">
+              <Globe className="w-4 h-4 text-orange-500" />
+              <span>{detectionBadgeText}</span>
+              <span className="text-slate-400">·</span>
+              <span className="text-orange-600 dark:text-orange-400">
+                Currency: {activeCountryOption.currency}
+              </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  openCheckout({
-                    title: 'Pay-As-You-Go Starter (TZS 2,000 — 25 Credits)',
-                    planTier: 'Pay-As-You-Go',
-                    monthlyCreditsLimit: paygoPlan?.defaultMonthlyCredits ?? 25,
-                    addTopUpCredits: 25,
-                    amountUsd: 1,
-                    fixedTzs: 2000,
-                  })
-                }
-                className="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold transition-colors"
-              >
-                Nunua TZS 2,000 Sasa
-              </button>
-            </div>
+
+            {loadingMethods ? (
+              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Checking configured payment providers for {activeCountryOption.name}...</span>
+              </div>
+            ) : methodsError ? (
+              <div className="text-xs text-amber-700 dark:text-amber-300">{methodsError}</div>
+            ) : hasAnyPaymentOption ? (
+              <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1">
+                {hasMobileMoneyOption && (
+                  <span className="inline-flex items-center gap-1 font-medium text-slate-800 dark:text-slate-100">
+                    <Smartphone className="w-3.5 h-3.5 text-orange-500" />
+                    Mobile Money ({availableMobileNetworks.join(' · ')})
+                  </span>
+                )}
+                {hasCardOption && (
+                  <span className="inline-flex items-center gap-1 font-medium text-slate-800 dark:text-slate-100">
+                    <CreditCard className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
+                    Card Payments ({cardGateways.map((g) => g.label).join(', ')})
+                  </span>
+                )}
+                {hasWhatsappOption && (
+                  <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    WhatsApp Merchant Order
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="text-xs text-amber-700 dark:text-amber-300">
+                No payment gateways are currently enabled or configured for {activeCountryOption.name}. Configure gateway API keys and supported countries in Admin Panel → Gateways &amp; Cloud.
+              </div>
+            )}
           </div>
-        )}
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                openCheckout({
+                  title: `${paygoPlan?.name || 'Pay-As-You-Go'} Starter (+${
+                    paygoPlan?.defaultMonthlyCredits ?? 25
+                  } Credits)`,
+                  planTier: 'Pay-As-You-Go',
+                  monthlyCreditsLimit: paygoPlan?.defaultMonthlyCredits ?? 25,
+                  addTopUpCredits: paygoPlan?.defaultMonthlyCredits ?? 25,
+                  amountUsd: paygoPlan?.monthlyPriceUsd ?? 1,
+                  fixedTzs: 2000,
+                })
+              }
+              className="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold transition-colors tabular-nums"
+            >
+              Get Starter Pack · {formatDisplayPrice(paygoPlan?.monthlyPriceUsd ?? 1, 2000)}
+            </button>
+          </div>
+        </div>
 
         {/* Pricing Tiers Grid (Free, Pay-As-You-Go, Pro, Business, White-Label, Enterprise) */}
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5 items-stretch">
@@ -411,7 +606,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   : [
                       `Public projects & *.${activePublishDomain} preview`,
                       'Zero-cost Free Auto-Fix & One-Click Undo',
-                      'Clean HTML5/PHP cPanel ZIP export',
+                      'Universal Web Bundle (.zip) for any host',
                       'Selvix viral badge on live site',
                     ]
                 ).map((feat) => (
@@ -442,7 +637,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
             </button>
           </div>
 
-          {/* Pay-As-You-Go (TZS 2,000) */}
+          {/* Pay-As-You-Go */}
           <div className="rounded-2xl border border-orange-500/40 bg-white dark:bg-[#0D1322] p-6 flex flex-col justify-between gap-6">
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
@@ -450,11 +645,11 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   {paygoPlan?.name || 'Pay-As-You-Go'}
                 </h3>
                 <span className="text-[11px] font-semibold text-orange-600 dark:text-orange-400">
-                  East Africa Top-Up
+                  Flexible Top-Up
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 -mt-2">
-                {paygoPlan?.subtitle || 'Anza mara moja kwa M-Pesa, Mixx by Yas, au Airtel Money'}
+                {paygoPlan?.subtitle || 'Quick credit starter pack without recurring commitment'}
               </p>
               <div className="flex items-baseline gap-1 tabular-nums">
                 <span className="text-3xl font-bold text-slate-900 dark:text-white">
@@ -469,10 +664,10 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                 {(paygoPlan?.features?.length
                   ? paygoPlan.features
                   : [
-                      'M-Pesa, Mixx by Yas, Airtel Money & HaloPesa',
-                      `Instant publish on *.${activePublishDomain}`,
-                      'cPanel PHP/HTML ZIP + Click-to-Edit',
-                      'WhatsApp fast order support',
+                      'Instant Mobile Money or Card checkout (per configured country)',
+                      `Instant preview on *.${activePublishDomain}`,
+                      'Universal Web Bundle (.zip) + Click-to-Edit',
+                      'Zero recurring monthly lock-in',
                     ]
                 ).map((feat) => (
                   <li key={feat} className="flex items-start gap-2">
@@ -486,7 +681,9 @@ export const PlansPage: React.FC<PlansPageProps> = ({
               type="button"
               onClick={() =>
                 openCheckout({
-                  title: `${paygoPlan?.name || 'Pay-As-You-Go'} — +${paygoPlan?.defaultMonthlyCredits ?? 25} Credits`,
+                  title: `${paygoPlan?.name || 'Pay-As-You-Go'} — +${
+                    paygoPlan?.defaultMonthlyCredits ?? 25
+                  } Credits`,
                   planTier: 'Pay-As-You-Go',
                   monthlyCreditsLimit: Math.max(activeMonthlyLimit, 30),
                   addTopUpCredits: paygoPlan?.defaultMonthlyCredits ?? 25,
@@ -494,7 +691,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   fixedTzs: 2000,
                 })
               }
-              className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold transition-colors"
+              className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold transition-colors tabular-nums"
             >
               Buy Pack · {formatDisplayPrice(paygoPlan?.monthlyPriceUsd ?? 1, 2000)}
             </button>
@@ -545,7 +742,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   : [
                       'Remove Selvix watermark badge on live sites',
                       'Pro Multi-Agent Coder (DeepSeek V3 / Gemini Pro)',
-                      'Custom domain & Private Edge Hosting',
+                      'Custom domain & Universal Web Bundle (.zip)',
                       'Role-based team sharing (Owner, Admin, Can edit)',
                     ]
                 ).map((feat) => (
@@ -567,7 +764,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   amountUsd: getPrice(proSelected.monthlyUsd),
                 })
               }
-              className="w-full py-2.5 px-4 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors tabular-nums"
             >
               Upgrade to Pro · {formatDisplayPrice(getPrice(proSelected.monthlyUsd))}
             </button>
@@ -614,7 +811,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                       'Everything in Pro across unlimited seats',
                       'Centralized workspace credit management',
                       'Granular RBAC: Owner, Admin, Can edit, View',
-                      'Watermark-free custom domains',
+                      'Watermark-free custom domains & portable ZIP exports',
                     ]
                 ).map((feat) => (
                   <li key={feat} className="flex items-start gap-2">
@@ -635,7 +832,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   amountUsd: getPrice(bizSelected.monthlyUsd),
                 })
               }
-              className="w-full py-2.5 px-4 rounded-xl bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-orange-600 dark:hover:bg-orange-500 dark:hover:text-white text-xs font-semibold transition-colors"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-orange-600 dark:hover:bg-orange-500 dark:hover:text-white text-xs font-semibold transition-colors tabular-nums"
             >
               Select Business · {formatDisplayPrice(getPrice(bizSelected.monthlyUsd))}
             </button>
@@ -669,9 +866,9 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   ? whiteLabelPlan.features
                   : [
                       'Zero Selvix badge on previews, live sites & exports',
-                      'Unlimited custom domains + clean cPanel HTML/PHP ZIPs',
-                      'Multi-Agent DeepSeek V3 + Gemini 2.5 Pro priority',
-                      'Private Edge Cloud deployment included',
+                      'Unlimited custom domains + Universal Web Bundles (.zip)',
+                      'Multi-Agent priority inference routing',
+                      'Multi-host ready exports (VPS, Netlify, Vercel, cPanel)',
                     ]
                 ).map((feat) => (
                   <li key={feat} className="flex items-start gap-2">
@@ -685,14 +882,16 @@ export const PlansPage: React.FC<PlansPageProps> = ({
               type="button"
               onClick={() =>
                 openCheckout({
-                  title: `${whiteLabelPlan?.name || 'White-Label'} Plan — ${(whiteLabelPlan?.defaultMonthlyCredits ?? 1500).toLocaleString()} credits/mo`,
+                  title: `${whiteLabelPlan?.name || 'White-Label'} Plan — ${(
+                    whiteLabelPlan?.defaultMonthlyCredits ?? 1500
+                  ).toLocaleString()} credits/mo`,
                   planTier: 'White-Label',
                   monthlyCreditsLimit: whiteLabelPlan?.defaultMonthlyCredits ?? 1500,
                   addTopUpCredits: 0,
                   amountUsd: getPrice(whiteLabelPlan?.monthlyPriceUsd ?? 79),
                 })
               }
-              className="w-full py-2.5 px-4 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors tabular-nums"
             >
               Go White-Label · {formatDisplayPrice(getPrice(whiteLabelPlan?.monthlyPriceUsd ?? 79))}
             </button>
@@ -709,7 +908,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   {enterprisePlan?.subtitle || 'For large African & global organizations'}
                 </p>
               </div>
-              <div className="flex items-baseline gap-1">
+              <div className="flex items-baseline gap-1 tabular-nums">
                 <span className="text-3xl font-bold text-slate-900 dark:text-white">
                   {enterprisePlan && enterprisePlan.monthlyPriceUsd > 0
                     ? formatDisplayPrice(getPrice(enterprisePlan.monthlyPriceUsd))
@@ -724,7 +923,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   ? enterprisePlan.features
                   : [
                       'Dedicated AI inference capacity & rate limits',
-                      'Custom invoicing (TZS, KES, USD, EUR)',
+                      'Custom invoicing (TZS, KES, UGX, USD, EUR)',
                       'Private VPC & PostgreSQL cloud deployment',
                       'Dedicated solutions architect & onboarding',
                     ]
@@ -756,7 +955,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           </div>
         </div>
 
-        {/* Buy Extra Credits (Preset Packs + Dollar/TZS Slider) */}
+        {/* Buy Extra Credits (Preset Packs + Custom Stepper) */}
         <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 sm:p-8 space-y-6">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
@@ -767,7 +966,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                 Buy Extra AI Credit Top-Ups
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Purchase one-time credits anytime — from TZS 2,000 (25 credits) up to 1,500+ credits.
+                Purchase one-time credits anytime — priced automatically in {activeCountryOption.currency}.
               </p>
             </div>
           </div>
@@ -813,7 +1012,6 @@ export const PlansPage: React.FC<PlansPageProps> = ({
             </div>
 
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              {/* Modern Stepper + Direct Input + Quick Selectors */}
               <div className="flex flex-wrap items-center gap-3 flex-1">
                 <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070B14] p-1">
                   <button
@@ -896,7 +1094,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                     amountUsd: customTopUpUsd,
                   })
                 }
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
               >
                 <CreditCard className="w-4 h-4" />
                 <span>
@@ -926,14 +1124,18 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           <div className="flex items-start gap-2.5 p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322]">
             <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
             <div>
-              <div className="font-semibold text-slate-900 dark:text-white">Local + Global Checkout</div>
-              <div className="mt-0.5">AzamPay, Selcom, Flutterwave, WhatsApp Orders, Stripe &amp; PayPal.</div>
+              <div className="font-semibold text-slate-900 dark:text-white">Country-Aware Checkout</div>
+              <div className="mt-0.5">
+                {activeGatewaysCount > 0
+                  ? `${activeGatewaysCount} gateway(s) active for ${activeCountryOption.name} (${activeCountryOption.currency}).`
+                  : `Gateways configured dynamically per country from Admin Panel.`}
+              </div>
             </div>
           </div>
         </div>
       </main>
 
-      {/* Full-Screen Smart Checkout View */}
+      {/* Full-Screen Country-Aware Checkout View */}
       {checkoutNotice && (
         <div
           className="fixed inset-0 z-50 flex flex-col bg-slate-50 dark:bg-[#05070D]"
@@ -954,11 +1156,8 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   {checkoutNotice.title}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  Total:{' '}
-                  {formatDisplayPrice(checkoutNotice.amountUsd, checkoutNotice.fixedTzs)} ·{' '}
-                  {paymentMarket === 'local_tz'
-                    ? 'Lipa kwa Simu (TZS)'
-                    : 'International Card (USD)'}
+                  Total: {formatDisplayPrice(checkoutNotice.amountUsd, checkoutNotice.fixedTzs)} ·{' '}
+                  {activeCountryOption.flag} {activeCountryOption.name}
                 </p>
               </div>
             </div>
@@ -975,41 +1174,82 @@ export const PlansPage: React.FC<PlansPageProps> = ({
 
           <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-8">
             <div className="max-w-3xl mx-auto space-y-6">
-              <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1222] p-6 sm:p-8 space-y-5">
+              <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1222] p-6 sm:p-8 space-y-6">
+                {/* Summary Header + Country Override inside Checkout */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-white/10">
-                  <div>
+                  <div className="space-y-1.5">
                     <div className="text-xs font-semibold text-orange-600 dark:text-orange-400">
                       Selvix Smart Payment Checkout
                     </div>
-                    <h3 className="text-xl font-bold text-slate-900 dark:text-white mt-1">
+                    <h3 className="text-xl font-bold text-slate-900 dark:text-white">
                       {checkoutNotice.title}
                     </h3>
+                    <div className="inline-flex items-center gap-2 pt-1">
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Country:
+                      </span>
+                      <select
+                        aria-label="Checkout Country"
+                        value={activeCountryOption.code}
+                        onChange={(e) => handleCountryChange(e.target.value)}
+                        className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                      >
+                        {countryListOptions.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.flag} {c.name} ({c.currency})
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-[11px] text-slate-400">
+                        {paymentMethods?.detectionSource === 'manual'
+                          ? 'Manual'
+                          : 'IP detected'}
+                      </span>
+                    </div>
                   </div>
                   <div className="text-left sm:text-right tabular-nums">
                     <div className="text-2xl font-bold text-slate-900 dark:text-white">
                       {formatDisplayPrice(checkoutNotice.amountUsd, checkoutNotice.fixedTzs)}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                      {checkoutNotice.amountUsd > 0 ? `$${checkoutNotice.amountUsd} USD equiv.` : 'Free tier'}
+                      {checkoutNotice.amountUsd > 0
+                        ? `$${checkoutNotice.amountUsd} USD equiv.`
+                        : 'Free tier'}
                     </div>
                   </div>
                 </div>
 
                 {checkoutError && (
-                  <div className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-3 flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+                  <div className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-3.5 flex items-center gap-2.5 text-xs text-red-700 dark:text-red-300">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{checkoutError}</span>
                   </div>
                 )}
 
                 {checkoutResult ? (
-                  <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 p-5 space-y-3">
-                    <div className="flex items-center gap-2 text-sm font-bold text-emerald-800 dark:text-emerald-300">
-                      <CheckCircle2 className="w-5 h-5" />
+                  <div
+                    className={`rounded-xl border p-5 space-y-3 ${
+                      checkoutResult.status === 'completed'
+                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30'
+                        : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-2 text-sm font-bold ${
+                        checkoutResult.status === 'completed'
+                          ? 'text-emerald-800 dark:text-emerald-300'
+                          : 'text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      {checkoutResult.status === 'completed' ? (
+                        <CheckCircle2 className="w-5 h-5" />
+                      ) : (
+                        <Clock className="w-5 h-5" />
+                      )}
                       <span>
                         {checkoutResult.status === 'completed'
-                          ? 'Malipo Yamekamilika!'
-                          : 'Ombi la Malipo Limehifadhiwa (Pending)'}
+                          ? 'Payment Verified & Activated'
+                          : 'Payment Pending Confirmation'}
                       </span>
                     </div>
                     <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
@@ -1018,123 +1258,242 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                     <div className="text-xs font-mono text-slate-600 dark:text-slate-400">
                       Reference ID: <strong>{checkoutResult.reference}</strong>
                     </div>
-                    {checkoutResult.whatsappUrl && (
-                      <a
-                        href={checkoutResult.whatsappUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                        <span>Kamilisha kupitia WhatsApp</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                  </div>
-                ) : paymentMarket === 'local_tz' && checkoutNotice.amountUsd > 0 ? (
-                  <div className="space-y-4">
-                    <div className="grid sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                          Mtandao wa Simu
-                        </label>
-                        <select
-                          value={mobileNetwork}
-                          onChange={(e) => setMobileNetwork(e.target.value)}
-                          className="w-full px-3 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
-                        >
-                          {MOBILE_NETWORKS.map((net) => (
-                            <option key={net.id} value={net.id}>
-                              {net.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                          Gateway ya Malipo
-                        </label>
-                        <select
-                          value={localGateway}
-                          onChange={(e) =>
-                            setLocalGateway(
-                              e.target.value as 'azampay' | 'selcom' | 'flutterwave' | 'whatsapp'
-                            )
-                          }
-                          className="w-full px-3 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      {checkoutResult.checkoutUrl && (
+                        <a
+                          href={checkoutResult.checkoutUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold"
                         >
-                          <option value="azampay">AzamPay Mobile Push</option>
-                          <option value="selcom">Selcom Pay</option>
-                          <option value="flutterwave">Flutterwave Africa</option>
-                          <option value="whatsapp">Agiza kupitia WhatsApp</option>
-                        </select>
-                      </div>
-                    </div>
+                          <CreditCard className="w-4 h-4" />
+                          <span>Open Secure Payment Checkout</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
 
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Namba ya Simu ya Malipo (mfano: 0754XXXXXX au +255754XXXXXX)
-                      </label>
-                      <input
-                        type="tel"
-                        value={phoneInput}
-                        onChange={(e) => setPhoneInput(e.target.value)}
-                        placeholder="+255 7XX XXX XXX"
-                        className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
-                      />
+                      {checkoutResult.whatsappUrl && (
+                        <a
+                          href={checkoutResult.whatsappUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          <span>Continue via WhatsApp</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
                     </div>
                   </div>
                 ) : checkoutNotice.amountUsd > 0 ? (
-                  <div className="space-y-3">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      Select International Payment Provider
-                    </label>
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setIntlProvider('stripe')}
-                        className={`p-3.5 rounded-xl border text-left ${
-                          intlProvider === 'stripe'
-                            ? 'border-[#0B57D0] bg-blue-50/70 dark:bg-[#0B57D0]/15'
-                            : 'border-slate-200 dark:border-white/15'
-                        }`}
-                      >
-                        <div className="text-xs font-bold">Stripe / Visa &amp; Mastercard</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          Instant USD/EUR card checkout
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIntlProvider('paypal')}
-                        className={`p-3.5 rounded-xl border text-left ${
-                          intlProvider === 'paypal'
-                            ? 'border-[#0B57D0] bg-blue-50/70 dark:bg-[#0B57D0]/15'
-                            : 'border-slate-200 dark:border-white/15'
-                        }`}
-                      >
-                        <div className="text-xs font-bold">PayPal Express</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          Pay with PayPal balance or linked bank
-                        </div>
-                      </button>
+                  loadingMethods ? (
+                    <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#0B57D0]" />
+                      <span>Loading configured payment gateways for {activeCountryOption.name}...</span>
                     </div>
-                  </div>
+                  ) : !hasAnyPaymentOption ? (
+                    <div className="rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 p-5 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>No Active Payment Gateways Configured for {activeCountryOption.name}</span>
+                      </div>
+                      <p className="text-xs text-amber-700 dark:text-amber-200/90 leading-relaxed">
+                        No payment provider is currently enabled with valid API credentials and country support for{' '}
+                        <strong>{activeCountryOption.name}</strong>. You can switch your country above to see available regions, or ask the platform owner to configure a gateway in Admin Panel → Gateways &amp; Cloud.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-5">
+                      {/* Method Category Tabs (Only shown for methods genuinely supported & configured) */}
+                      <div className="space-y-2">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Available Payment Methods in {activeCountryOption.name}
+                        </label>
+                        <div className="grid sm:grid-cols-3 gap-2.5">
+                          {hasMobileMoneyOption && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveMethodCategory('mobile_money')}
+                              className={`p-3 rounded-xl border text-left transition-colors ${
+                                activeMethodCategory === 'mobile_money'
+                                  ? 'border-orange-500 bg-orange-50/70 dark:bg-orange-500/15'
+                                  : 'border-slate-200 dark:border-white/15 hover:border-orange-400/60'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                                <Smartphone className="w-4 h-4 text-orange-500" />
+                                <span>Mobile Money</span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+                                {availableMobileNetworks.join(', ')}
+                              </div>
+                            </button>
+                          )}
+
+                          {hasCardOption && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveMethodCategory('card')}
+                              className={`p-3 rounded-xl border text-left transition-colors ${
+                                activeMethodCategory === 'card'
+                                  ? 'border-[#0B57D0] bg-blue-50/70 dark:bg-[#0B57D0]/15'
+                                  : 'border-slate-200 dark:border-white/15 hover:border-[#0B57D0]/60'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                                <CreditCard className="w-4 h-4 text-[#0B57D0] dark:text-[#60A5FA]" />
+                                <span>Card / Online Payment</span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+                                {cardGateways.map((g) => g.label).join(', ')}
+                              </div>
+                            </button>
+                          )}
+
+                          {hasWhatsappOption && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveMethodCategory('whatsapp')}
+                              className={`p-3 rounded-xl border text-left transition-colors ${
+                                activeMethodCategory === 'whatsapp'
+                                  ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-500/15'
+                                  : 'border-slate-200 dark:border-white/15 hover:border-emerald-500/60'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                                <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                                <span>WhatsApp Order</span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+                                Manual merchant verification
+                              </div>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Dynamic Method Inputs */}
+                      {activeMethodCategory === 'mobile_money' && hasMobileMoneyOption && (
+                        <div className="space-y-4">
+                          <div className="grid sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                                Mobile Money Network
+                              </label>
+                              <select
+                                value={mobileNetwork}
+                                onChange={(e) => setMobileNetwork(e.target.value)}
+                                className="w-full px-3 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                              >
+                                {availableMobileNetworks.map((net) => (
+                                  <option key={net} value={net}>
+                                    {net}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                                Payment Provider
+                              </label>
+                              <select
+                                value={selectedGatewayId}
+                                onChange={(e) => setSelectedGatewayId(e.target.value)}
+                                className="w-full px-3 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                              >
+                                {mobileMoneyGateways.map((gw) => (
+                                  <option key={gw.id} value={gw.id}>
+                                    {gw.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                              Mobile Money Phone Number
+                            </label>
+                            <input
+                              type="tel"
+                              value={phoneInput}
+                              onChange={(e) => setPhoneInput(e.target.value)}
+                              placeholder={
+                                activeCountryOption.code === 'KE'
+                                  ? '+254 7XX XXX XXX'
+                                  : activeCountryOption.code === 'UG'
+                                  ? '+256 7XX XXX XXX'
+                                  : '+255 7XX XXX XXX'
+                              }
+                              className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {activeMethodCategory === 'card' && hasCardOption && (
+                        <div className="space-y-3">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            Select Configured Card Gateway
+                          </label>
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            {cardGateways.map((gw) => (
+                              <button
+                                key={gw.id}
+                                type="button"
+                                onClick={() => setSelectedGatewayId(gw.id)}
+                                className={`p-3.5 rounded-xl border text-left transition-colors ${
+                                  selectedGatewayId === gw.id
+                                    ? 'border-[#0B57D0] bg-blue-50/70 dark:bg-[#0B57D0]/15'
+                                    : 'border-slate-200 dark:border-white/15 hover:border-[#0B57D0]/50'
+                                }`}
+                              >
+                                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                                  {gw.label}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                  {gw.description}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {activeMethodCategory === 'whatsapp' && hasWhatsappOption && (
+                        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/20 p-4 text-xs text-emerald-800 dark:text-emerald-200 space-y-1">
+                          <div className="font-bold">WhatsApp Assisted Payment Verification</div>
+                          <p>
+                            We will record a pending billing reference and open a WhatsApp order with merchant{' '}
+                            <span className="font-mono font-semibold">
+                              {paymentMethods?.whatsappMerchantPhone}
+                            </span>
+                            . Credits activate once confirmed.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )
                 ) : null}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-white/10">
-                  {paymentMarket === 'local_tz' && checkoutNotice.amountUsd > 0 && !checkoutResult && (
-                    <button
-                      type="button"
-                      disabled={submittingCheckout}
-                      onClick={() => executeCheckout('whatsapp')}
-                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                      <span>Agiza kupitia WhatsApp</span>
-                    </button>
-                  )}
+                  {hasWhatsappOption &&
+                    checkoutNotice.amountUsd > 0 &&
+                    !checkoutResult &&
+                    activeMethodCategory !== 'whatsapp' && (
+                      <button
+                        type="button"
+                        disabled={submittingCheckout}
+                        onClick={() => executeCheckout('whatsapp')}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>Order via WhatsApp</span>
+                      </button>
+                    )}
 
                   <div className="flex items-center gap-2 ml-auto">
                     <button
@@ -1142,14 +1501,17 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                       onClick={() => setCheckoutNotice(null)}
                       className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200"
                     >
-                      {checkoutResult ? 'Done' : 'Cancel'}
+                      {checkoutResult ? 'Close' : 'Cancel'}
                     </button>
                     {!checkoutResult && (
                       <button
                         type="button"
-                        disabled={submittingCheckout}
+                        disabled={
+                          submittingCheckout ||
+                          (checkoutNotice.amountUsd > 0 && (!hasAnyPaymentOption || loadingMethods))
+                        }
                         onClick={() => executeCheckout()}
-                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 disabled:opacity-50 text-white text-xs font-semibold transition-colors tabular-nums"
                       >
                         {submittingCheckout ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -1159,9 +1521,10 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                         <span>
                           {checkoutNotice.amountUsd === 0
                             ? 'Switch to Free'
-                            : paymentMarket === 'local_tz'
-                            ? `Tuma Ombi (${formatDisplayPrice(checkoutNotice.amountUsd, checkoutNotice.fixedTzs)})`
-                            : `Pay ${formatDisplayPrice(checkoutNotice.amountUsd)}`}
+                            : `Continue · ${formatDisplayPrice(
+                                checkoutNotice.amountUsd,
+                                checkoutNotice.fixedTzs
+                              )}`}
                         </span>
                       </button>
                     )}
@@ -1175,4 +1538,3 @@ export const PlansPage: React.FC<PlansPageProps> = ({
     </div>
   );
 };
-

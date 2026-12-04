@@ -27,12 +27,14 @@ import { DashboardBackdrop } from '../components/DashboardBackdrop.tsx';
 import type { ProjectListFilter } from '../components/Sidebar.tsx';
 import { useAttachments } from '../hooks/useAttachments.ts';
 import type { DashboardBackgroundId } from '../hooks/useTheme.ts';
+import { useLanguage } from '../i18n/LanguageContext.tsx';
 
 interface DashboardPageProps {
   userId: string;
   userName: string;
   projects: Project[];
   templatesCatalog?: PlatformTemplateSummary[] | null;
+  templatesAvailable?: boolean;
   dashboardBackground?: DashboardBackgroundId;
   onOpenAppearance?: () => void;
   onStartFromPrompt: (
@@ -63,6 +65,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   userName,
   projects,
   templatesCatalog,
+  templatesAvailable = false,
   dashboardBackground = 'prism',
   onOpenAppearance,
   onStartFromPrompt,
@@ -70,9 +73,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onUseTemplate,
   onNavigate,
 }) => {
+  const { t } = useLanguage();
   const [prompt, setPrompt] = useState('');
   const [mode, setMode] = useState<'build' | 'plan'>('build');
-  const [dockTab, setDockTab] = useState<'projects' | 'templates'>('templates');
+  const [dockTab, setDockTab] = useState<'projects' | 'templates'>('projects');
   const [dockExpanded, setDockExpanded] = useState(true);
   const [isFocused, setIsFocused] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -114,7 +118,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   useEffect(() => {
     if (prompt.length > 0 || isFocused) return;
-    const currentPhrase = TYPING_PLACEHOLDERS[phraseIdx] ?? TYPING_PLACEHOLDERS[0];
+    const currentPhrase = t(TYPING_PLACEHOLDERS[phraseIdx] ?? TYPING_PLACEHOLDERS[0]);
 
     const delay = deleting ? 22 : charIdx === currentPhrase.length ? 1600 : 38;
     const timer = setTimeout(() => {
@@ -137,7 +141,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     }, delay);
 
     return () => clearTimeout(timer);
-  }, [prompt, isFocused, phraseIdx, charIdx, deleting]);
+  }, [prompt, isFocused, phraseIdx, charIdx, deleting, t]);
 
   const firstName = userName.split(' ')[0] || 'Builder';
   const recentProjects = [...projects]
@@ -145,9 +149,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     .slice(0, 3);
 
   const mergedTemplates = useMemo(
-    () => resolveCatalogTemplates(templatesCatalog),
-    [templatesCatalog]
+    () => (templatesAvailable ? resolveCatalogTemplates(templatesCatalog) : []),
+    [templatesAvailable, templatesCatalog]
   );
+  const canShowTemplates = templatesAvailable && mergedTemplates.length > 0;
+
+  useEffect(() => {
+    if (!canShowTemplates && dockTab === 'templates') {
+      setDockTab('projects');
+    }
+  }, [canShowTemplates, dockTab]);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -232,7 +243,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               {/* Announcement Capsule */}
               <button
                 type="button"
-                onClick={() => onNavigate('templates')}
+                onClick={() => onNavigate(canShowTemplates ? 'templates' : 'projects', 'all')}
                 className="inline-flex items-center gap-2.5 px-2.5 py-1 rounded-full border border-slate-200 dark:border-white/15 bg-white/90 dark:bg-white/[0.06] backdrop-blur-md hover:border-[#2589FF]/60 transition-colors shadow-xs"
               >
                 <span className="px-2 py-0.5 rounded-full bg-[#0B57D0] text-white text-[11px] font-semibold">
@@ -313,7 +324,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       <AttachmentPlusButton
                         disabled={uploading}
                         onSelectFiles={(files, category) => processFiles(files, category)}
-                        onOpenTemplates={() => onNavigate('templates')}
+                        onOpenTemplates={canShowTemplates ? () => onNavigate('templates') : undefined}
                       />
 
                       {/* Right: Plan Toggle, Build Mode, Submit */}
@@ -399,29 +410,31 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   >
                     My projects ({projects.length})
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (dockTab === 'templates') {
-                        setDockExpanded((v) => !v);
-                      } else {
-                        setDockTab('templates');
-                        setDockExpanded(true);
-                      }
-                    }}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                      dockTab === 'templates'
-                        ? 'bg-[#0B57D0] text-white'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    Templates
-                  </button>
+                  {canShowTemplates && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (dockTab === 'templates') {
+                          setDockExpanded((v) => !v);
+                        } else {
+                          setDockTab('templates');
+                          setDockExpanded(true);
+                        }
+                      }}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                        dockTab === 'templates'
+                          ? 'bg-[#0B57D0] text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Templates
+                    </button>
+                  )}
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => onNavigate(dockTab === 'projects' ? 'projects' : 'templates', 'all')}
+                  onClick={() => onNavigate(dockTab === 'templates' && canShowTemplates ? 'templates' : 'projects', 'all')}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-orange-600 dark:hover:text-orange-400 transition-colors whitespace-nowrap"
                 >
                   <span>Browse all</span>
@@ -431,11 +444,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
               {dockExpanded && (
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2.5 border-t border-slate-200 dark:border-white/10">
-                  {dockTab === 'projects'
+                  {dockTab === 'projects' || !canShowTemplates
                     ? recentProjects.length === 0
                       ? (
                         <div className="col-span-full py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                          No projects created yet. Ask Selvix AI above to build your first app, or switch to Templates.
+                          No projects created yet. Describe your app idea above and Selvix AI will build it into your project history.
                         </div>
                       )
                       : recentProjects.map((proj) => {

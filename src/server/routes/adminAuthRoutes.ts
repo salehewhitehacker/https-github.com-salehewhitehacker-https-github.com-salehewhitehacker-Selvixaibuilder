@@ -151,6 +151,7 @@ publicAuthRouter.post('/firebase-verify', async (req, res) => {
         planTier: userRecord?.planTier ?? 'Free',
         monthlyCreditsLimit: userRecord?.monthlyCreditsLimit ?? 30,
         topUpCredits: userRecord?.topUpCredits ?? 0,
+        templatesEnabled: Boolean(userRecord?.templatesEnabled),
         role: synced.role,
       },
     });

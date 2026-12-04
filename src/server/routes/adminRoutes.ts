@@ -36,6 +36,7 @@ import {
   getEffectiveGeminiRuntimeConfig,
   getSafeAIConfigSummary,
   getSafeIntegrationsSummary,
+  normalizeGatewayRules,
   normalizeSupportedGeminiModel,
   resolveEffectiveWatermark,
   restoreDefaultTemplates,
@@ -180,6 +181,7 @@ adminRouter.get('/users', async (req: AdminRequest, res) => {
             : u.watermarkOverride === 'force_off'
             ? 'force_off'
             : 'auto',
+        templatesEnabled: Boolean(u.templatesEnabled),
         role: roleByUserId.get(u.id) ?? 'user',
         lastActiveAt: u.lastActiveAt ? u.lastActiveAt.toISOString() : null,
         createdAt: u.createdAt ? u.createdAt.toISOString() : null,
@@ -522,6 +524,51 @@ adminRouter.patch(
 );
 
 /**
+ * PATCH /api/admin/users/:uid/templates
+ * Enable or disable starter templates access individually for a specific user account.
+ */
+adminRouter.patch(
+  '/users/:uid/templates',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      await ensurePlatformCatalogSeeded();
+      const actor = req.adminUser!;
+      const targetUid = req.params.uid;
+      const templatesEnabled = req.body?.templatesEnabled === true;
+
+      const updated = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const rows = await tx
+          .update(users)
+          .set({ templatesEnabled })
+          .where(eq(users.uid, targetUid))
+          .returning();
+        return rows[0] ?? null;
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'USER_TEMPLATES_ACCESS_CHANGED',
+        'user',
+        targetUid,
+        { email: updated.email, templatesEnabled },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, templatesEnabled });
+    } catch (err) {
+      console.error('[Admin User Templates Access Error]', err);
+      res.status(500).json({ error: 'Failed to update user templates access.' });
+    }
+  }
+);
+
+/**
  * Templates Management (Add, edit preview images/details, delete one, delete selected/all, restore defaults)
  */
 adminRouter.get('/templates', async (req: AdminRequest, res) => {
@@ -603,7 +650,7 @@ adminRouter.post(
           : `${category} websites & web applications`;
       const previewImage =
         typeof body.previewImage === 'string' ? body.previewImage.trim() : '';
-      const isActive = typeof body.isActive === 'boolean' ? body.isActive : true;
+      const isActive = typeof body.isActive === 'boolean' ? body.isActive : false;
       const starterPresetId =
         typeof body.starterPresetId === 'string' ? body.starterPresetId.trim() : '';
       const appCode = typeof body.appCode === 'string' ? body.appCode : '';
@@ -1991,49 +2038,68 @@ adminRouter.patch(
             ? body.supabaseOauth
             : body.supabaseOauthSecret;
 
+        const nextAzampayEnabled =
+          typeof body.azampayEnabled === 'boolean'
+            ? body.azampayEnabled
+            : row?.azampayEnabled ?? false;
+        const nextSelcomEnabled =
+          typeof body.selcomEnabled === 'boolean'
+            ? body.selcomEnabled
+            : row?.selcomEnabled ?? false;
+        const nextFlutterwaveEnabled =
+          typeof body.flutterwaveEnabled === 'boolean'
+            ? body.flutterwaveEnabled
+            : row?.flutterwaveEnabled ?? false;
+        const nextStripeEnabled =
+          typeof body.stripeEnabled === 'boolean'
+            ? body.stripeEnabled
+            : row?.stripeEnabled ?? false;
+        const nextPaypalEnabled =
+          typeof body.paypalEnabled === 'boolean'
+            ? body.paypalEnabled
+            : row?.paypalEnabled ?? false;
+
+        const mergedRules = normalizeGatewayRules(
+          (body.gatewayRules && typeof body.gatewayRules === 'object'
+            ? (body.gatewayRules as Record<string, unknown>)
+            : row?.paymentGatewayRulesJson) ?? null,
+          {
+            azampayEnabled: nextAzampayEnabled,
+            selcomEnabled: nextSelcomEnabled,
+            flutterwaveEnabled: nextFlutterwaveEnabled,
+            stripeEnabled: nextStripeEnabled,
+            paypalEnabled: nextPaypalEnabled,
+          }
+        );
+
         await tx
           .update(platformIntegrations)
           .set({
-            azampayEnabled:
-              typeof body.azampayEnabled === 'boolean'
-                ? body.azampayEnabled
-                : row?.azampayEnabled ?? true,
+            azampayEnabled: nextAzampayEnabled,
             azampayKeyEncrypted: maybeEncrypt(
               body.azampayKey,
               body.clearAzampayKey,
               row?.azampayKeyEncrypted
             ),
-            selcomEnabled:
-              typeof body.selcomEnabled === 'boolean'
-                ? body.selcomEnabled
-                : row?.selcomEnabled ?? true,
+            selcomEnabled: nextSelcomEnabled,
             selcomKeyEncrypted: maybeEncrypt(
               body.selcomKey,
               body.clearSelcomKey,
               row?.selcomKeyEncrypted
             ),
-            flutterwaveEnabled:
-              typeof body.flutterwaveEnabled === 'boolean'
-                ? body.flutterwaveEnabled
-                : row?.flutterwaveEnabled ?? true,
+            flutterwaveEnabled: nextFlutterwaveEnabled,
             flutterwaveKeyEncrypted: maybeEncrypt(
               body.flutterwaveKey,
               body.clearFlutterwaveKey,
               row?.flutterwaveKeyEncrypted
             ),
-            stripeEnabled:
-              typeof body.stripeEnabled === 'boolean'
-                ? body.stripeEnabled
-                : row?.stripeEnabled ?? true,
+            stripeEnabled: nextStripeEnabled,
             stripeKeyEncrypted: maybeEncrypt(
               body.stripeKey,
               body.clearStripeKey,
               row?.stripeKeyEncrypted
             ),
-            paypalEnabled:
-              typeof body.paypalEnabled === 'boolean'
-                ? body.paypalEnabled
-                : row?.paypalEnabled ?? true,
+            paypalEnabled: nextPaypalEnabled,
             paypalKeyEncrypted: maybeEncrypt(
               body.paypalKey,
               body.clearPaypalKey,
@@ -2043,6 +2109,11 @@ adminRouter.patch(
               typeof body.whatsappMerchantPhone === 'string' && body.whatsappMerchantPhone.trim()
                 ? body.whatsappMerchantPhone.trim().slice(0, 32)
                 : row?.whatsappMerchantPhone ?? '+255755000000',
+            whatsappEnabled:
+              typeof body.whatsappEnabled === 'boolean'
+                ? body.whatsappEnabled
+                : row?.whatsappEnabled ?? false,
+            paymentGatewayRulesJson: mergedRules,
             githubOauthEncrypted: maybeEncrypt(
               incomingGithub,
               body.clearGithubOauth,

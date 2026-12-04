@@ -8,6 +8,7 @@ import type {
 import type { WorkspaceSettings } from '../services/projectStorage.ts';
 import { AppearanceControls } from '../components/AppearancePanel.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { LanguageSelector } from '../components/LanguageSelector.tsx';
 
 interface SettingsPageProps {
   theme: ThemeMode;
@@ -77,6 +78,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             onSelectDashboardBackground={onSetDashboardBackground}
             layout="wide"
           />
+        </section>
+
+        {/* Display Language (77 Languages) */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#081026] p-6 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Display Language
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Choose the language used across Selvix AI Studio menus, buttons, and pages.
+            </p>
+          </div>
+          <LanguageSelector variant="wide" />
         </section>
 
         {/* Editor & Preview Preferences */}

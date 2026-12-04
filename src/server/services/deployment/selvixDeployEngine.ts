@@ -19,7 +19,9 @@ import type {
 import { getEnvDomainDefaults } from '../../../shared/config/domainConfig.ts';
 import {
   buildTamperProofWatermarkHtml,
+  injectSelvixFaviconInHtml,
   sanitizeAntiWatermarkCode,
+  SELVIX_FAVICON_HEAD_TAG,
 } from '../../../shared/watermark/selvixBadge.ts';
 import {
   shouldShowWatermarkForUser,
@@ -271,7 +273,9 @@ export function buildProductionHtmlShell(params: {
     : '';
 
   if (params.framework === 'html-css-js' && params.rawHtmlOverride) {
-    let html = params.rawHtmlOverride;
+    let html = params.showWatermark
+      ? injectSelvixFaviconInHtml(params.rawHtmlOverride)
+      : params.rawHtmlOverride;
     if (safeCss.trim()) {
       html = html.includes('</head>')
         ? html.replace('</head>', `<style>${safeCss}</style></head>`)
@@ -284,12 +288,14 @@ export function buildProductionHtmlShell(params: {
     return `${html}${scripts}`;
   }
 
+  const faviconTag = params.showWatermark ? `\n    ${SELVIX_FAVICON_HEAD_TAG}` : '';
+
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${escapeHtml(params.title)} — Selvix Hosting</title>
+    <title>${escapeHtml(params.title)} — Selvix Hosting</title>${faviconTag}
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
       tailwind.config = { darkMode: 'class' };

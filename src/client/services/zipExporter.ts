@@ -2,7 +2,9 @@ import JSZip from 'jszip';
 import type { Project } from '../../shared/types/models.ts';
 import {
   buildTamperProofWatermarkHtml,
+  injectSelvixFaviconInHtml,
   sanitizeAntiWatermarkCode,
+  SELVIX_FAVICON_HEAD_TAG,
 } from '../../shared/watermark/selvixBadge.ts';
 import { getClientDomainConfig } from './domainRuntime.ts';
 
@@ -29,9 +31,10 @@ export async function exportProjectAsZip(
       : file.content;
     if (includeWatermark && file.path === 'index.html') {
       const wm = buildTamperProofWatermarkHtml({ builderUrl: getClientDomainConfig().studioUrl });
-      const injected = content.includes('</body>')
-        ? content.replace('</body>', `${wm}\n  </body>`)
-        : `${content}\n${wm}`;
+      const withFavicon = injectSelvixFaviconInHtml(content);
+      const injected = withFavicon.includes('</body>')
+        ? withFavicon.replace('</body>', `${wm}\n  </body>`)
+        : `${withFavicon}\n${wm}`;
       zip.file(file.path, injected);
     } else {
       zip.file(file.path, content);
@@ -78,6 +81,7 @@ export async function exportProjectAsZip(
     const wm = includeWatermark
       ? buildTamperProofWatermarkHtml({ builderUrl: getClientDomainConfig().studioUrl })
       : '';
+    const faviconTag = includeWatermark ? `\n    ${SELVIX_FAVICON_HEAD_TAG}` : '';
     zip.file(
       'index.html',
       `<!doctype html>
@@ -85,7 +89,7 @@ export async function exportProjectAsZip(
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${project.name}</title>
+    <title>${project.name}</title>${faviconTag}
   </head>
   <body>
     <div id="root"></div>
@@ -157,11 +161,11 @@ npm run dev
 }
 
 /**
- * Clean cPanel-Ready Export (Zero Vendor Lock-in):
- * Generates standalone HTML5 + Tailwind CDN + compiled JS/CSS + PHP 8 contact/MySQL starter + .htaccess
- * that opens immediately on any cPanel shared hosting or custom domain without Node.js.
+ * Universal Portable Web Bundle (.zip):
+ * Generates standalone HTML5 + compiled JS/CSS + routing rules for any host
+ * (Netlify `_redirects`, Vercel `vercel.json`, Apache/cPanel `.htaccess`, Nginx config, Cloudflare Pages, GitHub Pages, or local VPS).
  */
-export async function exportProjectForCPanel(
+export async function exportUniversalWebBundle(
   project: Project,
   includeWatermark = true
 ): Promise<void> {
@@ -185,7 +189,7 @@ export async function exportProjectForCPanel(
   };
 
   if (!bundleRes.ok || !bundleData.success || !bundleData.code) {
-    throw new Error('Project must compile cleanly before exporting for cPanel.');
+    throw new Error('Project must compile cleanly before downloading the Universal Web Bundle.');
   }
 
   const vendorRes = await fetch('/api/preview/vendor.js');
@@ -219,14 +223,13 @@ export async function exportProjectForCPanel(
     ? buildTamperProofWatermarkHtml({ builderUrl: domainCfg.studioUrl })
     : '';
 
-  zip.file(
-    'index.html',
-    `<!doctype html>
+  const faviconTag = includeWatermark ? `\n    ${SELVIX_FAVICON_HEAD_TAG}` : '';
+  const htmlOutput = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${project.name}</title>
+    <title>${project.name}</title>${faviconTag}
     <script src="https://cdn.tailwindcss.com"></script>
     <script>tailwind.config = { darkMode: 'class' };</script>
     <style>${safeCss}</style>
@@ -237,12 +240,57 @@ export async function exportProjectForCPanel(
     <script src="./assets/app.js"></script>${watermarkBlock}
   </body>
 </html>
-`
-  );
+`;
+
+  zip.file('index.html', htmlOutput);
+  // GitHub Pages / SPA 404 fallback
+  zip.file('404.html', htmlOutput);
 
   zip.file('assets/vendor.js', vendorJs);
   zip.file('assets/app.js', safeAppJs);
 
+  // Netlify & Cloudflare Pages SPA routing
+  zip.file('_redirects', '/* /index.html 200\n');
+
+  // Vercel static SPA routing
+  zip.file(
+    'vercel.json',
+    JSON.stringify(
+      {
+        rewrites: [{ source: '/(.*)', destination: '/index.html' }],
+      },
+      null,
+      2
+    )
+  );
+
+  // Apache / cPanel / Shared Linux Hosting SPA routing
+  zip.file(
+    '.htaccess',
+    `RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule . /index.html [L]
+`
+  );
+
+  // Nginx / Linux VPS starter block
+  zip.file(
+    'nginx.conf.example',
+    `server {
+  listen 80;
+  server_name ${slug}.${domainCfg.publishDomain};
+  root /var/www/${slug};
+  index index.html;
+
+  location / {
+    try_files $uri $uri/ /index.html;
+  }
+}
+`
+  );
+
+  // Optional PHP contact endpoint for PHP-enabled servers
   zip.file(
     'api/contact.php',
     `<?php
@@ -270,41 +318,35 @@ if ($name === '' || $email === '' || $message === '') {
 echo json_encode([
   'ok' => true,
   'receivedAt' => gmdate('c'),
-  'message' => 'Submitted cleanly via Selvix cPanel PHP handler.'
+  'message' => 'Submitted cleanly.'
 ]);
 `
   );
 
   zip.file(
-    '.htaccess',
-    `RewriteEngine On
-RewriteCond %{REQUEST_FILENAME} !-f
-RewriteCond %{REQUEST_FILENAME} !-d
-RewriteRule . /index.html [L]
-`
-  );
-
-  zip.file(
-    'README_CPANEL.txt',
-    `SELVIX AI STUDIO — Clean cPanel Hosting Export
-Project: ${project.name}
-Subdomain Target: ${slug}.${domainCfg.publishDomain}
-
-HOW TO DEPLOY ON CPANEL (ZERO NODE.JS NEEDED):
-1. Log in to cPanel -> File Manager.
-2. Open public_html/ (or your wildcard subdomain folder for ${slug}.${domainCfg.publishDomain}).
-3. Upload this ZIP and click "Extract".
-4. Your site opens immediately in any browser! PHP endpoints live in /api/contact.php.
-`
+    'README.md',
+    [
+      `# ${project.name} — Universal Web Bundle`,
+      '',
+      'Built with **Selvix AI Studio** (zero vendor lock-in). This archive is ready to upload anywhere:',
+      '',
+      '- **Static Hosts (Netlify / Cloudflare Pages / Vercel / GitHub Pages / AWS S3)**: Upload this folder or extract and deploy directly (_redirects, vercel.json, and 404.html are pre-included).',
+      `- **Linux VPS / Nginx / Apache / Shared Hosting**: Extract into your web root (/var/www/${slug} or public_html/) — .htaccess and nginx.conf.example are included.`,
+      '- **PHP Contact Form**: Optional /api/contact.php endpoint works automatically on PHP-enabled servers.',
+      '',
+    ].join('\n')
   );
 
   const blob = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${slug}-cpanel-ready.zip`;
+  link.download = `${slug}-universal-web.zip`;
   document.body.appendChild(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/** @deprecated Use exportUniversalWebBundle */
+export const exportProjectForCPanel = exportUniversalWebBundle;

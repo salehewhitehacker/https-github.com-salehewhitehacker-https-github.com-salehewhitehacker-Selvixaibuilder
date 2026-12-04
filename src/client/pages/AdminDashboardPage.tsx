@@ -57,7 +57,9 @@ import type {
   AnalyticsDateRange,
   AuditLogEntry,
   DomainHealthCheckDTO,
+  GatewayCapabilityConfig,
   IntegrationConfigSummary,
+  PaymentGatewayId,
   PaymentTransactionDTO,
   PlanConfigDTO,
   PlatformRole,
@@ -67,6 +69,11 @@ import type {
   WatermarkOverride,
 } from '../../shared/types/models.ts';
 import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
+import {
+  DEFAULT_GATEWAY_RULES,
+  GATEWAY_METADATA,
+  parseSupportedCountriesList,
+} from '../../shared/config/paymentConfig.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { SelvixWatermarkBadge } from '../components/SelvixWatermarkBadge.tsx';
 import {
@@ -111,6 +118,7 @@ import {
   updateAdminUserCredits,
   updateAdminUserRole,
   updateAdminUserStatus,
+  updateAdminUserTemplatesAccess,
   updateAdminUserWatermark,
   verifyTwoFactor,
 } from '../services/adminApi.ts';
@@ -304,18 +312,57 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   // Payment Gateways, Hidden Deploy Engines & Transactions state
   const [integrations, setIntegrations] = useState<IntegrationConfigSummary | null>(null);
-  const [intForm, setIntForm] = useState({
-    azampayEnabled: true,
+  const [intForm, setIntForm] = useState<{
+    azampayEnabled: boolean;
+    azampayKey: string;
+    selcomEnabled: boolean;
+    selcomKey: string;
+    flutterwaveEnabled: boolean;
+    flutterwaveKey: string;
+    stripeEnabled: boolean;
+    stripeKey: string;
+    paypalEnabled: boolean;
+    paypalKey: string;
+    whatsappMerchantPhone: string;
+    whatsappEnabled: boolean;
+    gatewayRules: Record<PaymentGatewayId, GatewayCapabilityConfig>;
+    vpsHostingEnabled: boolean;
+    vpsHost: string;
+    vpsAgentUrl: string;
+    vpsAgentSecret: string;
+    vpsDockerImage: string;
+    cloudflareToken: string;
+    cloudflareZoneId: string;
+    hostingBaseDomain: string;
+    githubOauthSecret: string;
+    supabaseOauthSecret: string;
+    cpanelHost: string;
+    cpanelUsername: string;
+    cpanelToken: string;
+    resendKey: string;
+    supportEmail: string;
+    primaryDomain: string;
+    wildcardDomain: string;
+  }>({
+    azampayEnabled: false,
     azampayKey: '',
     selcomEnabled: false,
     selcomKey: '',
     flutterwaveEnabled: false,
     flutterwaveKey: '',
-    stripeEnabled: true,
+    stripeEnabled: false,
     stripeKey: '',
     paypalEnabled: false,
     paypalKey: '',
     whatsappMerchantPhone: '+255755000000',
+    whatsappEnabled: false,
+    gatewayRules: {
+      azampay: { ...DEFAULT_GATEWAY_RULES.azampay, supportedCountries: [...DEFAULT_GATEWAY_RULES.azampay.supportedCountries] },
+      selcom: { ...DEFAULT_GATEWAY_RULES.selcom, supportedCountries: [...DEFAULT_GATEWAY_RULES.selcom.supportedCountries] },
+      flutterwave: { ...DEFAULT_GATEWAY_RULES.flutterwave, supportedCountries: [...DEFAULT_GATEWAY_RULES.flutterwave.supportedCountries] },
+      stripe: { ...DEFAULT_GATEWAY_RULES.stripe, supportedCountries: [...DEFAULT_GATEWAY_RULES.stripe.supportedCountries] },
+      paypal: { ...DEFAULT_GATEWAY_RULES.paypal, supportedCountries: [...DEFAULT_GATEWAY_RULES.paypal.supportedCountries] },
+    },
     vpsHostingEnabled: false,
     vpsHost: '',
     vpsAgentUrl: '',
@@ -452,6 +499,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           stripeEnabled: intCfg.stripeEnabled,
           paypalEnabled: intCfg.paypalEnabled,
           whatsappMerchantPhone: intCfg.whatsappMerchantPhone || '+255755000000',
+          whatsappEnabled: Boolean(intCfg.whatsappEnabled),
+          gatewayRules: intCfg.gatewayRules
+            ? {
+                azampay: { ...intCfg.gatewayRules.azampay, supportedCountries: [...(intCfg.gatewayRules.azampay?.supportedCountries ?? ['TZ'])] },
+                selcom: { ...intCfg.gatewayRules.selcom, supportedCountries: [...(intCfg.gatewayRules.selcom?.supportedCountries ?? ['TZ'])] },
+                flutterwave: { ...intCfg.gatewayRules.flutterwave, supportedCountries: [...(intCfg.gatewayRules.flutterwave?.supportedCountries ?? ['TZ', 'KE', 'UG'])] },
+                stripe: { ...intCfg.gatewayRules.stripe, supportedCountries: [...(intCfg.gatewayRules.stripe?.supportedCountries ?? ['*'])] },
+                paypal: { ...intCfg.gatewayRules.paypal, supportedCountries: [...(intCfg.gatewayRules.paypal?.supportedCountries ?? ['*'])] },
+              }
+            : prev.gatewayRules,
           vpsHostingEnabled: Boolean(intCfg.vpsHostingEnabled),
           vpsHost: intCfg.vpsHost || '',
           vpsAgentUrl: intCfg.vpsAgentUrl || '',
@@ -545,6 +602,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       await loadAllAdminData();
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Failed to update status.');
+    }
+  };
+
+  const handleTemplatesAccessToggle = async (uid: string, currentEnabled: boolean) => {
+    const next = !currentEnabled;
+    try {
+      await updateAdminUserTemplatesAccess(token, uid, next);
+      setUsersList((prev) =>
+        prev.map((u) => (u.uid === uid ? { ...u, templatesEnabled: next } : u))
+      );
+      notify('ok', `Templates access ${next ? 'enabled' : 'disabled'} for user.`);
+      onCatalogUpdated();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to update user template access.');
     }
   };
 
@@ -821,6 +892,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const updateGatewayRule = (
+    gatewayId: PaymentGatewayId,
+    patch: Partial<GatewayCapabilityConfig>
+  ) => {
+    setIntForm((prev) => ({
+      ...prev,
+      gatewayRules: {
+        ...prev.gatewayRules,
+        [gatewayId]: {
+          ...prev.gatewayRules[gatewayId],
+          ...patch,
+        },
+      },
+    }));
+  };
+
   const buildIntegrationsPayload = (): Record<string, unknown> => {
     const payload: Record<string, unknown> = {
       azampayEnabled: intForm.azampayEnabled,
@@ -829,6 +916,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       stripeEnabled: intForm.stripeEnabled,
       paypalEnabled: intForm.paypalEnabled,
       whatsappMerchantPhone: intForm.whatsappMerchantPhone.trim(),
+      whatsappEnabled: intForm.whatsappEnabled,
+      gatewayRules: {
+        azampay: { ...intForm.gatewayRules.azampay, enabled: intForm.azampayEnabled },
+        selcom: { ...intForm.gatewayRules.selcom, enabled: intForm.selcomEnabled },
+        flutterwave: { ...intForm.gatewayRules.flutterwave, enabled: intForm.flutterwaveEnabled },
+        stripe: { ...intForm.gatewayRules.stripe, enabled: intForm.stripeEnabled },
+        paypal: { ...intForm.gatewayRules.paypal, enabled: intForm.paypalEnabled },
+      },
       vpsHostingEnabled: intForm.vpsHostingEnabled,
       vpsHost: intForm.vpsHost.trim(),
       vpsAgentUrl: intForm.vpsAgentUrl.trim(),
@@ -2069,6 +2164,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <th className="py-3 px-4 font-semibold">User &amp; Email</th>
                             <th className="py-3 px-4 font-semibold">Role</th>
                             <th className="py-3 px-4 font-semibold">Plan</th>
+                            <th className="py-3 px-4 font-semibold">Templates</th>
                             <th className="py-3 px-4 font-semibold">Watermark</th>
                             <th className="py-3 px-4 font-semibold text-right">AI Credits</th>
                             <th className="py-3 px-4 font-semibold">Credit Controls</th>
@@ -2125,6 +2221,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                       </option>
                                     ))}
                                   </select>
+                                </td>
+
+                                <td className="py-3 px-4">
+                                  <button
+                                    type="button"
+                                    disabled={!canEditCatalog}
+                                    onClick={() =>
+                                      handleTemplatesAccessToggle(u.uid, Boolean(u.templatesEnabled))
+                                    }
+                                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                                      u.templatesEnabled
+                                        ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300'
+                                        : 'border-slate-200 dark:border-white/15 bg-slate-100 dark:bg-[#060B16] text-slate-600 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    {u.templatesEnabled ? 'Enabled' : 'Disabled'}
+                                  </button>
                                 </td>
 
                                 <td className="py-3 px-4">
@@ -2209,7 +2322,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                               {creditEditorUid === u.uid && (
                                 <tr className="bg-slate-50/90 dark:bg-[#070B14]">
-                                  <td colSpan={7} className="px-4 py-3">
+                                  <td colSpan={8} className="px-4 py-3">
                                     <div className="flex flex-wrap items-center gap-3">
                                       <Coins className="w-4 h-4 text-orange-500 shrink-0" />
                                       <span className="text-xs font-semibold">
@@ -2592,7 +2705,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         Selvix AI Watermark Control
                       </h1>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Dhibiti badge ya <span className="font-semibold text-sky-500">Edit with Selvix AI</span> — haifutiki kwa mtumiaji au AI hadi alipie Pro ($25/mo)+, au uzime wewe hapa kwa mtu mmoja, project moja, au watu wote.
+                        Dhibiti badge ya <span className="font-semibold text-sky-500">Built with Selvix AI (favicon + badge)</span> — hutokea baada ya mtumiaji kutengeneza website/web app, na haifutiki hadi alipie Pro ($25/mo)+ au uzime wewe hapa kwa mtu mmoja, project moja, au watu wote.
                       </p>
                     </div>
 
@@ -4015,12 +4128,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           placeholder: 'Paste PayPal Secret',
                         },
                       ].map((gw) => {
+                        const gwId = gw.key as PaymentGatewayId;
+                        const gwRule = intForm.gatewayRules[gwId];
                         const testState = gw.testId ? providerTestResults[`int:${gw.testId}`] : undefined;
                         const isTesting = gw.testId ? testingProviderKey === `int:${gw.testId}` : false;
                         return (
                           <div
                             key={gw.key}
-                            className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2"
+                            className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5"
                           >
                             <label className="flex items-center justify-between text-xs font-bold">
                               <span>{gw.title}</span>
@@ -4046,6 +4161,52 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               placeholder={gw.hasKey ? `Saved: ${gw.masked}` : gw.placeholder}
                               className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                             />
+                            <div className="space-y-1.5 pt-1 border-t border-slate-200/70 dark:border-white/10">
+                              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                Supported Countries (ISO codes, e.g. TZ, KE, UG or * for Global)
+                              </label>
+                              <input
+                                type="text"
+                                disabled={!isSuperAdmin}
+                                value={gwRule.supportedCountries.join(', ')}
+                                onChange={(e) =>
+                                  updateGatewayRule(gwId, {
+                                    supportedCountries: parseSupportedCountriesList(
+                                      e.target.value,
+                                      DEFAULT_GATEWAY_RULES[gwId].supportedCountries
+                                    ),
+                                  })
+                                }
+                                placeholder={DEFAULT_GATEWAY_RULES[gwId].supportedCountries.join(', ')}
+                                className="w-full px-2.5 py-1 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                              />
+                              <div className="flex items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    disabled={!isSuperAdmin}
+                                    checked={gwRule.supportsMobileMoney}
+                                    onChange={(e) =>
+                                      updateGatewayRule(gwId, { supportsMobileMoney: e.target.checked })
+                                    }
+                                    className="accent-orange-500"
+                                  />
+                                  <span>Mobile Money</span>
+                                </label>
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    disabled={!isSuperAdmin}
+                                    checked={gwRule.supportsCard}
+                                    onChange={(e) =>
+                                      updateGatewayRule(gwId, { supportsCard: e.target.checked })
+                                    }
+                                    className="accent-[#0B57D0]"
+                                  />
+                                  <span>Card</span>
+                                </label>
+                              </div>
+                            </div>
                             <div className="flex flex-wrap items-center gap-2 pt-0.5">
                               {gw.testId && canEditCatalog && (
                                 <button
@@ -4077,11 +4238,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         );
                       })}
 
-                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                        <label className="block text-xs font-bold">
-                          WhatsApp Merchant Phone (Agiza Order)
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5">
+                        <label className="flex items-center justify-between text-xs font-bold">
+                          <span>WhatsApp Manual Checkout</span>
+                          <input
+                            type="checkbox"
+                            disabled={!isSuperAdmin}
+                            checked={intForm.whatsappEnabled}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, whatsappEnabled: e.target.checked }))
+                            }
+                            className="accent-emerald-600"
+                          />
                         </label>
-                        <div className="text-[10px] text-slate-400">Used for Tanzania manual/WhatsApp checkout orders</div>
+                        <div className="text-[10px] text-slate-400">
+                          When enabled with a valid merchant phone, customers see the WhatsApp Order option in Checkout.
+                        </div>
                         <input
                           type="text"
                           disabled={!isSuperAdmin}
@@ -4869,149 +5041,154 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-6"
                   >
                     <div>
-                      <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-3">
-                        East Africa &amp; Global Payment Gateways
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-1">
+                        Country-Aware Payment Gateways
                       </h2>
+                      <p className="text-[11px] text-slate-500 mb-3">
+                        Checkout shows ONLY gateways that are enabled, have an API key stored, and match the customer&apos;s detected or selected country.
+                      </p>
                       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        {(
+                          [
+                            {
+                              id: 'azampay' as PaymentGatewayId,
+                              enabled: intForm.azampayEnabled,
+                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, azampayEnabled: v })),
+                              keyVal: intForm.azampayKey,
+                              onKeyChange: (v: string) => setIntForm((f) => ({ ...f, azampayKey: v })),
+                              hasKey: Boolean(integrations?.hasAzampayKey),
+                              maskedKey: integrations?.maskedAzampayKey || '',
+                              placeholder: 'Paste AzamPay API Key / Token',
+                            },
+                            {
+                              id: 'selcom' as PaymentGatewayId,
+                              enabled: intForm.selcomEnabled,
+                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, selcomEnabled: v })),
+                              keyVal: intForm.selcomKey,
+                              onKeyChange: (v: string) => setIntForm((f) => ({ ...f, selcomKey: v })),
+                              hasKey: Boolean(integrations?.hasSelcomKey),
+                              maskedKey: integrations?.maskedSelcomKey || '',
+                              placeholder: 'Paste Selcom API Secret',
+                            },
+                            {
+                              id: 'flutterwave' as PaymentGatewayId,
+                              enabled: intForm.flutterwaveEnabled,
+                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, flutterwaveEnabled: v })),
+                              keyVal: intForm.flutterwaveKey,
+                              onKeyChange: (v: string) => setIntForm((f) => ({ ...f, flutterwaveKey: v })),
+                              hasKey: Boolean(integrations?.hasFlutterwaveKey),
+                              maskedKey: integrations?.maskedFlutterwaveKey || '',
+                              placeholder: 'FLWSECK-...',
+                            },
+                            {
+                              id: 'stripe' as PaymentGatewayId,
+                              enabled: intForm.stripeEnabled,
+                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, stripeEnabled: v })),
+                              keyVal: intForm.stripeKey,
+                              onKeyChange: (v: string) => setIntForm((f) => ({ ...f, stripeKey: v })),
+                              hasKey: Boolean(integrations?.hasStripeKey),
+                              maskedKey: integrations?.maskedStripeKey || '',
+                              placeholder: 'sk_live_...',
+                            },
+                            {
+                              id: 'paypal' as PaymentGatewayId,
+                              enabled: intForm.paypalEnabled,
+                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, paypalEnabled: v })),
+                              keyVal: intForm.paypalKey,
+                              onKeyChange: (v: string) => setIntForm((f) => ({ ...f, paypalKey: v })),
+                              hasKey: Boolean(integrations?.hasPaypalKey),
+                              maskedKey: integrations?.maskedPaypalKey || '',
+                              placeholder: 'Paste PayPal Client Secret',
+                            },
+                          ]
+                        ).map((gw) => {
+                          const meta = GATEWAY_METADATA[gw.id];
+                          const rule = intForm.gatewayRules[gw.id];
+                          return (
+                            <div
+                              key={gw.id}
+                              className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5"
+                            >
+                              <label className="flex items-center justify-between text-xs font-bold">
+                                <span>{meta.label}</span>
+                                <input
+                                  type="checkbox"
+                                  checked={gw.enabled}
+                                  onChange={(e) => gw.onToggle(e.target.checked)}
+                                  className="accent-orange-500"
+                                />
+                              </label>
+                              <p className="text-[10px] text-slate-400">{meta.description}</p>
+                              <input
+                                type="password"
+                                value={gw.keyVal}
+                                onChange={(e) => gw.onKeyChange(e.target.value)}
+                                placeholder={gw.hasKey ? `Saved: ${gw.maskedKey}` : gw.placeholder}
+                                className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                              />
+                              <div className="space-y-1.5 pt-1 border-t border-slate-200/70 dark:border-white/10">
+                                <label className="block text-[10px] font-semibold text-slate-500">
+                                  Supported Countries (ISO e.g. TZ, KE, UG or * for All)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={rule.supportedCountries.join(', ')}
+                                  onChange={(e) =>
+                                    updateGatewayRule(gw.id, {
+                                      supportedCountries: parseSupportedCountriesList(
+                                        e.target.value,
+                                        DEFAULT_GATEWAY_RULES[gw.id].supportedCountries
+                                      ),
+                                    })
+                                  }
+                                  className="w-full px-2.5 py-1 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                                />
+                                <div className="flex items-center gap-3 text-[11px]">
+                                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={rule.supportsMobileMoney}
+                                      onChange={(e) =>
+                                        updateGatewayRule(gw.id, {
+                                          supportsMobileMoney: e.target.checked,
+                                        })
+                                      }
+                                      className="accent-orange-500"
+                                    />
+                                    <span>Mobile Money</span>
+                                  </label>
+                                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={rule.supportsCard}
+                                      onChange={(e) =>
+                                        updateGatewayRule(gw.id, { supportsCard: e.target.checked })
+                                      }
+                                      className="accent-[#0B57D0]"
+                                    />
+                                    <span>Card</span>
+                                  </label>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5">
                           <label className="flex items-center justify-between text-xs font-bold">
-                            <span>AzamPay (M-Pesa / Mixx / Airtel)</span>
+                            <span>WhatsApp Manual Checkout</span>
                             <input
                               type="checkbox"
-                              checked={intForm.azampayEnabled}
+                              checked={intForm.whatsappEnabled}
                               onChange={(e) =>
-                                setIntForm((f) => ({ ...f, azampayEnabled: e.target.checked }))
+                                setIntForm((f) => ({ ...f, whatsappEnabled: e.target.checked }))
                               }
-                              className="accent-orange-500"
+                              className="accent-emerald-600"
                             />
                           </label>
-                          <input
-                            type="password"
-                            value={intForm.azampayKey}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, azampayKey: e.target.value }))
-                            }
-                            placeholder={
-                              integrations?.hasAzampayKey
-                                ? `Saved: ${integrations.maskedAzampayKey}`
-                                : 'Paste AzamPay API Key / Token'
-                            }
-                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                          />
-                        </div>
-
-                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="flex items-center justify-between text-xs font-bold">
-                            <span>Selcom Pay (Tanzania)</span>
-                            <input
-                              type="checkbox"
-                              checked={intForm.selcomEnabled}
-                              onChange={(e) =>
-                                setIntForm((f) => ({ ...f, selcomEnabled: e.target.checked }))
-                              }
-                              className="accent-orange-500"
-                            />
-                          </label>
-                          <input
-                            type="password"
-                            value={intForm.selcomKey}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, selcomKey: e.target.value }))
-                            }
-                            placeholder={
-                              integrations?.hasSelcomKey
-                                ? `Saved: ${integrations.maskedSelcomKey}`
-                                : 'Paste Selcom API Secret'
-                            }
-                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                          />
-                        </div>
-
-                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="flex items-center justify-between text-xs font-bold">
-                            <span>Flutterwave (East Africa)</span>
-                            <input
-                              type="checkbox"
-                              checked={intForm.flutterwaveEnabled}
-                              onChange={(e) =>
-                                setIntForm((f) => ({ ...f, flutterwaveEnabled: e.target.checked }))
-                              }
-                              className="accent-orange-500"
-                            />
-                          </label>
-                          <input
-                            type="password"
-                            value={intForm.flutterwaveKey}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, flutterwaveKey: e.target.value }))
-                            }
-                            placeholder={
-                              integrations?.hasFlutterwaveKey
-                                ? `Saved: ${integrations.maskedFlutterwaveKey}`
-                                : 'FLWSECK-...'
-                            }
-                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                          />
-                        </div>
-
-                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="flex items-center justify-between text-xs font-bold">
-                            <span>Stripe (Visa / Mastercard)</span>
-                            <input
-                              type="checkbox"
-                              checked={intForm.stripeEnabled}
-                              onChange={(e) =>
-                                setIntForm((f) => ({ ...f, stripeEnabled: e.target.checked }))
-                              }
-                              className="accent-[#0B57D0]"
-                            />
-                          </label>
-                          <input
-                            type="password"
-                            value={intForm.stripeKey}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, stripeKey: e.target.value }))
-                            }
-                            placeholder={
-                              integrations?.hasStripeKey
-                                ? `Saved: ${integrations.maskedStripeKey}`
-                                : 'sk_live_...'
-                            }
-                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                          />
-                        </div>
-
-                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="flex items-center justify-between text-xs font-bold">
-                            <span>PayPal (International)</span>
-                            <input
-                              type="checkbox"
-                              checked={intForm.paypalEnabled}
-                              onChange={(e) =>
-                                setIntForm((f) => ({ ...f, paypalEnabled: e.target.checked }))
-                              }
-                              className="accent-[#0B57D0]"
-                            />
-                          </label>
-                          <input
-                            type="password"
-                            value={intForm.paypalKey}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, paypalKey: e.target.value }))
-                            }
-                            placeholder={
-                              integrations?.hasPaypalKey
-                                ? `Saved: ${integrations.maskedPaypalKey}`
-                                : 'Paste PayPal Client Secret'
-                            }
-                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                          />
-                        </div>
-
-                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="block text-xs font-bold">
-                            WhatsApp Merchant Phone (Agiza Order)
-                          </label>
+                          <p className="text-[10px] text-slate-400">
+                            Enable to allow customers to create pending WhatsApp orders sent to this phone number.
+                          </p>
                           <input
                             type="text"
                             value={intForm.whatsappMerchantPhone}
@@ -5030,10 +5207,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                     <div className="pt-4 border-t border-slate-100 dark:border-white/10">
                       <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-1">
-                        OAuth, Email &amp; Optional cPanel Secrets
+                        OAuth &amp; Email Secrets
                       </h2>
                       <p className="text-[11px] text-slate-500 mb-3">
-                        Used server-side only for OAuth integrations, platform emails, or optional cPanel ZIP publishing. No VPS or Cloudflare secrets are required in preview mode.
+                        Used server-side only for OAuth integrations and platform emails. Universal Web Bundle (.zip) exports require no VPS or Cloudflare secrets.
                       </p>
                       <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
 

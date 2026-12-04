@@ -36,14 +36,17 @@ import type {
   UserProfile,
   WatermarkEntitlementDTO,
 } from '../../shared/types/models.ts';
-import { isPaidNoWatermarkTier } from '../../shared/watermark/selvixBadge.ts';
+import {
+  hasBuiltWebsiteProject,
+  isPaidNoWatermarkTier,
+} from '../../shared/watermark/selvixBadge.ts';
 import { getClientDomainConfig } from '../services/domainRuntime.ts';
 import { serializeAttachmentsForHistory } from '../hooks/useAttachments.ts';
 import type { ThemeMode } from '../hooks/useTheme.ts';
 import type { WorkspaceSettings } from '../services/projectStorage.ts';
 import { generateProjectWithAI } from '../services/apiClient.ts';
 import { fetchWatermarkEntitlements } from '../services/platformApi.ts';
-import { exportProjectAsZip, exportProjectForCPanel } from '../services/zipExporter.ts';
+import { exportProjectAsZip, exportUniversalWebBundle } from '../services/zipExporter.ts';
 import { AIChatPanel } from '../features/chat/AIChatPanel.tsx';
 import { CodeEditorPanel } from '../features/editor/CodeEditorPanel.tsx';
 import { LivePreviewPanel } from '../features/preview/LivePreviewPanel.tsx';
@@ -394,6 +397,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   const showWatermark = serverEntitlements
     ? serverEntitlements.showWatermark
     : !isPaidNoWatermarkTier(userProfile.planTier);
+  const hasBuiltWebsite = hasBuiltWebsiteProject(project);
+  const showBuiltPreviewWatermark =
+    showWatermark && hasBuiltWebsite && !(isGenerating && !hasBuiltWebsite);
 
   const canUndo = project.versions.length > 1;
 
@@ -537,7 +543,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               type="button"
               onClick={() => setZipMenuOpen((v) => !v)}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-              title="Clean ZIP Export (cPanel HTML/PHP or Vite + React)"
+              title="Clean ZIP Export (Universal Web Bundle or Vite + React)"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden xl:inline">Export ZIP</span>
@@ -551,9 +557,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                   onClick={async () => {
                     setZipMenuOpen(false);
                     try {
-                      await exportProjectForCPanel(project, showWatermark);
+                      await exportUniversalWebBundle(project, showWatermark);
                     } catch (err) {
-                      setAiError(err instanceof Error ? err.message : 'cPanel ZIP export failed.');
+                      setAiError(err instanceof Error ? err.message : 'Universal ZIP export failed.');
                     }
                   }}
                   className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors flex items-start gap-2.5"
@@ -561,10 +567,10 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                   <Server className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" />
                   <div>
                     <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      cPanel Ready (HTML5 + PHP)
+                      Universal Web Bundle (.zip)
                     </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Zero Node.js · Upload &amp; extract directly on *.{domainConfig?.publishDomain || getClientDomainConfig().publishDomain}
+                      Ready for any host — Netlify, Vercel, VPS, Apache, Nginx &amp; PHP
                     </div>
                   </div>
                 </button>
@@ -783,7 +789,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               files={project.files}
               autoRefresh={settings.autoRefreshPreview}
               isFullscreen={previewFullscreen}
-              showWatermark={showWatermark}
+              showWatermark={showBuiltPreviewWatermark}
               clickToEditActive={clickToEditActive}
               onToggleClickToEdit={() => setClickToEditActive((v) => !v)}
               onSelectElement={(el) => {
@@ -850,9 +856,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         onExportZip={() => exportProjectAsZip(project, showWatermark)}
         onExportCPanelZip={async () => {
           try {
-            await exportProjectForCPanel(project, showWatermark);
+            await exportUniversalWebBundle(project, showWatermark);
           } catch (err) {
-            setAiError(err instanceof Error ? err.message : 'cPanel ZIP export failed.');
+            setAiError(err instanceof Error ? err.message : 'Universal ZIP export failed.');
           }
         }}
         onClose={() => setDeployOpen(false)}
