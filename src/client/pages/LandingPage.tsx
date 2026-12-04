@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   ArrowUp,
@@ -123,6 +124,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const pricingRef = useRef<HTMLElement>(null);
   const securityRef = useRef<HTMLElement>(null);
   const storiesRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (heroPrompt.length > 0 || heroFocused) return;
@@ -316,211 +331,270 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Get started
             </button>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.92 }}
               onClick={() => setMenuOpen(true)}
               className="w-9 h-9 rounded-full border border-slate-300/90 dark:border-white/15 bg-white/90 dark:bg-white/[0.06] text-slate-800 dark:text-white flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/[0.12] transition-colors shrink-0 cursor-pointer"
               aria-label="Open menu"
+              aria-expanded={menuOpen}
             >
               <Menu className="w-4 h-4" />
-            </button>
+            </motion.button>
           </div>
         </div>
       </header>
 
-      {/* Full-Screen / Drawer Navigation Menu Overlay (Matching Reference Image 2) */}
-      {menuOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-[#FAF9F6] dark:bg-[#05070D] flex flex-col justify-between animate-in fade-in duration-150"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Navigation menu"
-        >
-          {/* Top Bar Inside Menu */}
-          <div className="h-16 px-4 sm:px-8 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-4 shrink-0">
-            <div className="flex items-center gap-2.5">
-              <BrandLogo size={28} />
-              <span className="font-display text-base font-bold tracking-tight text-slate-950 dark:text-white">
-                Selvix AI Studio
-              </span>
+      {/* Full-Screen / Drawer Navigation Menu Overlay with Smooth Open & Staggered Items */}
+      <AnimatePresence>
+        {menuOpen && (
+          <motion.div
+            key="selvix-landing-menu"
+            initial={{ opacity: 0, y: -18, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -14, scale: 0.99 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed inset-0 z-50 bg-[#FAF9F6] dark:bg-[#05070D] flex flex-col justify-between origin-top"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+          >
+            {/* Top Bar Inside Menu */}
+            <div className="h-16 px-4 sm:px-8 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-4 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <BrandLogo size={28} />
+                <span className="font-display text-base font-bold tracking-tight text-slate-950 dark:text-white">
+                  Selvix AI Studio
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenAuth('signup');
+                  }}
+                  className="px-4 py-2 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
+                >
+                  Get started
+                </button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.9 }}
+                  initial={{ rotate: -45, opacity: 0 }}
+                  animate={{ rotate: 0, opacity: 1 }}
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  onClick={() => setMenuOpen(false)}
+                  className="w-9 h-9 rounded-full border border-slate-300 dark:border-white/15 bg-white dark:bg-white/[0.06] text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
+                  aria-label="Close menu"
+                >
+                  <X className="w-4 h-4" />
+                </motion.button>
+              </div>
             </div>
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenAuth('signup');
-                }}
-                className="px-4 py-2 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
-              >
-                Get started
-              </button>
-              <button
-                type="button"
-                onClick={() => setMenuOpen(false)}
-                className="w-9 h-9 rounded-full border border-slate-300 dark:border-white/15 bg-white dark:bg-white/[0.06] text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
-                aria-label="Close menu"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
 
-          {/* Menu Items List */}
-          <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 max-w-3xl w-full mx-auto divide-y divide-slate-200/80 dark:divide-white/10">
-            {/* Solutions Expandable */}
-            <div className="py-3.5">
-              <button
-                type="button"
-                onClick={() =>
-                  setExpandedMenuGroup((prev) => (prev === 'solutions' ? null : 'solutions'))
-                }
-                className="w-full flex items-center justify-between py-1 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+            {/* Menu Items List */}
+            <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 max-w-3xl w-full mx-auto divide-y divide-slate-200/80 dark:divide-white/10">
+              {/* Solutions Expandable */}
+              <motion.div
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.04, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                className="py-3.5"
               >
-                <span>Solutions</span>
-                {expandedMenuGroup === 'solutions' ? (
-                  <ChevronDown className="w-4 h-4 text-slate-500" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-slate-500" />
-                )}
-              </button>
-              {expandedMenuGroup === 'solutions' && (
-                <div className="mt-2.5 pl-3 space-y-2 border-l border-slate-200 dark:border-white/10">
-                  {[
-                    {
-                      label: 'Online Stores & M-Pesa Checkout',
-                      prompt: 'Build an e-commerce store with product catalog, cart, and M-Pesa checkout',
-                    },
-                    {
-                      label: 'SaaS Dashboards & Internal Tools',
-                      prompt: 'Create a SaaS operations dashboard with role-based access and analytics',
-                    },
-                    {
-                      label: 'Corporate & Agency Websites',
-                      prompt: 'Create a modern consulting and corporate services website',
-                    },
-                    {
-                      label: 'School & Clinic Portals',
-                      prompt: 'Build a clinic & student portal with schedules and fee receipts',
-                    },
-                  ].map((item) => (
-                    <button
-                      key={item.label}
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onStartWithPrompt(item.prompt, 'build');
-                      }}
-                      className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] dark:hover:text-[#60A5FA] cursor-pointer"
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedMenuGroup((prev) => (prev === 'solutions' ? null : 'solutions'))
+                  }
+                  className="w-full flex items-center justify-between py-1 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+                >
+                  <span>Solutions</span>
+                  <ChevronRight
+                    className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${
+                      expandedMenuGroup === 'solutions' ? 'rotate-90' : ''
+                    }`}
+                  />
+                </button>
+                <AnimatePresence initial={false}>
+                  {expandedMenuGroup === 'solutions' && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                      className="overflow-hidden"
                     >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+                      <div className="mt-2.5 pl-3 space-y-2 border-l border-slate-200 dark:border-white/10">
+                        {[
+                          {
+                            label: 'Online Stores & M-Pesa Checkout',
+                            prompt:
+                              'Build an e-commerce store with product catalog, cart, and M-Pesa checkout',
+                          },
+                          {
+                            label: 'SaaS Dashboards & Internal Tools',
+                            prompt:
+                              'Create a SaaS operations dashboard with role-based access and analytics',
+                          },
+                          {
+                            label: 'Corporate & Agency Websites',
+                            prompt: 'Create a modern consulting and corporate services website',
+                          },
+                          {
+                            label: 'School & Clinic Portals',
+                            prompt: 'Build a clinic & student portal with schedules and fee receipts',
+                          },
+                        ].map((item) => (
+                          <button
+                            key={item.label}
+                            type="button"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              onStartWithPrompt(item.prompt, 'build');
+                            }}
+                            className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+
+              {/* Resources Expandable */}
+              <motion.div
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.08, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                className="py-3.5"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedMenuGroup((prev) => (prev === 'resources' ? null : 'resources'))
+                  }
+                  className="w-full flex items-center justify-between py-1 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+                >
+                  <span>Resources</span>
+                  <ChevronRight
+                    className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${
+                      expandedMenuGroup === 'resources' ? 'rotate-90' : ''
+                    }`}
+                  />
+                </button>
+                <AnimatePresence initial={false}>
+                  {expandedMenuGroup === 'resources' && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-2.5 pl-3 space-y-2 border-l border-slate-200 dark:border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            setTemplatesModalOpen(true);
+                          }}
+                          className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] transition-colors cursor-pointer"
+                        >
+                          Starter Templates Gallery
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => scrollToSection(capabilitiesRef)}
+                          className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] transition-colors cursor-pointer"
+                        >
+                          Native Hosting &amp; Custom Domains
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => scrollToSection(solutionsRef)}
+                          className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] transition-colors cursor-pointer"
+                        >
+                          Multi-Agent Builder Architecture
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.12, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => scrollToSection(storiesRef)}
+                className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+              >
+                <span>Community</span>
+                <ChevronRight className="w-4 h-4 text-slate-400" />
+              </motion.button>
+
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.16, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => scrollToSection(pricingRef)}
+                className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+              >
+                <span>Pricing</span>
+                <ChevronRight className="w-4 h-4 text-slate-400" />
+              </motion.button>
+
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.2, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => scrollToSection(securityRef)}
+                className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+              >
+                <span>Security</span>
+                <ChevronRight className="w-4 h-4 text-slate-400" />
+              </motion.button>
             </div>
 
-            {/* Resources Expandable */}
-            <div className="py-3.5">
-              <button
-                type="button"
-                onClick={() =>
-                  setExpandedMenuGroup((prev) => (prev === 'resources' ? null : 'resources'))
-                }
-                className="w-full flex items-center justify-between py-1 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
-              >
-                <span>Resources</span>
-                {expandedMenuGroup === 'resources' ? (
-                  <ChevronDown className="w-4 h-4 text-slate-500" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-slate-500" />
-                )}
-              </button>
-              {expandedMenuGroup === 'resources' && (
-                <div className="mt-2.5 pl-3 space-y-2 border-l border-slate-200 dark:border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setTemplatesModalOpen(true);
-                    }}
-                    className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] cursor-pointer"
-                  >
-                    Starter Templates Gallery
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection(capabilitiesRef)}
-                    className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] cursor-pointer"
-                  >
-                    Native Hosting &amp; Custom Domains
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection(solutionsRef)}
-                    className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] cursor-pointer"
-                  >
-                    Multi-Agent Builder Architecture
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => scrollToSection(storiesRef)}
-              className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+            {/* Bottom Dual CTA Footer */}
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.14, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+              className="p-4 sm:px-8 border-t border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-[#070B14] shrink-0"
             >
-              <span>Community</span>
-              <ChevronRight className="w-4 h-4 text-slate-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => scrollToSection(pricingRef)}
-              className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
-            >
-              <span>Pricing</span>
-              <ChevronRight className="w-4 h-4 text-slate-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => scrollToSection(securityRef)}
-              className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
-            >
-              <span>Security</span>
-              <ChevronRight className="w-4 h-4 text-slate-400" />
-            </button>
-          </div>
-
-          {/* Bottom Dual CTA Footer */}
-          <div className="p-4 sm:px-8 border-t border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-[#070B14] shrink-0">
-            <div className="max-w-3xl mx-auto grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenAuth('login');
-                }}
-                className="h-12 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-sm font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
-              >
-                Log in
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenAuth('signup');
-                }}
-                className="h-12 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-sm font-semibold transition-colors cursor-pointer"
-              >
-                Get started
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+              <div className="max-w-3xl mx-auto grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenAuth('login');
+                  }}
+                  className="h-12 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-sm font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                >
+                  Log in
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenAuth('signup');
+                  }}
+                  className="h-12 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Get started
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 1. HERO SECTION (Matching Reference Image 1 + Elevated Selvix Gradient) */}
       <section className="relative min-h-[calc(100vh-4rem)] flex flex-col items-center justify-center px-4 sm:px-8 pt-10 pb-20 overflow-hidden">
