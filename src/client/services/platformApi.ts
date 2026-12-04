@@ -1,13 +1,40 @@
 import type {
   AnalyticsDateRange,
   AnalyticsOverviewDTO,
+  DeploymentEnvironment,
+  DeploymentFramework,
+  DeploymentInfrastructureStatusDTO,
+  DeploymentRunDTO,
   PaymentTransactionDTO,
+  ProjectBuildConfigDTO,
+  ProjectValidationSummary,
   PublicPaymentMethodsDTO,
   PublishedDeploymentDTO,
   ReferralSettingsDTO,
   ReferralSummaryDTO,
   WatermarkEntitlementDTO,
 } from '../../shared/types/models.ts';
+
+export interface DeploymentWorkspacePayload {
+  infrastructure: DeploymentInfrastructureStatusDTO;
+  config: ProjectBuildConfigDTO;
+  deployment: PublishedDeploymentDTO | null;
+  history: DeploymentRunDTO[];
+  validationPreview: ProjectValidationSummary | null;
+  blueprints: {
+    dockerfile: string;
+    dockerRunCommand: string;
+    nginxConfig: string;
+  };
+}
+
+export interface DeploymentExecutionResult {
+  ok: boolean;
+  requiresVpsSetup?: boolean;
+  message: string;
+  run: DeploymentRunDTO;
+  deployment: PublishedDeploymentDTO | null;
+}
 
 export async function fetchWorkspaceAnalytics(params: {
   ownerUid: string;
@@ -30,23 +57,138 @@ export async function fetchWorkspaceAnalytics(params: {
   return data.overview;
 }
 
-export async function publishProjectLive(payload: {
+export async function fetchDeploymentInfrastructure(): Promise<DeploymentInfrastructureStatusDTO> {
+  const res = await fetch('/api/deployments/infrastructure');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to inspect Selvix hosting status.');
+  return data.infrastructure;
+}
+
+export async function inspectDeploymentWorkspace(payload: {
   projectId: string;
   ownerUid: string;
-  slug: string;
+  name?: string;
+  slug?: string;
+  files?: Array<{ path: string; content: string }>;
+}): Promise<DeploymentWorkspacePayload> {
+  const res = await fetch(
+    `/api/deployments/workspace/${encodeURIComponent(payload.projectId)}/inspect`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load deployment dashboard.');
+  return data as DeploymentWorkspacePayload;
+}
+
+export async function updateDeploymentBuildConfig(payload: {
+  projectId: string;
+  ownerUid: string;
+  slug?: string;
+  framework?: DeploymentFramework;
+  buildCommand?: string;
+  installCommand?: string;
+  outputDirectory?: string;
+  rootDirectory?: string;
+  nodeVersion?: string;
+  customDomain?: string | null;
+  autoSslEnabled?: boolean;
+  environmentMode?: DeploymentEnvironment;
+  envVarKeys?: Array<{ key: string; isSecret: boolean }>;
+}): Promise<ProjectBuildConfigDTO> {
+  const { projectId, ...rest } = payload;
+  const res = await fetch(`/api/deployments/config/${encodeURIComponent(projectId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(rest),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update deployment configuration.');
+  return data.config;
+}
+
+export async function deployProjectNative(payload: {
+  projectId: string;
+  ownerUid: string;
+  slug?: string;
   title: string;
-  customDomain?: string;
-  deployTarget?: 'selvix_cloud' | 'external_edge';
-  files: Array<{ path: string; content: string }>;
-}): Promise<PublishedDeploymentDTO> {
+  customDomain?: string | null;
+  environment?: DeploymentEnvironment;
+  triggerType?: 'manual' | 'redeploy';
+  files?: Array<{ path: string; content: string }>;
+}): Promise<DeploymentExecutionResult> {
   const res = await fetch('/api/deployments/publish', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Failed to publish application.');
-  return data.deployment;
+  if (!res.ok) throw new Error(data.error || 'Failed to run deployment workflow.');
+  return data as DeploymentExecutionResult;
+}
+
+export async function redeployProjectNative(payload: {
+  projectId: string;
+  ownerUid: string;
+  slug?: string;
+  title: string;
+  environment?: DeploymentEnvironment;
+  files?: Array<{ path: string; content: string }>;
+}): Promise<DeploymentExecutionResult> {
+  const res = await fetch('/api/deployments/redeploy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to redeploy project.');
+  return data as DeploymentExecutionResult;
+}
+
+export async function rollbackProjectNative(payload: {
+  projectId: string;
+  ownerUid: string;
+  runId: string;
+}): Promise<{ run: DeploymentRunDTO; deployment: PublishedDeploymentDTO }> {
+  const res = await fetch('/api/deployments/rollback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to roll back deployment.');
+  return data;
+}
+
+export async function deleteProjectDeploymentNative(params: {
+  projectId: string;
+  ownerUid: string;
+  runId?: string;
+}): Promise<{ ok: boolean; deletedRunId?: string; removedLiveSite: boolean }> {
+  const qs = new URLSearchParams({ ownerUid: params.ownerUid });
+  if (params.runId) qs.set('runId', params.runId);
+  const res = await fetch(
+    `/api/deployments/${encodeURIComponent(params.projectId)}?${qs.toString()}`,
+    { method: 'DELETE' }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete deployment.');
+  return data;
+}
+
+export async function publishProjectLive(payload: {
+  projectId: string;
+  ownerUid: string;
+  slug: string;
+  title: string;
+  customDomain?: string;
+  environment?: DeploymentEnvironment;
+  files: Array<{ path: string; content: string }>;
+}): Promise<DeploymentExecutionResult> {
+  return deployProjectNative(payload);
 }
 
 export async function fetchProjectDeployment(
@@ -158,4 +300,35 @@ export async function syncUserProjectsToServer(params: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
+}
+
+export interface VerifiedPublicUserDTO {
+  uid: string;
+  email: string;
+  fullName: string;
+  workspaceName: string;
+  region: string;
+  planTier: string;
+  monthlyCreditsLimit: number;
+  topUpCredits: number;
+  role: string;
+}
+
+export async function verifyFirebaseUserSession(
+  idToken: string,
+  fullName?: string
+): Promise<VerifiedPublicUserDTO> {
+  const res = await fetch('/api/auth/firebase-verify', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(fullName ? { fullName } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user) {
+    throw new Error(data.error || 'Failed to verify user sign-in session.');
+  }
+  return data.user as VerifiedPublicUserDTO;
 }

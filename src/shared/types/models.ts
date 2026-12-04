@@ -243,6 +243,7 @@ export interface PreviewBundleResult {
 export type AppRoute =
   | 'dashboard'
   | 'builder'
+  | 'deployments'
   | 'projects'
   | 'analytics'
   | 'templates'
@@ -416,6 +417,105 @@ export interface AdminAnalyticsDTO {
   }>;
 }
 
+export type DeploymentFramework = 'auto' | 'react-vite' | 'react' | 'vite' | 'html-css-js';
+export type DeploymentEnvironment = 'local_dev' | 'vps_production';
+export type DeploymentRunStatus = 'queued' | 'validating' | 'building' | 'ready' | 'failed' | 'deleted';
+export type SslProvisioningStatus = 'not_configured' | 'pending_dns' | 'active';
+
+export interface DeploymentLogEntry {
+  step: number;
+  stage: string;
+  level: 'info' | 'warn' | 'error' | 'success';
+  message: string;
+  timestamp: string;
+}
+
+export interface ProjectValidationSummary {
+  valid: boolean;
+  framework: Exclude<DeploymentFramework, 'auto'>;
+  entryFile: string | null;
+  filesAnalyzed: number;
+  totalBytes: number;
+  hasPackageJson: boolean;
+  hasIndexHtml: boolean;
+  hasCss: boolean;
+  warnings: string[];
+  errors: string[];
+}
+
+export interface ProjectBuildConfigDTO {
+  projectId: string;
+  slug: string;
+  framework: DeploymentFramework;
+  detectedFramework: Exclude<DeploymentFramework, 'auto'>;
+  buildCommand: string;
+  installCommand: string;
+  outputDirectory: string;
+  rootDirectory: string;
+  nodeVersion: string;
+  customDomain: string | null;
+  customDomainVerified: boolean;
+  autoSslEnabled: boolean;
+  environmentMode: DeploymentEnvironment;
+  runtimeType: 'static' | 'node';
+  hostingPlan: 'starter' | 'pro' | 'scale';
+  cpuLimit: string;
+  memoryLimitMb: number;
+  timeoutSec: number;
+  dbProvisioned: boolean;
+  envVarKeys: Array<{ key: string; isSecret: boolean }>;
+  updatedAt: string;
+}
+
+export interface DeploymentRunDTO {
+  id: string;
+  projectId: string;
+  ownerUid: string;
+  slug: string;
+  versionNumber: number;
+  title: string;
+  environment: DeploymentEnvironment;
+  status: DeploymentRunStatus;
+  triggerType: 'manual' | 'redeploy' | 'rollback';
+  framework: string;
+  buildCommand: string;
+  outputDirectory: string;
+  filesCount: number;
+  bundleSizeBytes: number;
+  durationMs: number;
+  deploymentCreditsUsed: number;
+  liveUrl: string | null;
+  localPreviewUrl: string;
+  futureDomainUrl: string;
+  customDomain: string | null;
+  sslStatus: SslProvisioningStatus;
+  logs: DeploymentLogEntry[];
+  validation: ProjectValidationSummary | null;
+  artifactChecksum: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface DeploymentInfrastructureStatusDTO {
+  vpsConfigured: boolean;
+  vpsHostingEnabled: boolean;
+  cloudflareConfigured: boolean;
+  dockerSandboxReady: boolean;
+  nginxTemplatesReady: boolean;
+  hostingBaseDomain: string;
+  mode: 'local_development' | 'vps_production';
+  noticeMessage: string;
+  limits: {
+    maxCpuCores: string;
+    maxMemoryMb: number;
+    maxBuildTimeoutSec: number;
+    maxFilesPerDeploy: number;
+    maxBundleMb: number;
+  };
+  supportedFrameworks: Array<{ id: Exclude<DeploymentFramework, 'auto'>; label: string; defaultOutputDir: string }>;
+}
+
 export interface PublishedDeploymentDTO {
   slug: string;
   projectId: string;
@@ -426,7 +526,9 @@ export interface PublishedDeploymentDTO {
   visitsCount: number;
   status: 'active' | 'suspended';
   isFeatured: boolean;
-  deployEngine: 'selvix_cloud' | 'vercel' | 'netlify';
+  deployEngine: 'selvix_local_dev' | 'selvix_vps';
+  activeRunId?: string | null;
+  framework?: string;
   externalUrl?: string | null;
   customDomain?: string | null;
   showWatermark: boolean;
@@ -457,12 +559,16 @@ export interface IntegrationConfigSummary {
   hasPaypalKey: boolean;
   maskedPaypalKey: string;
   whatsappMerchantPhone: string;
-  vercelEnabled: boolean;
-  hasVercelToken: boolean;
-  maskedVercelToken: string;
-  netlifyEnabled: boolean;
-  hasNetlifyToken: boolean;
-  maskedNetlifyToken: string;
+  vpsHostingEnabled: boolean;
+  vpsHost: string;
+  vpsAgentUrl: string;
+  hasVpsAgentSecret: boolean;
+  maskedVpsAgentSecret: string;
+  vpsDockerImage: string;
+  hasCloudflareToken: boolean;
+  maskedCloudflareToken: string;
+  cloudflareZoneId: string;
+  hostingBaseDomain: string;
   hasGithubOauth: boolean;
   maskedGithubOauth: string;
   hasSupabaseOauth: boolean;
@@ -488,7 +594,8 @@ export interface PublicPaymentMethodsDTO {
   stripeEnabled: boolean;
   paypalEnabled: boolean;
   whatsappMerchantPhone: string;
-  externalCloudAvailable: boolean;
+  vpsProductionReady: boolean;
+  hostingBaseDomain: string;
 }
 
 export interface PaymentTransactionDTO {
@@ -570,5 +677,54 @@ export interface WatermarkEntitlementDTO {
   canRemoveByPlan: boolean;
   requiresPlanUsd: number;
 }
+
+export interface DomainConfigDTO {
+  studioDomain: string;
+  publishDomain: string;
+  supportEmail: string;
+  studioUrl: string;
+  publishBaseUrl: string;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface DnsInstructionRecord {
+  id: string;
+  purpose: 'studio' | 'published_apps' | 'wildcard' | 'verification';
+  label: string;
+  recordType: 'A' | 'CNAME' | 'TXT';
+  host: string;
+  value: string;
+  ttl: string;
+  note: string;
+}
+
+export interface DomainHealthCheckDTO {
+  domain: string;
+  role: 'studio' | 'publish' | 'custom';
+  checkedAt: string;
+  dnsStatus: 'connected' | 'partial' | 'unconfigured' | 'error';
+  dnsResolvedIps: string[];
+  dnsCnameTargets: string[];
+  dnsError?: string | null;
+  httpReachable: boolean;
+  httpStatusCode?: number | null;
+  sslStatus: 'valid' | 'expiring_soon' | 'invalid' | 'unavailable';
+  sslIssuer?: string | null;
+  sslSubject?: string | null;
+  sslValidFrom?: string | null;
+  sslValidTo?: string | null;
+  sslDaysRemaining?: number | null;
+  sslMatchesDomain: boolean;
+  sslError?: string | null;
+}
+
+export interface AdminDomainManagementDTO {
+  config: DomainConfigDTO;
+  dnsInstructions: DnsInstructionRecord[];
+  appHostTarget: string;
+  vpsHostTarget: string;
+}
+
 
 

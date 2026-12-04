@@ -4,6 +4,7 @@ import { withRlsContext } from '../../db/index.ts';
 import { paymentTransactions, platformIntegrations, users } from '../../db/schema.ts';
 import { getPublicPaymentMethods } from '../services/admin/platformCatalogService.ts';
 import { decryptSecret } from '../services/admin/cryptoSecurity.ts';
+import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
 
 export const paymentRouter = Router();
 
@@ -46,7 +47,7 @@ paymentRouter.post('/checkout', async (req, res) => {
     const userEmail =
       typeof body.userEmail === 'string' && body.userEmail.includes('@')
         ? body.userEmail.trim().toLowerCase()
-        : 'user@selvixtech.online';
+        : `guest@${getEnvDomainDefaults().studioDomain}`;
     const market = body.market === 'international' ? 'international' : 'local_tz';
     const provider = typeof body.provider === 'string' ? body.provider.trim().toLowerCase() : 'azampay';
     const currency =

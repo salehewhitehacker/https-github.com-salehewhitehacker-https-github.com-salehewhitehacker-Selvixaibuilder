@@ -11,10 +11,12 @@ import {
   Home,
   LayoutGrid,
   LayoutTemplate,
+  LogOut,
   Moon,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  Rocket,
   Search,
   Settings,
   ShieldCheck,
@@ -44,6 +46,7 @@ interface SidebarProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   onOpenAppearance?: () => void;
+  onLogout?: () => void;
   userProfile: UserProfile;
   totalProjects: number;
   totalTokensUsed: number;
@@ -64,6 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   theme,
   onToggleTheme,
   onOpenAppearance,
+  onLogout,
   userProfile,
   totalProjects,
   totalTokensUsed,
@@ -89,7 +93,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           onClick={() => handleNav('dashboard')}
           className="flex items-center gap-2 min-w-0 focus:outline-none"
-          title="Selvix AI Builder Home"
+          title="Selvix AI Studio Home"
         >
           <BrandLogo size={26} className="shrink-0" />
           {!collapsed && (
@@ -233,6 +237,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="flex items-center gap-2.5">
               <Code2 className="w-4 h-4 shrink-0" />
               {!collapsed && <span>AI Builder</span>}
+            </span>
+          </button>
+
+          <button
+            onClick={() => handleNav('deployments')}
+            title={collapsed ? 'Deployments' : undefined}
+            className={navLinkClass(activeRoute === 'deployments')}
+          >
+            <span className="flex items-center gap-2.5">
+              <Rocket className="w-4 h-4 shrink-0" />
+              {!collapsed && <span>Deployments</span>}
             </span>
           </button>
         </div>
@@ -435,6 +450,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
         </div>
+
+        {onLogout && (
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile();
+              onLogout();
+            }}
+            title={collapsed ? 'Log out' : undefined}
+            className={`w-full flex items-center ${
+              collapsed ? 'justify-center px-0' : 'justify-center gap-2 px-3'
+            } py-2 rounded-lg border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-red-50 hover:text-red-600 hover:border-red-200 dark:hover:bg-red-950/30 dark:hover:text-red-300 dark:hover:border-red-900/50 transition-colors cursor-pointer`}
+          >
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            {!collapsed && <span>Log out</span>}
+          </button>
+        )}
       </div>
     </div>
   );

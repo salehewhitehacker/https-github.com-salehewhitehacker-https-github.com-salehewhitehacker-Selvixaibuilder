@@ -9,7 +9,11 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core';
-import type { GeneratedFile } from '../shared/types/models.ts';
+import type {
+  DeploymentLogEntry,
+  GeneratedFile,
+  ProjectValidationSummary,
+} from '../shared/types/models.ts';
 
 export const users = pgTable(
   'users',
@@ -197,12 +201,12 @@ export const aiSystemSettings = pgTable(
   {
     id: text('id').primaryKey(),
     activeModel: text('active_model').notNull().default('gemini-4-hydrogen'),
-    fallbackModel: text('fallback_model').notNull().default('gemini-2.5-flash'),
-    freeTierModel: text('free_tier_model').notNull().default('gemini-2.5-flash'),
+    fallbackModel: text('fallback_model').notNull().default('gemini-4-hydrogen'),
+    freeTierModel: text('free_tier_model').notNull().default('gemini-4-hydrogen'),
     proTierModel: text('pro_tier_model').notNull().default('gemini-4-hydrogen'),
-    architectModel: text('architect_model').notNull().default('gemini-2.5-flash'),
+    architectModel: text('architect_model').notNull().default('gemini-4-hydrogen'),
     coderModel: text('coder_model').notNull().default('deepseek/deepseek-chat-v3-0324'),
-    debuggerModel: text('debugger_model').notNull().default('gemini-2.5-flash'),
+    debuggerModel: text('debugger_model').notNull().default('gemini-4-hydrogen'),
     multiAgentEnabled: boolean('multi_agent_enabled').notNull().default(true),
     defaultWatermarkEnabled: boolean('default_watermark_enabled').notNull().default(true),
     apiKeyOverrideEncrypted: text('api_key_override_encrypted'),
@@ -313,7 +317,9 @@ export const publishedDeployments = pgTable(
     visitsCount: integer('visits_count').notNull().default(0),
     status: text('status').notNull().default('active'), // active | suspended
     isFeatured: boolean('is_featured').notNull().default(false),
-    deployEngine: text('deploy_engine').notNull().default('selvix_cloud'), // selvix_cloud | vercel | netlify
+    deployEngine: text('deploy_engine').notNull().default('selvix_local_dev'), // selvix_local_dev | selvix_vps
+    activeRunId: text('active_run_id'),
+    framework: text('framework').notNull().default('react-vite'),
     externalUrl: text('external_url'),
     customDomain: text('custom_domain'),
     showWatermark: boolean('show_watermark').notNull().default(true),
@@ -328,6 +334,97 @@ export const publishedDeployments = pgTable(
       using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','system_analytics'])`,
     }),
     pgPolicy('deployments_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics'])`,
+    }),
+  ]
+);
+
+export const deploymentConfigs = pgTable(
+  'deployment_configs',
+  {
+    projectId: text('project_id').primaryKey(),
+    ownerUid: text('owner_uid').notNull(),
+    slug: text('slug').notNull(),
+    framework: text('framework').notNull().default('auto'), // auto | react-vite | react | vite | html-css-js
+    detectedFramework: text('detected_framework').notNull().default('react-vite'),
+    buildCommand: text('build_command').notNull().default('vite build'),
+    installCommand: text('install_command').notNull().default('npm ci'),
+    outputDirectory: text('output_directory').notNull().default('dist'),
+    rootDirectory: text('root_directory').notNull().default('.'),
+    nodeVersion: text('node_version').notNull().default('22'),
+    customDomain: text('custom_domain'),
+    customDomainVerified: boolean('custom_domain_verified').notNull().default(false),
+    autoSslEnabled: boolean('auto_ssl_enabled').notNull().default(true),
+    environmentMode: text('environment_mode').notNull().default('local_dev'), // local_dev | vps_production
+    runtimeType: text('runtime_type').notNull().default('static'), // static | node
+    hostingPlan: text('hosting_plan').notNull().default('starter'), // starter | pro | scale
+    cpuLimit: text('cpu_limit').notNull().default('1.0'),
+    memoryLimitMb: integer('memory_limit_mb').notNull().default(512),
+    timeoutSec: integer('timeout_sec').notNull().default(60),
+    dbProvisioned: boolean('db_provisioned').notNull().default(false),
+    envVarKeysJson: jsonb('env_var_keys_json')
+      .$type<Array<{ key: string; isSecret: boolean }>>()
+      .notNull()
+      .default([]),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('deployment_configs_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','system_auth','system_analytics','public'])`,
+    }),
+    pgPolicy('deployment_configs_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics'])`,
+    }),
+  ]
+);
+
+export const deploymentRuns = pgTable(
+  'deployment_runs',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    ownerUid: text('owner_uid').notNull(),
+    slug: text('slug').notNull(),
+    versionNumber: integer('version_number').notNull().default(1),
+    title: text('title').notNull(),
+    environment: text('environment').notNull().default('local_dev'), // local_dev | vps_production
+    status: text('status').notNull().default('queued'), // queued | validating | building | ready | failed | deleted
+    triggerType: text('trigger_type').notNull().default('manual'), // manual | redeploy | rollback
+    framework: text('framework').notNull().default('react-vite'),
+    buildCommand: text('build_command').notNull().default('vite build'),
+    outputDirectory: text('output_directory').notNull().default('dist'),
+    filesCount: integer('files_count').notNull().default(0),
+    bundleSizeBytes: integer('bundle_size_bytes').notNull().default(0),
+    durationMs: integer('duration_ms').notNull().default(0),
+    deploymentCreditsUsed: integer('deployment_credits_used').notNull().default(0),
+    liveUrl: text('live_url'),
+    futureDomainUrl: text('future_domain_url').notNull(),
+    customDomain: text('custom_domain'),
+    sslStatus: text('ssl_status').notNull().default('not_configured'), // not_configured | pending_dns | active
+    logsJson: jsonb('logs_json').$type<DeploymentLogEntry[]>().notNull().default([]),
+    validationJson: jsonb('validation_json').$type<ProjectValidationSummary>(),
+    bundledCode: text('bundled_code'),
+    bundledCss: text('bundled_css'),
+    artifactChecksum: text('artifact_checksum'),
+    errorMessage: text('error_message'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    completedAt: timestamp('completed_at'),
+  },
+  () => [
+    pgPolicy('deployment_runs_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','system_auth','system_analytics','public'])`,
+    }),
+    pgPolicy('deployment_runs_write_policy', {
       for: 'all',
       to: 'public',
       using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics'])`,
@@ -411,6 +508,40 @@ export const platformIntegrations = pgTable(
       using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','public','system_auth'])`,
     }),
     pgPolicy('platform_integrations_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const hostingInfrastructure = pgTable(
+  'hosting_infrastructure',
+  {
+    id: text('id').primaryKey(), // 'default'
+    vpsHostingEnabled: boolean('vps_hosting_enabled').notNull().default(false),
+    vpsHost: text('vps_host'),
+    vpsAgentUrl: text('vps_agent_url'),
+    vpsAgentSecretEncrypted: text('vps_agent_secret_encrypted'),
+    vpsDockerImage: text('vps_docker_image').notNull().default('node:22-alpine'),
+    cloudflareTokenEncrypted: text('cloudflare_token_encrypted'),
+    cloudflareZoneId: text('cloudflare_zone_id'),
+    hostingBaseDomain: text('hosting_base_domain').notNull().default('selvix.site'),
+    nginxAutoReload: boolean('nginx_auto_reload').notNull().default(true),
+    maxCpuCores: text('max_cpu_cores').notNull().default('1.0'),
+    maxMemoryMb: integer('max_memory_mb').notNull().default(512),
+    maxTimeoutSec: integer('max_timeout_sec').notNull().default(60),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('hosting_infrastructure_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','public','system_auth'])`,
+    }),
+    pgPolicy('hosting_infrastructure_write_policy', {
       for: 'all',
       to: 'public',
       using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,

@@ -10,6 +10,7 @@ import {
   Check,
   CheckCircle2,
   Coins,
+  Copy,
   Cpu,
   CreditCard,
   Eye,
@@ -24,7 +25,9 @@ import {
   Plug,
   Plus,
   RefreshCw,
+  Rocket,
   Search,
+  Server,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -47,11 +50,13 @@ import type {
   AIConfigSummary,
   AdminAnalyticsDTO,
   AdminDeploymentRecord,
+  AdminDomainManagementDTO,
   AdminProjectRecord,
   AdminSessionInfo,
   AdminUserRecord,
   AnalyticsDateRange,
   AuditLogEntry,
+  DomainHealthCheckDTO,
   IntegrationConfigSummary,
   PaymentTransactionDTO,
   PlanConfigDTO,
@@ -61,11 +66,13 @@ import type {
   ReferralSettingsDTO,
   WatermarkOverride,
 } from '../../shared/types/models.ts';
+import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { SelvixWatermarkBadge } from '../components/SelvixWatermarkBadge.tsx';
 import {
   applyAdminWatermarkBulk,
   changeAdminPassword,
+  checkAdminDomainHealth,
   createAdminTemplate,
   createAdminUser,
   deleteAdminTemplate,
@@ -75,6 +82,7 @@ import {
   fetchAdminAnalytics,
   fetchAdminAuditLogs,
   fetchAdminDeployments,
+  fetchAdminDomains,
   fetchAdminIntegrations,
   fetchAdminMe,
   fetchAdminOverview,
@@ -92,6 +100,7 @@ import {
   testAdminAIProvider,
   testAdminIntegration,
   updateAdminAIConfig,
+  updateAdminDomains,
   updateAdminIntegrations,
   updateAdminPlan,
   updateAdminProjectWatermark,
@@ -112,6 +121,7 @@ type AdminTab =
   | 'treasury'
   | 'users'
   | 'deployments'
+  | 'domains'
   | 'watermark'
   | 'referrals'
   | 'templates'
@@ -183,6 +193,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onBackToApp,
   onCatalogUpdated,
 }) => {
+  const defaultDomains = useMemo(() => getEnvDomainDefaults(), []);
   const [adminUser, setAdminUser] = useState<AdminSessionInfo>(initialUser);
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(true);
@@ -248,12 +259,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [aiConfig, setAiConfig] = useState<AIConfigSummary | null>(null);
   const [aiForm, setAiForm] = useState({
     activeModel: 'gemini-4-hydrogen',
-    fallbackModel: 'gemini-3.5-flash',
-    freeTierModel: 'gemini-2.5-flash',
-    proTierModel: 'gemini-2.5-pro',
-    architectModel: 'gemini-2.5-flash',
+    fallbackModel: 'gemini-4-hydrogen',
+    freeTierModel: 'gemini-4-hydrogen',
+    proTierModel: 'gemini-4-hydrogen',
+    architectModel: 'gemini-4-hydrogen',
     coderModel: 'gemini-4-hydrogen',
-    debuggerModel: 'gemini-2.5-flash',
+    debuggerModel: 'gemini-4-hydrogen',
     multiAgentEnabled: true,
     defaultWatermarkEnabled: true,
     maxTokensPerRequest: 32000,
@@ -278,6 +289,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [bulkWatermarkLoading, setBulkWatermarkLoading] = useState(false);
   const [inspectingSlug, setInspectingSlug] = useState<string | null>(null);
 
+  // Domain Management state
+  const [domainMgmt, setDomainMgmt] = useState<AdminDomainManagementDTO | null>(null);
+  const [domainForm, setDomainForm] = useState({
+    studioDomain: defaultDomains.studioDomain,
+    publishDomain: defaultDomains.publishDomain,
+    supportEmail: defaultDomains.supportEmail,
+  });
+  const [savingDomains, setSavingDomains] = useState(false);
+  const [domainChecks, setDomainChecks] = useState<DomainHealthCheckDTO[]>([]);
+  const [checkingDomains, setCheckingDomains] = useState(false);
+  const [customCheckDomain, setCustomCheckDomain] = useState('');
+  const [copiedDnsId, setCopiedDnsId] = useState<string | null>(null);
+
   // Payment Gateways, Hidden Deploy Engines & Transactions state
   const [integrations, setIntegrations] = useState<IntegrationConfigSummary | null>(null);
   const [intForm, setIntForm] = useState({
@@ -292,23 +316,35 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     paypalEnabled: false,
     paypalKey: '',
     whatsappMerchantPhone: '+255755000000',
-    vercelEnabled: false,
-    vercelToken: '',
-    netlifyEnabled: false,
-    netlifyToken: '',
+    vpsHostingEnabled: false,
+    vpsHost: '',
+    vpsAgentUrl: '',
+    vpsAgentSecret: '',
+    vpsDockerImage: 'node:22-alpine',
+    cloudflareToken: '',
+    cloudflareZoneId: '',
+    hostingBaseDomain: defaultDomains.publishDomain,
     githubOauthSecret: '',
     supabaseOauthSecret: '',
     cpanelHost: '',
     cpanelUsername: '',
     cpanelToken: '',
     resendKey: '',
-    supportEmail: 'support@selvixtech.online',
-    primaryDomain: 'builder.selvixtech.online',
-    wildcardDomain: 'selvixtech.online',
+    supportEmail: defaultDomains.supportEmail,
+    primaryDomain: defaultDomains.studioDomain,
+    wildcardDomain: defaultDomains.publishDomain,
   });
   const [savingIntegrations, setSavingIntegrations] = useState(false);
   const [savingAllApis, setSavingAllApis] = useState(false);
   const [transactionsList, setTransactionsList] = useState<PaymentTransactionDTO[]>([]);
+
+  const activeStudioDomain =
+    domainMgmt?.config.studioDomain || intForm.primaryDomain || defaultDomains.studioDomain;
+  const activePublishDomain =
+    domainMgmt?.config.publishDomain ||
+    intForm.wildcardDomain ||
+    intForm.hostingBaseDomain ||
+    defaultDomains.publishDomain;
 
   // Security & Audit Logs state
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -352,7 +388,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       const meRes = await fetchAdminMe(token);
       setAdminUser(meRes.user);
 
-      const [ov, usr, tpls, plns, aiCfg, logs, admAnalytics, refData, deps, prjs, intCfg, txs] =
+      const [ov, usr, tpls, plns, aiCfg, logs, admAnalytics, refData, deps, prjs, intCfg, domCfg, txs] =
         await Promise.all([
           fetchAdminOverview(token),
           fetchAdminUsers(token),
@@ -365,6 +401,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           fetchAdminDeployments(token).catch(() => [] as AdminDeploymentRecord[]),
           fetchAdminProjects(token).catch(() => [] as AdminProjectRecord[]),
           fetchAdminIntegrations(token).catch(() => null),
+          fetchAdminDomains(token).catch(() => null),
           fetchAdminTransactions(token).catch(() => [] as PaymentTransactionDTO[]),
         ]);
 
@@ -374,13 +411,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       setPlansList(plns);
       setAiConfig(aiCfg);
       setAiForm({
-        activeModel: aiCfg.activeModel,
-        fallbackModel: aiCfg.fallbackModel,
-        freeTierModel: aiCfg.freeTierModel || 'gemini-2.5-flash',
-        proTierModel: aiCfg.proTierModel || 'gemini-2.5-pro',
-        architectModel: aiCfg.architectModel || 'gemini-2.5-flash',
+        activeModel: aiCfg.activeModel || 'gemini-4-hydrogen',
+        fallbackModel: aiCfg.fallbackModel || 'gemini-4-hydrogen',
+        freeTierModel: aiCfg.freeTierModel || 'gemini-4-hydrogen',
+        proTierModel: aiCfg.proTierModel || 'gemini-4-hydrogen',
+        architectModel: aiCfg.architectModel || 'gemini-4-hydrogen',
         coderModel: aiCfg.coderModel || 'gemini-4-hydrogen',
-        debuggerModel: aiCfg.debuggerModel || 'gemini-2.5-flash',
+        debuggerModel: aiCfg.debuggerModel || 'gemini-4-hydrogen',
         multiAgentEnabled: aiCfg.multiAgentEnabled ?? true,
         defaultWatermarkEnabled: aiCfg.defaultWatermarkEnabled ?? true,
         maxTokensPerRequest: aiCfg.maxTokensPerRequest,
@@ -397,6 +434,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       setReferralsList(refData.referrals);
       setDeploymentsList(deps);
       setAdminProjectsList(prjs);
+      if (domCfg) {
+        setDomainMgmt(domCfg);
+        setDomainForm({
+          studioDomain: domCfg.config.studioDomain,
+          publishDomain: domCfg.config.publishDomain,
+          supportEmail: domCfg.config.supportEmail,
+        });
+      }
       if (intCfg) {
         setIntegrations(intCfg);
         setIntForm((prev) => ({
@@ -407,13 +452,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           stripeEnabled: intCfg.stripeEnabled,
           paypalEnabled: intCfg.paypalEnabled,
           whatsappMerchantPhone: intCfg.whatsappMerchantPhone || '+255755000000',
-          vercelEnabled: intCfg.vercelEnabled,
-          netlifyEnabled: intCfg.netlifyEnabled,
+          vpsHostingEnabled: Boolean(intCfg.vpsHostingEnabled),
+          vpsHost: intCfg.vpsHost || '',
+          vpsAgentUrl: intCfg.vpsAgentUrl || '',
+          vpsDockerImage: intCfg.vpsDockerImage || 'node:22-alpine',
+          cloudflareZoneId: intCfg.cloudflareZoneId || '',
+          hostingBaseDomain:
+            domCfg?.config.publishDomain || intCfg.hostingBaseDomain || defaultDomains.publishDomain,
           cpanelHost: intCfg.cpanelHost || '',
           cpanelUsername: intCfg.cpanelUsername || '',
-          supportEmail: intCfg.supportEmail || 'support@selvixtech.online',
-          primaryDomain: intCfg.primaryDomain || 'builder.selvixtech.online',
-          wildcardDomain: intCfg.wildcardDomain || 'selvixtech.online',
+          supportEmail:
+            domCfg?.config.supportEmail || intCfg.supportEmail || defaultDomains.supportEmail,
+          primaryDomain:
+            domCfg?.config.studioDomain || intCfg.primaryDomain || defaultDomains.studioDomain,
+          wildcardDomain:
+            domCfg?.config.publishDomain ||
+            intCfg.hostingBaseDomain ||
+            intCfg.wildcardDomain ||
+            defaultDomains.publishDomain,
         }));
       }
       setTransactionsList(txs);
@@ -723,7 +779,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   ) => {
     try {
       await moderateAdminDeployment(token, slug, patch);
-      notify('ok', `Subdomain ${slug}.selvixtech.online updated.`);
+      notify('ok', `Subdomain ${slug}.${activePublishDomain} updated.`);
       await loadAllAdminData();
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Failed to update deployment.');
@@ -773,21 +829,27 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       stripeEnabled: intForm.stripeEnabled,
       paypalEnabled: intForm.paypalEnabled,
       whatsappMerchantPhone: intForm.whatsappMerchantPhone.trim(),
-      vercelEnabled: intForm.vercelEnabled,
-      netlifyEnabled: intForm.netlifyEnabled,
+      vpsHostingEnabled: intForm.vpsHostingEnabled,
+      vpsHost: intForm.vpsHost.trim(),
+      vpsAgentUrl: intForm.vpsAgentUrl.trim(),
+      vpsDockerImage: intForm.vpsDockerImage.trim() || 'node:22-alpine',
+      cloudflareZoneId: intForm.cloudflareZoneId.trim(),
+      hostingBaseDomain:
+        intForm.wildcardDomain.trim() || intForm.hostingBaseDomain.trim() || activePublishDomain,
       cpanelHost: intForm.cpanelHost.trim(),
       cpanelUsername: intForm.cpanelUsername.trim(),
       supportEmail: intForm.supportEmail.trim(),
       primaryDomain: intForm.primaryDomain.trim(),
-      wildcardDomain: intForm.wildcardDomain.trim(),
+      wildcardDomain:
+        intForm.wildcardDomain.trim() || intForm.hostingBaseDomain.trim() || activePublishDomain,
     };
     if (intForm.azampayKey.trim()) payload.azampayKey = intForm.azampayKey.trim();
     if (intForm.selcomKey.trim()) payload.selcomKey = intForm.selcomKey.trim();
     if (intForm.flutterwaveKey.trim()) payload.flutterwaveKey = intForm.flutterwaveKey.trim();
     if (intForm.stripeKey.trim()) payload.stripeKey = intForm.stripeKey.trim();
     if (intForm.paypalKey.trim()) payload.paypalKey = intForm.paypalKey.trim();
-    if (intForm.vercelToken.trim()) payload.vercelToken = intForm.vercelToken.trim();
-    if (intForm.netlifyToken.trim()) payload.netlifyToken = intForm.netlifyToken.trim();
+    if (intForm.vpsAgentSecret.trim()) payload.vpsAgentSecret = intForm.vpsAgentSecret.trim();
+    if (intForm.cloudflareToken.trim()) payload.cloudflareToken = intForm.cloudflareToken.trim();
     if (intForm.githubOauthSecret.trim()) payload.githubOauth = intForm.githubOauthSecret.trim();
     if (intForm.supabaseOauthSecret.trim()) payload.supabaseOauth = intForm.supabaseOauthSecret.trim();
     if (intForm.cpanelToken.trim()) payload.cpanelToken = intForm.cpanelToken.trim();
@@ -810,8 +872,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       flutterwaveKey: '',
       stripeKey: '',
       paypalKey: '',
-      vercelToken: '',
-      netlifyToken: '',
+      vpsAgentSecret: '',
+      cloudflareToken: '',
       githubOauthSecret: '',
       supabaseOauthSecret: '',
       cpanelToken: '',
@@ -827,6 +889,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       setIntegrations(updated);
       resetSecretInputs();
       notify('ok', 'Payment gateways, hosting tokens & platform settings saved.');
+      onCatalogUpdated();
+      await loadAllAdminData();
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Failed to save integrations.');
     } finally {
@@ -863,11 +927,68 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       setIntegrations(updatedInt);
       resetSecretInputs();
       notify('ok', 'All AI, Payment, Hosting, OAuth & Platform APIs saved securely.');
+      onCatalogUpdated();
       await loadAllAdminData();
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Failed to save API settings.');
     } finally {
       setSavingAllApis(false);
+    }
+  };
+
+  const handleSaveDomainSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingDomains(true);
+    try {
+      const updated = await updateAdminDomains(token, {
+        studioDomain: domainForm.studioDomain.trim(),
+        publishDomain: domainForm.publishDomain.trim(),
+        supportEmail: domainForm.supportEmail.trim(),
+      });
+      setDomainMgmt(updated);
+      setDomainForm({
+        studioDomain: updated.config.studioDomain,
+        publishDomain: updated.config.publishDomain,
+        supportEmail: updated.config.supportEmail,
+      });
+      notify('ok', 'Selvix AI Studio & Published Projects domains updated live across platform.');
+      onCatalogUpdated();
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to save domain settings.');
+    } finally {
+      setSavingDomains(false);
+    }
+  };
+
+  const handleCheckDomainHealth = async (targetCustom?: string) => {
+    setCheckingDomains(true);
+    try {
+      const custom = (targetCustom ?? customCheckDomain).trim();
+      const res = await checkAdminDomainHealth(token, custom || undefined);
+      setDomainChecks(res.checks);
+      notify(
+        'ok',
+        custom
+          ? `Checked DNS & SSL status for ${res.checks.map((c) => c.domain).join(', ')}.`
+          : 'Completed DNS connection & SSL certificate status checks.'
+      );
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Domain inspection failed.');
+    } finally {
+      setCheckingDomains(false);
+    }
+  };
+
+  const handleCopyDnsValue = async (id: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedDnsId(id);
+      setTimeout(() => {
+        setCopiedDnsId((prev) => (prev === id ? null : prev));
+      }, 1800);
+    } catch {
+      notify('err', 'Could not copy DNS value to clipboard.');
     }
   };
 
@@ -919,7 +1040,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   };
 
   const handleTestIntegrationProvider = async (
-    provider: 'vercel' | 'netlify' | 'stripe' | 'flutterwave' | 'resend'
+    provider: 'selvix_vps' | 'cloudflare' | 'stripe' | 'flutterwave' | 'resend'
   ) => {
     setTestingProviderKey(`int:${provider}`);
     try {
@@ -1009,7 +1130,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
     { id: 'treasury', label: 'PayBridge Treasury', icon: Coins },
     { id: 'users', label: 'Users & Credits', icon: Users },
-    { id: 'deployments', label: 'Projects & Live Sites', icon: Globe },
+    { id: 'deployments', label: 'Projects & Live Sites', icon: Rocket },
+    { id: 'domains', label: 'Domain Management', icon: Globe },
     { id: 'watermark', label: 'Watermark Control', icon: BadgeCheck },
     { id: 'referrals', label: 'Referrals & Offers', icon: Gift },
     { id: 'templates', label: 'Templates & Images', icon: LayoutTemplate },
@@ -2164,7 +2286,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 <div className="max-w-6xl space-y-5">
                   <div>
                     <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                      Subdomains &amp; Live Sites (*.selvixtech.online)
+                      Subdomains &amp; Live Sites (*.{activePublishDomain})
                     </h1>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       Inspect generated source code, toggle Selvix watermark per site, feature top apps, or suspend violating subdomains (HTTP 403).
@@ -2397,7 +2519,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 <td className="py-3 px-4">
                                   <div className="font-bold text-slate-900 dark:text-white">{proj.name}</div>
                                   <div className="text-[11px] font-mono text-slate-500">
-                                    {proj.subdomainSlug ? `${proj.subdomainSlug}.selvixtech.online` : proj.projectId}
+                                    {proj.subdomainSlug ? `${proj.subdomainSlug}.${activePublishDomain}` : proj.projectId}
                                   </div>
                                 </td>
                                 <td className="py-3 px-4">
@@ -2687,7 +2809,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   <td className="py-3 px-4">
                                     <div className="font-bold text-slate-900 dark:text-white">{proj.name}</div>
                                     <div className="text-[11px] font-mono text-slate-500">
-                                      {proj.subdomainSlug ? `${proj.subdomainSlug}.selvixtech.online` : proj.projectId}
+                                      {proj.subdomainSlug ? `${proj.subdomainSlug}.${activePublishDomain}` : proj.projectId}
                                     </div>
                                   </td>
                                   <td className="py-3 px-4">
@@ -2828,7 +2950,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   {confirmDeleteAllTpls && (
                     <div className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
                       <div className="text-xs text-red-800 dark:text-red-200 font-medium">
-                        Delete all {templatesList.length} template(s) from Selvix AI Builder? You can add new ones or restore starter defaults anytime.
+                        Delete all {templatesList.length} template(s) from Selvix AI Studio? You can add new ones or restore starter defaults anytime.
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -3974,126 +4096,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Section 3: Hosting, Cloud Deploy & cPanel */}
+                  {/* Section 3: Preview Deployment Mode & Optional cPanel */}
                   <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-4">
-                    <div>
-                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                        3. Cloud Deploy Engines &amp; cPanel Wildcard Hosting (*.selvixtech.online)
-                      </h2>
-                      <p className="text-[11px] text-slate-500">
-                        Manage Hidden Edge Cloud deployment tokens (Vercel / Netlify) and your cPanel API credentials for wildcard subdomains.
-                      </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                          3. Preview Deployment Mode &amp; Optional cPanel Hosting (*.{activePublishDomain})
+                        </h2>
+                        <p className="text-[11px] text-slate-500">
+                          Apps deploy cleanly in Preview Mode (/app/*) with no VPS, Docker, or Cloudflare credentials required during development.
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-md text-[10px] font-semibold border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                        Preview Mode Active
+                      </span>
                     </div>
 
-                    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div className="grid md:grid-cols-2 gap-4">
                       <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                        <label className="flex items-center justify-between text-xs font-bold">
-                          <span>Vercel API Token</span>
-                          <input
-                            type="checkbox"
-                            disabled={!isSuperAdmin}
-                            checked={intForm.vercelEnabled}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, vercelEnabled: e.target.checked }))
-                            }
-                            className="accent-[#0B57D0]"
-                          />
-                        </label>
-                        <input
-                          type="password"
-                          disabled={!isSuperAdmin}
-                          value={intForm.vercelToken}
-                          onChange={(e) => setIntForm((f) => ({ ...f, vercelToken: e.target.value }))}
-                          placeholder={
-                            integrations?.hasVercelToken
-                              ? `Saved: ${integrations.maskedVercelToken}`
-                              : 'Vercel Bearer Token'
-                          }
-                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                        />
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={testingProviderKey === 'int:vercel'}
-                            onClick={() => handleTestIntegrationProvider('vercel')}
-                            className="px-2 py-1 rounded border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[10px] font-semibold"
-                          >
-                            Test Token
-                          </button>
-                          {isSuperAdmin && integrations?.keySources?.vercel === 'database' && (
-                            <button
-                              type="button"
-                              onClick={() => handleClearIntegrationSecret('clearVercelToken', 'Vercel Token')}
-                              className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
-                            >
-                              Clear
-                            </button>
-                          )}
-                          {providerTestResults['int:vercel'] && (
-                            <span
-                              className={`text-[10px] font-mono ${
-                                providerTestResults['int:vercel'].ok ? 'text-emerald-600' : 'text-red-500'
-                              }`}
-                            >
-                              {providerTestResults['int:vercel'].text}
-                            </span>
-                          )}
+                        <div className="text-xs font-bold text-slate-900 dark:text-white">
+                          Future Production Hosting Deferred
                         </div>
-                      </div>
-
-                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                        <label className="flex items-center justify-between text-xs font-bold">
-                          <span>Netlify API Token</span>
-                          <input
-                            type="checkbox"
-                            disabled={!isSuperAdmin}
-                            checked={intForm.netlifyEnabled}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, netlifyEnabled: e.target.checked }))
-                            }
-                            className="accent-[#0B57D0]"
-                          />
-                        </label>
-                        <input
-                          type="password"
-                          disabled={!isSuperAdmin}
-                          value={intForm.netlifyToken}
-                          onChange={(e) => setIntForm((f) => ({ ...f, netlifyToken: e.target.value }))}
-                          placeholder={
-                            integrations?.hasNetlifyToken
-                              ? `Saved: ${integrations.maskedNetlifyToken}`
-                              : 'Netlify Personal Token'
-                          }
-                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                        />
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={testingProviderKey === 'int:netlify'}
-                            onClick={() => handleTestIntegrationProvider('netlify')}
-                            className="px-2 py-1 rounded border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[10px] font-semibold"
-                          >
-                            Test Token
-                          </button>
-                          {isSuperAdmin && integrations?.keySources?.netlify === 'database' && (
-                            <button
-                              type="button"
-                              onClick={() => handleClearIntegrationSecret('clearNetlifyToken', 'Netlify Token')}
-                              className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
-                            >
-                              Clear
-                            </button>
-                          )}
-                          {providerTestResults['int:netlify'] && (
-                            <span
-                              className={`text-[10px] font-mono ${
-                                providerTestResults['int:netlify'].ok ? 'text-emerald-600' : 'text-red-500'
-                              }`}
-                            >
-                              {providerTestResults['int:netlify'].text}
-                            </span>
-                          )}
-                        </div>
+                        <p className="text-[11px] text-slate-500 leading-relaxed">
+                          External VPS, Docker build agents, and Cloudflare DNS/SSL integration are disabled for development. Database records and domain reservations remain ready for when you launch.
+                        </p>
                       </div>
 
                       <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
@@ -4108,7 +4134,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           disabled={!isSuperAdmin}
                           value={intForm.cpanelHost}
                           onChange={(e) => setIntForm((f) => ({ ...f, cpanelHost: e.target.value }))}
-                          placeholder="https://server.selvixtech.online:2083"
+                          placeholder={`https://server.${activeStudioDomain}:2083`}
                           className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                         />
                         <div className="grid grid-cols-2 gap-2">
@@ -4278,13 +4304,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           onChange={(e) =>
                             setIntForm((f) => ({ ...f, supportEmail: e.target.value }))
                           }
-                          placeholder="support@selvixtech.online"
+                          placeholder={defaultDomains.supportEmail}
                           className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                         />
                       </div>
 
                       <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                        <label className="block text-xs font-bold">Primary Builder Domain</label>
+                        <label className="block text-xs font-bold">Primary Studio Domain</label>
                         <input
                           type="text"
                           disabled={!isSuperAdmin}
@@ -4292,21 +4318,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           onChange={(e) =>
                             setIntForm((f) => ({ ...f, primaryDomain: e.target.value }))
                           }
-                          placeholder="builder.selvixtech.online"
+                          placeholder={defaultDomains.studioDomain}
                           className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                         />
                       </div>
 
                       <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                        <label className="block text-xs font-bold">Wildcard Hosting Root Domain</label>
+                        <label className="block text-xs font-bold">Published Projects Base Domain</label>
                         <input
                           type="text"
                           disabled={!isSuperAdmin}
                           value={intForm.wildcardDomain}
                           onChange={(e) =>
-                            setIntForm((f) => ({ ...f, wildcardDomain: e.target.value }))
+                            setIntForm((f) => ({
+                              ...f,
+                              wildcardDomain: e.target.value,
+                              hostingBaseDomain: e.target.value,
+                            }))
                           }
-                          placeholder="selvixtech.online"
+                          placeholder={defaultDomains.publishDomain}
                           className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                         />
                       </div>
@@ -4409,9 +4439,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
                         >
                           <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
-                          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                          <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-                          <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+                          <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                          <option value="gemini-4-neon">gemini-4-neon (Paid Key)</option>
+                          <option value="gemini-4-carbon">gemini-4-carbon (Paid Key)</option>
                         </select>
                       </div>
 
@@ -4427,9 +4457,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           }
                           className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
                         >
-                          <option value="gemini-2.5-flash">gemini-2.5-flash (Fast &amp; Low Cost)</option>
-                          <option value="gemini-3.5-flash">gemini-3.5-flash</option>
-                          <option value="gemini-4-flash">gemini-4-flash</option>
+                          <option value="gemini-4-hydrogen">gemini-4-hydrogen (Recommended)</option>
+                          <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Fast &amp; Low Cost)</option>
                         </select>
                       </div>
 
@@ -4446,7 +4475,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
                         >
                           <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
-                          <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                          <option value="gemini-4-neon">gemini-4-neon (Paid Key)</option>
+                          <option value="gemini-4-carbon">gemini-4-carbon (Paid Key)</option>
                           <option value="deepseek/deepseek-chat-v3-0324">DeepSeek V3 (OpenRouter)</option>
                         </select>
                       </div>
@@ -4463,9 +4493,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           }
                           className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
                         >
-                          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
                           <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
-                          <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                          <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                          <option value="gemini-4-carbon">gemini-4-carbon (Paid Key)</option>
                         </select>
                       </div>
 
@@ -4501,7 +4531,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           }
                           className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
                         >
-                          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+                          <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
                           <option value="deepseek/deepseek-r1">DeepSeek R1 (OpenRouter)</option>
                           <option value="deepseek-reasoner">DeepSeek R1 (Direct API)</option>
                         </select>
@@ -4519,9 +4550,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           }
                           className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
                         >
-                          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                          <option value="gemini-3.5-flash">gemini-3.5-flash</option>
                           <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+                          <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
                         </select>
                       </div>
 
@@ -5000,65 +5030,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                     <div className="pt-4 border-t border-slate-100 dark:border-white/10">
                       <h2 className="text-sm font-bold text-slate-900 dark:text-white mb-1">
-                        Hidden Private Edge Hosting, cPanel, OAuth &amp; Email Secrets
+                        OAuth, Email &amp; Optional cPanel Secrets
                       </h2>
                       <p className="text-[11px] text-slate-500 mb-3">
-                        Used server-side only when deploying projects via Private Edge Hosting, cPanel subdomains, or sending platform emails.
+                        Used server-side only for OAuth integrations, platform emails, or optional cPanel ZIP publishing. No VPS or Cloudflare secrets are required in preview mode.
                       </p>
                       <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="flex items-center justify-between text-xs font-bold">
-                            <span>Vercel API Engine</span>
-                            <input
-                              type="checkbox"
-                              checked={intForm.vercelEnabled}
-                              onChange={(e) =>
-                                setIntForm((f) => ({ ...f, vercelEnabled: e.target.checked }))
-                              }
-                              className="accent-[#0B57D0]"
-                            />
-                          </label>
-                          <input
-                            type="password"
-                            value={intForm.vercelToken}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, vercelToken: e.target.value }))
-                            }
-                            placeholder={
-                              integrations?.hasVercelToken
-                                ? `Saved: ${integrations.maskedVercelToken}`
-                                : 'Vercel Bearer Token'
-                            }
-                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                          />
-                        </div>
-
-                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="flex items-center justify-between text-xs font-bold">
-                            <span>Netlify API Engine</span>
-                            <input
-                              type="checkbox"
-                              checked={intForm.netlifyEnabled}
-                              onChange={(e) =>
-                                setIntForm((f) => ({ ...f, netlifyEnabled: e.target.checked }))
-                              }
-                              className="accent-[#0B57D0]"
-                            />
-                          </label>
-                          <input
-                            type="password"
-                            value={intForm.netlifyToken}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, netlifyToken: e.target.value }))
-                            }
-                            placeholder={
-                              integrations?.hasNetlifyToken
-                                ? `Saved: ${integrations.maskedNetlifyToken}`
-                                : 'Netlify Personal Token'
-                            }
-                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                          />
-                        </div>
 
                         <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
                           <label className="block text-xs font-bold">GitHub OAuth Secret</label>
@@ -5192,6 +5169,375 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             ))}
                           </tbody>
                         </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 5B. DOMAIN MANAGEMENT TAB */}
+              {activeTab === 'domains' && (
+                <div className="max-w-6xl space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Domain Management
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Configure your main Selvix AI Studio domain and custom base domain for published user projects, inspect live DNS &amp; SSL certificates, and copy DNS setup records.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] font-mono">
+                      <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] text-slate-600 dark:text-slate-300">
+                        Studio: {activeStudioDomain}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] text-slate-600 dark:text-slate-300">
+                        Apps: *.{activePublishDomain}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Studio & Published Domain Settings Form */}
+                  <form
+                    onSubmit={handleSaveDomainSettings}
+                    className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Studio &amp; Published Project Domains
+                        </h2>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          Updates propagate dynamically across watermark badges, live preview URLs, ZIP exports, and AI project prompts without rebuilding the app.
+                        </p>
+                      </div>
+                      {domainMgmt?.config.updatedAt && (
+                        <span className="text-[11px] text-slate-400 font-mono">
+                          Updated {new Date(domainMgmt.config.updatedAt).toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid md:grid-cols-3 gap-4">
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <label className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                          Main Studio Domain
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          disabled={!canEditCatalog}
+                          value={domainForm.studioDomain}
+                          onChange={(e) =>
+                            setDomainForm((f) => ({ ...f, studioDomain: e.target.value }))
+                          }
+                          placeholder={defaultDomains.studioDomain}
+                          className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                        <p className="text-[11px] text-slate-500">
+                          Live URL:{' '}
+                          <span className="font-mono text-[#0B57D0] dark:text-[#60A5FA]">
+                            https://{domainForm.studioDomain.trim() || activeStudioDomain}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <label className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                          Published Projects Domain
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          disabled={!canEditCatalog}
+                          value={domainForm.publishDomain}
+                          onChange={(e) =>
+                            setDomainForm((f) => ({ ...f, publishDomain: e.target.value }))
+                          }
+                          placeholder={defaultDomains.publishDomain}
+                          className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                        <p className="text-[11px] text-slate-500">
+                          Project URL:{' '}
+                          <span className="font-mono text-orange-600 dark:text-orange-400">
+                            https://my-app.{domainForm.publishDomain.trim() || activePublishDomain}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                        <label className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                          Platform Support Email
+                        </label>
+                        <input
+                          type="email"
+                          required
+                          disabled={!canEditCatalog}
+                          value={domainForm.supportEmail}
+                          onChange={(e) =>
+                            setDomainForm((f) => ({ ...f, supportEmail: e.target.value }))
+                          }
+                          placeholder={defaultDomains.supportEmail}
+                          className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                        <p className="text-[11px] text-slate-500">
+                          Shown on transactional notices &amp; billing support.
+                        </p>
+                      </div>
+                    </div>
+
+                    {canEditCatalog && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <span className="text-[11px] text-slate-500">
+                          Supports root domains (e.g. {defaultDomains.studioDomain}) or subdomains (e.g. studio.{defaultDomains.studioDomain}).
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={savingDomains}
+                          className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold"
+                        >
+                          {savingDomains ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                          <span>{savingDomains ? 'Saving Domains...' : 'Save Domain Configuration'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </form>
+
+                  {/* Domain Connection & SSL Certificate Status Panel */}
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                          <Server className="w-4 h-4 text-[#0B57D0]" />
+                          <span>Domain Connection &amp; SSL Certificate Status</span>
+                        </h2>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          Runs live DNS lookups (A / AAAA / CNAME), HTTP reachability checks, and TLS port 443 certificate verification.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={customCheckDomain}
+                          onChange={(e) => setCustomCheckDomain(e.target.value)}
+                          placeholder="Optional domain to inspect..."
+                          className="px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] w-56"
+                        />
+                        <button
+                          type="button"
+                          disabled={checkingDomains}
+                          onClick={() => handleCheckDomainHealth()}
+                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold"
+                        >
+                          {checkingDomains ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          )}
+                          <span>{checkingDomains ? 'Checking DNS & SSL...' : 'Check Connection & SSL'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {domainChecks.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] p-6 text-center space-y-2">
+                        <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Ready to verify {activeStudioDomain}
+                          {activePublishDomain !== activeStudioDomain ? ` and ${activePublishDomain}` : ''}
+                        </div>
+                        <p className="text-[11px] text-slate-500 max-w-lg mx-auto">
+                          Click &ldquo;Check Connection &amp; SSL&rdquo; above to inspect live DNS records, HTTPS availability, SSL issuer, and certificate expiry dates.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid md:grid-cols-2 gap-4">
+                        {domainChecks.map((chk) => {
+                          const dnsOk = chk.dnsStatus === 'connected';
+                          const dnsPartial = chk.dnsStatus === 'partial';
+                          const sslValid = chk.sslStatus === 'valid';
+                          const sslWarn = chk.sslStatus === 'expiring_soon';
+                          return (
+                            <div
+                              key={`${chk.role}-${chk.domain}`}
+                              className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-4 space-y-3"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                    {chk.role === 'studio'
+                                      ? 'Main Studio Domain'
+                                      : chk.role === 'publish'
+                                      ? 'Published Projects Domain'
+                                      : 'Custom Domain Test'}
+                                  </div>
+                                  <div className="text-sm font-mono font-bold text-slate-900 dark:text-white truncate">
+                                    {chk.domain}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                                    dnsOk
+                                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                      : dnsPartial
+                                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                      : 'bg-red-500/15 text-red-600 dark:text-red-400'
+                                  }`}
+                                >
+                                  DNS: {chk.dnsStatus}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                                <div className="rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-2.5 space-y-1">
+                                  <div className="text-slate-400 font-semibold">DNS Records &amp; HTTP</div>
+                                  <div className="font-mono text-slate-800 dark:text-slate-200 break-all">
+                                    {chk.dnsResolvedIps.length > 0
+                                      ? chk.dnsResolvedIps.join(', ')
+                                      : chk.dnsCnameTargets.length > 0
+                                      ? `CNAME → ${chk.dnsCnameTargets.join(', ')}`
+                                      : chk.dnsError || 'No A/CNAME records found'}
+                                  </div>
+                                  <div className="text-slate-500">
+                                    HTTP:{' '}
+                                    {chk.httpReachable
+                                      ? `Reachable (${chk.httpStatusCode ?? 'OK'})`
+                                      : 'Not reachable'}
+                                  </div>
+                                </div>
+
+                                <div className="rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-2.5 space-y-1">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="text-slate-400 font-semibold">SSL Certificate</span>
+                                    <span
+                                      className={`font-bold uppercase text-[10px] ${
+                                        sslValid
+                                          ? 'text-emerald-600 dark:text-emerald-400'
+                                          : sslWarn
+                                          ? 'text-amber-600 dark:text-amber-400'
+                                          : 'text-red-500'
+                                      }`}
+                                    >
+                                      {chk.sslStatus.replace('_', ' ')}
+                                    </span>
+                                  </div>
+                                  {chk.sslIssuer ? (
+                                    <>
+                                      <div className="font-mono text-slate-800 dark:text-slate-200 truncate" title={chk.sslIssuer}>
+                                        Issuer: {chk.sslIssuer}
+                                      </div>
+                                      <div className="text-slate-500">
+                                        {chk.sslDaysRemaining !== null && chk.sslDaysRemaining !== undefined
+                                          ? `${chk.sslDaysRemaining} days remaining`
+                                          : 'Expiry checked'}
+                                        {chk.sslMatchesDomain ? ' · SAN match' : ' · SAN mismatch'}
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <div className="text-slate-500 break-words">
+                                      {chk.sslError || 'No TLS certificate detected on port 443'}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="text-[10px] text-slate-400 font-mono">
+                                Checked {new Date(chk.checkedAt).toLocaleString()}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* DNS Configuration Instructions Table */}
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden">
+                    <div className="p-5 border-b border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                          DNS Configuration Instructions
+                        </h2>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          Add these DNS records at your registrar or Cloudflare dashboard when pointing your domains to Selvix hosting infrastructure.
+                        </p>
+                      </div>
+                      {domainMgmt && (
+                        <div className="text-[11px] font-mono text-slate-500">
+                          Origin Target: {domainMgmt.appHostTarget}
+                        </div>
+                      )}
+                    </div>
+
+                    {domainMgmt?.dnsInstructions && domainMgmt.dnsInstructions.length > 0 ? (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 dark:bg-[#070B14] border-b border-slate-200 dark:border-white/10 text-slate-500">
+                            <tr>
+                              <th className="py-3 px-4 font-semibold">Purpose</th>
+                              <th className="py-3 px-4 font-semibold">Type</th>
+                              <th className="py-3 px-4 font-semibold">Host / Name</th>
+                              <th className="py-3 px-4 font-semibold">Value / Target</th>
+                              <th className="py-3 px-4 font-semibold">TTL</th>
+                              <th className="py-3 px-4 font-semibold text-right">Copy</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                            {domainMgmt.dnsInstructions.map((rec) => (
+                              <tr key={rec.id} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
+                                <td className="py-3 px-4">
+                                  <div className="font-semibold text-slate-900 dark:text-white">
+                                    {rec.label}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 max-w-xs">
+                                    {rec.note}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4">
+                                  <span className="px-2 py-0.5 rounded bg-[#0B57D0]/10 text-[#0B57D0] dark:text-[#60A5FA] font-mono text-[11px] font-bold">
+                                    {rec.recordType}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 font-mono text-[11px] text-slate-800 dark:text-slate-200">
+                                  {rec.host}
+                                </td>
+                                <td className="py-3 px-4 font-mono text-[11px] text-slate-700 dark:text-slate-300 break-all max-w-xs">
+                                  {rec.value}
+                                </td>
+                                <td className="py-3 px-4 font-mono text-[11px] text-slate-500">
+                                  {rec.ttl}
+                                </td>
+                                <td className="py-3 px-4 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyDnsValue(rec.id, rec.value)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-white/15 text-[11px] font-semibold hover:border-[#0B57D0]"
+                                  >
+                                    {copiedDnsId === rec.id ? (
+                                      <>
+                                        <Check className="w-3 h-3 text-emerald-500" />
+                                        <span>Copied</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3 h-3" />
+                                        <span>Copy Value</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        Loading DNS setup instructions...
                       </div>
                     )}
                   </div>

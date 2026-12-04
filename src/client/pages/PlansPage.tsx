@@ -26,11 +26,13 @@ import type {
   UserProfile,
 } from '../../shared/types/models.ts';
 import { fetchPaymentMethods, submitPaymentCheckout } from '../services/platformApi.ts';
+import { getClientDomainConfig } from '../services/domainRuntime.ts';
 
 interface PlansPageProps {
   userProfile: UserProfile;
   creditsUsedThisMonth: number;
   plansCatalog?: PlanConfigDTO[];
+  publishDomain?: string;
   onUpdateProfile: (next: UserProfile) => void;
   onOpenMobileMenu: () => void;
 }
@@ -81,9 +83,11 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   userProfile,
   creditsUsedThisMonth,
   plansCatalog,
+  publishDomain,
   onUpdateProfile,
   onOpenMobileMenu,
 }) => {
+  const activePublishDomain = publishDomain || getClientDomainConfig().publishDomain;
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>(
     userProfile.billingCycle ?? 'monthly'
   );
@@ -405,7 +409,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                 {(freePlan?.features?.length
                   ? freePlan.features
                   : [
-                      'Public projects & *.selvixtech.online preview',
+                      `Public projects & *.${activePublishDomain} preview`,
                       'Zero-cost Free Auto-Fix & One-Click Undo',
                       'Clean HTML5/PHP cPanel ZIP export',
                       'Selvix viral badge on live site',
@@ -466,7 +470,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   ? paygoPlan.features
                   : [
                       'M-Pesa, Mixx by Yas, Airtel Money & HaloPesa',
-                      'Instant publish on *.selvixtech.online',
+                      `Instant publish on *.${activePublishDomain}`,
                       'cPanel PHP/HTML ZIP + Click-to-Edit',
                       'WhatsApp fast order support',
                     ]

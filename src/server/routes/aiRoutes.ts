@@ -46,6 +46,14 @@ aiRouter.post('/generate', aiRateLimiter, validateAIBuildRequest, async (req, re
       return;
     }
 
+    if (status === 404) {
+      res.status(502).json({
+        error: 'The configured AI model is unavailable. Please retry or check Admin Panel -> Multi-Agent AI & Keys.',
+        code: 'MODEL_NOT_FOUND',
+      });
+      return;
+    }
+
     if (status === 429) {
       res.status(429).json({
         error: 'Gemini API quota exceeded. Please wait briefly or check your billing quota in Settings > Secrets.',

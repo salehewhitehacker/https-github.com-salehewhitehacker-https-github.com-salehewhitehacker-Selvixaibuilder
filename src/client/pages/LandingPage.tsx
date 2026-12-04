@@ -1,0 +1,1638 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  Code2,
+  Cpu,
+  Globe,
+  Layers,
+  Lock,
+  Menu,
+  Moon,
+  Plus,
+  Sparkles,
+  Sun,
+  X,
+} from 'lucide-react';
+import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
+import type {
+  DomainConfigDTO,
+  PlanConfigDTO,
+  PlatformTemplateSummary,
+  TemplateDefinition,
+} from '../../shared/types/models.ts';
+import { BrandLogo } from '../components/BrandLogo.tsx';
+
+interface LandingPageProps {
+  domainConfig: DomainConfigDTO;
+  templatesCatalog?: PlatformTemplateSummary[] | null;
+  plansCatalog?: PlanConfigDTO[];
+  onOpenAuth: (mode: 'signup' | 'login') => void;
+  onStartWithPrompt: (prompt: string, mode: 'build' | 'plan') => void;
+  onStartWithTemplate: (template: TemplateDefinition) => void;
+}
+
+const HERO_TYPING_PROMPTS = [
+  'A landing page for my logistics startup...',
+  'An online store with M-Pesa and USD checkout...',
+  'A clinic management portal with appointments...',
+  'A fintech dashboard tracking multi-currency payouts...',
+];
+
+const QUICK_STARTER_PROMPTS = [
+  'Build an online store with product catalog, cart, and M-Pesa checkout',
+  'Create a SaaS analytics dashboard with revenue charts and team roles',
+  'Build a modern school portal with student fees and attendance tracking',
+  'Design an agency portfolio site with case studies and booking form',
+];
+
+const CUSTOMER_STORIES = [
+  {
+    id: 'kilimanjaro',
+    company: 'Kilimanjaro Commerce',
+    summary:
+      'Replaced three disconnected SaaS subscriptions with a unified inventory and mobile money portal built in Selvix AI Studio.',
+    before: 'Manual WhatsApp orders and spreadsheet stock tracking across 4 branches.',
+    outcome: 'Launched a custom React storefront + admin ledger in under 48 hours, saving $640/month.',
+  },
+  {
+    id: 'swahilipay',
+    company: 'Dar & Nairobi Ops Collective',
+    summary:
+      'Built internal client onboarding portals and live deployment previews for 14 regional SMEs.',
+    before: 'Waiting 3 weeks per client for custom landing pages and payment forms.',
+    outcome: 'Ships 3–4 tailored client prototypes every week with clean ZIP & custom domain handoff.',
+  },
+  {
+    id: 'nuru',
+    company: 'Nuru Health Clinics',
+    summary:
+      'Digitized patient check-in, doctor schedules, and billing summaries without hiring an external agency.',
+    before: 'Paper intake registers and delayed end-of-day reconciliation.',
+    outcome: 'Cut patient check-in time by 58% across 2 outpatient clinics.',
+  },
+];
+
+const INTEGRATIONS_LIST = [
+  { name: 'Gemini AI', tag: 'Multi-Agent' },
+  { name: 'PostgreSQL', tag: 'Cloud SQL + RLS' },
+  { name: 'React & Vite', tag: 'Frontend' },
+  { name: 'M-Pesa / AzamPay', tag: 'Mobile Money' },
+  { name: 'Stripe', tag: 'Global Cards' },
+  { name: 'GitHub', tag: 'Version Control' },
+  { name: 'Resend', tag: 'Email Delivery' },
+  { name: 'Selvix Host', tag: 'Native Deploy' },
+  { name: 'Custom SSL', tag: 'DNS & TLS' },
+];
+
+export const LandingPage: React.FC<LandingPageProps> = ({
+  domainConfig,
+  templatesCatalog,
+  plansCatalog,
+  onOpenAuth,
+  onStartWithPrompt,
+  onStartWithTemplate,
+}) => {
+  const [heroPrompt, setHeroPrompt] = useState('');
+  const [heroMode, setHeroMode] = useState<'build' | 'plan'>('build');
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [starterMenuOpen, setStarterMenuOpen] = useState(false);
+  const [bottomPrompt, setBottomPrompt] = useState('');
+  const [heroFocused, setHeroFocused] = useState(false);
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [expandedMenuGroup, setExpandedMenuGroup] = useState<'solutions' | 'resources' | null>('solutions');
+  const [miniCardDark, setMiniCardDark] = useState(true);
+  const [expandedStoryId, setExpandedStoryId] = useState<string | null>(null);
+  const [featuredStoryOpen, setFeaturedStoryOpen] = useState(false);
+  const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
+
+  // Animated placeholder
+  const [typedPlaceholder, setTypedPlaceholder] = useState('');
+  const [phraseIdx, setPhraseIdx] = useState(0);
+  const [charIdx, setCharIdx] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+
+  const solutionsRef = useRef<HTMLElement>(null);
+  const capabilitiesRef = useRef<HTMLElement>(null);
+  const pricingRef = useRef<HTMLElement>(null);
+  const securityRef = useRef<HTMLElement>(null);
+  const storiesRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (heroPrompt.length > 0 || heroFocused) return;
+    const phrase = HERO_TYPING_PROMPTS[phraseIdx] ?? HERO_TYPING_PROMPTS[0];
+    const delay = deleting ? 22 : charIdx === phrase.length ? 1600 : 38;
+
+    const timer = window.setTimeout(() => {
+      if (!deleting) {
+        if (charIdx < phrase.length) {
+          setTypedPlaceholder(phrase.slice(0, charIdx + 1));
+          setCharIdx(charIdx + 1);
+        } else {
+          setDeleting(true);
+        }
+      } else {
+        if (charIdx > 0) {
+          setTypedPlaceholder(phrase.slice(0, charIdx - 1));
+          setCharIdx(charIdx - 1);
+        } else {
+          setDeleting(false);
+          setPhraseIdx((prev) => (prev + 1) % HERO_TYPING_PROMPTS.length);
+        }
+      }
+    }, delay);
+
+    return () => window.clearTimeout(timer);
+  }, [heroPrompt, heroFocused, phraseIdx, charIdx, deleting]);
+
+  const templates = useMemo(() => resolveCatalogTemplates(templatesCatalog), [templatesCatalog]);
+
+  const displayPlans: PlanConfigDTO[] = useMemo(() => {
+    if (plansCatalog && plansCatalog.length > 0) {
+      return plansCatalog.slice(0, 4);
+    }
+    return [
+      {
+        id: 'Free',
+        name: 'Free',
+        subtitle: 'Explore AI building & preview live sites',
+        monthlyPriceUsd: 0,
+        defaultMonthlyCredits: 30,
+        tiers: [{ credits: 30, monthlyUsd: 0 }],
+        highlighted: false,
+        features: [
+          `Public projects & *.${domainConfig.publishDomain} preview`,
+          'Editable starter templates & Monaco editor',
+          'Full Vite + React ZIP export',
+        ],
+      },
+      {
+        id: 'Pay-As-You-Go',
+        name: 'Pay-As-You-Go',
+        subtitle: 'Start fast with M-Pesa, Mixx by Yas, or Airtel Money',
+        monthlyPriceUsd: 1,
+        defaultMonthlyCredits: 25,
+        tiers: [{ credits: 25, monthlyUsd: 1 }],
+        highlighted: false,
+        features: [
+          'Instant +25 AI credits from TZS 2,000',
+          'M-Pesa, Mixx by Yas, Airtel Money & HaloPesa',
+          'Free Auto-Fix & One-Click Undo rollback',
+        ],
+      },
+      {
+        id: 'Pro',
+        name: 'Pro',
+        subtitle: 'For builders shipping production web apps',
+        monthlyPriceUsd: 25,
+        defaultMonthlyCredits: 100,
+        tiers: [{ credits: 100, monthlyUsd: 25 }],
+        highlighted: true,
+        features: [
+          `Custom *.${domainConfig.publishDomain} subdomains`,
+          'Removes Selvix badge on published apps',
+          'Unused monthly credits roll over',
+        ],
+      },
+      {
+        id: 'Business',
+        name: 'Business',
+        subtitle: 'For teams, agencies, and custom workspaces',
+        monthlyPriceUsd: 50,
+        defaultMonthlyCredits: 200,
+        tiers: [{ credits: 200, monthlyUsd: 50 }],
+        highlighted: false,
+        features: [
+          'Unlimited team seats & granular RBAC',
+          'Shared brand templates & audit logs',
+          'Enterprise SSO & custom domains ready',
+        ],
+      },
+    ];
+  }, [plansCatalog, domainConfig.publishDomain]);
+
+  const scrollToSection = (ref: React.RefObject<HTMLElement | null>) => {
+    setMenuOpen(false);
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleHeroSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const cleaned = heroPrompt.trim();
+    if (!cleaned) {
+      onOpenAuth('signup');
+      return;
+    }
+    onStartWithPrompt(cleaned, heroMode);
+  };
+
+  const handleBottomSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = bottomPrompt.trim();
+    if (!cleaned) {
+      onOpenAuth('signup');
+      return;
+    }
+    onStartWithPrompt(cleaned, 'build');
+  };
+
+  return (
+    <div className="min-h-screen w-full bg-[#FAF9F6] dark:bg-[#05070D] text-slate-900 dark:text-slate-100 overflow-x-hidden">
+      {/* Top Navigation Bar (Strict 3-Zone Contract) */}
+      <header className="sticky top-0 z-40 h-16 px-4 sm:px-8 border-b border-slate-200/70 dark:border-white/10 bg-[#FAF9F6]/85 dark:bg-[#05070D]/85 backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-6">
+          {/* Zone 1: Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <BrandLogo size={28} className="shrink-0" />
+            <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0">
+              Selvix AI Studio
+            </span>
+          </button>
+
+          {/* Zone 2: Clean Single-Line Nav Links (Desktop) */}
+          <nav className="hidden lg:flex items-center gap-7 text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            <button
+              type="button"
+              onClick={() => scrollToSection(solutionsRef)}
+              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Solutions
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection(capabilitiesRef)}
+              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Capabilities
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection(storiesRef)}
+              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Community
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection(pricingRef)}
+              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Pricing
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection(securityRef)}
+              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Security
+            </button>
+          </nav>
+
+          {/* Zone 3: Primary Action + 3-Line Menu Trigger */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenAuth('login')}
+              className="hidden sm:inline-flex px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Log in
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenAuth('signup')}
+              className="px-4 py-2 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Get started
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              className="w-9 h-9 rounded-full border border-slate-300/90 dark:border-white/15 bg-white/90 dark:bg-white/[0.06] text-slate-800 dark:text-white flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/[0.12] transition-colors shrink-0 cursor-pointer"
+              aria-label="Open menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Full-Screen / Drawer Navigation Menu Overlay (Matching Reference Image 2) */}
+      {menuOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#FAF9F6] dark:bg-[#05070D] flex flex-col justify-between animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
+          {/* Top Bar Inside Menu */}
+          <div className="h-16 px-4 sm:px-8 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-2.5">
+              <BrandLogo size={28} />
+              <span className="font-display text-base font-bold tracking-tight text-slate-950 dark:text-white">
+                Selvix AI Studio
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAuth('signup');
+                }}
+                className="px-4 py-2 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
+              >
+                Get started
+              </button>
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                className="w-9 h-9 rounded-full border border-slate-300 dark:border-white/15 bg-white dark:bg-white/[0.06] text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
+                aria-label="Close menu"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Menu Items List */}
+          <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 max-w-3xl w-full mx-auto divide-y divide-slate-200/80 dark:divide-white/10">
+            {/* Solutions Expandable */}
+            <div className="py-3.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedMenuGroup((prev) => (prev === 'solutions' ? null : 'solutions'))
+                }
+                className="w-full flex items-center justify-between py-1 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+              >
+                <span>Solutions</span>
+                {expandedMenuGroup === 'solutions' ? (
+                  <ChevronDown className="w-4 h-4 text-slate-500" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                )}
+              </button>
+              {expandedMenuGroup === 'solutions' && (
+                <div className="mt-2.5 pl-3 space-y-2 border-l border-slate-200 dark:border-white/10">
+                  {[
+                    {
+                      label: 'Online Stores & M-Pesa Checkout',
+                      prompt: 'Build an e-commerce store with product catalog, cart, and M-Pesa checkout',
+                    },
+                    {
+                      label: 'SaaS Dashboards & Internal Tools',
+                      prompt: 'Create a SaaS operations dashboard with role-based access and analytics',
+                    },
+                    {
+                      label: 'Corporate & Agency Websites',
+                      prompt: 'Create a modern consulting and corporate services website',
+                    },
+                    {
+                      label: 'School & Clinic Portals',
+                      prompt: 'Build a clinic & student portal with schedules and fee receipts',
+                    },
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onStartWithPrompt(item.prompt, 'build');
+                      }}
+                      className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] dark:hover:text-[#60A5FA] cursor-pointer"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Resources Expandable */}
+            <div className="py-3.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedMenuGroup((prev) => (prev === 'resources' ? null : 'resources'))
+                }
+                className="w-full flex items-center justify-between py-1 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+              >
+                <span>Resources</span>
+                {expandedMenuGroup === 'resources' ? (
+                  <ChevronDown className="w-4 h-4 text-slate-500" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                )}
+              </button>
+              {expandedMenuGroup === 'resources' && (
+                <div className="mt-2.5 pl-3 space-y-2 border-l border-slate-200 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setTemplatesModalOpen(true);
+                    }}
+                    className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] cursor-pointer"
+                  >
+                    Starter Templates Gallery
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection(capabilitiesRef)}
+                    className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] cursor-pointer"
+                  >
+                    Native Hosting &amp; Custom Domains
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection(solutionsRef)}
+                    className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] cursor-pointer"
+                  >
+                    Multi-Agent Builder Architecture
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => scrollToSection(storiesRef)}
+              className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span>Community</span>
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => scrollToSection(pricingRef)}
+              className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span>Pricing</span>
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => scrollToSection(securityRef)}
+              className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+            >
+              <span>Security</span>
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            </button>
+          </div>
+
+          {/* Bottom Dual CTA Footer */}
+          <div className="p-4 sm:px-8 border-t border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-[#070B14] shrink-0">
+            <div className="max-w-3xl mx-auto grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAuth('login');
+                }}
+                className="h-12 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-sm font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                Log in
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAuth('signup');
+                }}
+                className="h-12 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Get started
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1. HERO SECTION (Matching Reference Image 1 + Elevated Selvix Gradient) */}
+      <section className="relative min-h-[calc(100vh-4rem)] flex flex-col items-center justify-center px-4 sm:px-8 pt-10 pb-20 overflow-hidden">
+        {/* Lush Selvix Horizon & Prism Backdrop */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          <div
+            className="absolute inset-x-0 bottom-[-14%] h-[78%] blur-[72px] opacity-90 dark:opacity-55"
+            style={{
+              background:
+                'radial-gradient(68% 72% at 50% 96%, rgba(249, 115, 22, 0.85) 0%, rgba(236, 72, 153, 0.72) 34%, rgba(37, 137, 255, 0.65) 66%, transparent 90%)',
+            }}
+          />
+          <div
+            className="absolute -bottom-24 -left-24 w-[60%] h-[55%] rounded-full blur-[90px] opacity-60 dark:opacity-35"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(37, 137, 255, 0.72) 0%, rgba(168, 85, 247, 0.45) 55%, transparent 82%)',
+            }}
+          />
+        </div>
+
+        <div className="relative z-10 w-full max-w-2xl mx-auto text-center space-y-6">
+          <div className="space-y-3">
+            <h1
+              className="font-display font-bold tracking-tight text-slate-950 dark:text-white leading-[1.08]"
+              style={{ fontSize: 'clamp(2.25rem, 4.8vw, 3.75rem)', textWrap: 'balance' }}
+            >
+              Build something remarkable
+            </h1>
+            <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
+              Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Studio.
+            </p>
+          </div>
+
+          {/* Floating Hero Prompt Box */}
+          <form
+            onSubmit={handleHeroSubmit}
+            className="relative rounded-3xl border border-white/80 dark:border-white/15 bg-white/95 dark:bg-[#0B1222]/95 backdrop-blur-xl shadow-[0_24px_64px_-18px_rgba(11,31,74,0.22)] p-4 sm:p-5 text-left space-y-3"
+          >
+            <textarea
+              rows={3}
+              value={heroPrompt}
+              onFocus={() => setHeroFocused(true)}
+              onBlur={() => setHeroFocused(false)}
+              onChange={(e) => setHeroPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleHeroSubmit();
+                }
+              }}
+              placeholder={heroFocused ? 'Describe the website or app you want to build...' : typedPlaceholder || HERO_TYPING_PROMPTS[0]}
+              className="w-full resize-none bg-transparent text-sm sm:text-base text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none leading-relaxed"
+            />
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="relative flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStarterMenuOpen((v) => !v);
+                    setModeMenuOpen(false);
+                  }}
+                  className="w-9 h-9 rounded-full border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.12] flex items-center justify-center transition-colors cursor-pointer"
+                  title="Pick a starter prompt"
+                  aria-label="Pick a starter prompt"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+
+                {starterMenuOpen && (
+                  <div className="absolute left-0 bottom-12 z-30 w-72 sm:w-80 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] shadow-2xl p-2 space-y-1">
+                    <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                      Try an example prompt
+                    </div>
+                    {QUICK_STARTER_PROMPTS.map((sample) => (
+                      <button
+                        key={sample}
+                        type="button"
+                        onClick={() => {
+                          setHeroPrompt(sample);
+                          setStarterMenuOpen(false);
+                        }}
+                        className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                      >
+                        {sample}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModeMenuOpen((v) => !v);
+                      setStarterMenuOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  >
+                    <span>{heroMode === 'build' ? 'Build' : 'Plan'}</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  </button>
+
+                  {modeMenuOpen && (
+                    <div className="absolute right-0 bottom-10 z-30 w-36 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] shadow-xl p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHeroMode('build');
+                          setModeMenuOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        <span>Build</span>
+                        {heroMode === 'build' && <Check className="w-3.5 h-3.5 text-[#0B57D0]" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHeroMode('plan');
+                          setModeMenuOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        <span>Plan</span>
+                        {heroMode === 'plan' && <Check className="w-3.5 h-3.5 text-[#0B57D0]" />}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-9 h-9 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                  aria-label="Start building with prompt"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <button
+            type="button"
+            onClick={() => scrollToSection(solutionsRef)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800/80 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white transition-colors pt-2 cursor-pointer"
+          >
+            <span>Explore what Selvix can build</span>
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </section>
+
+      {/* 2. ONE PLATFORM, ENDLESS POSSIBILITIES (Reference Image 4 + Interactive Showcase) */}
+      <section ref={solutionsRef} className="py-20 px-4 sm:px-8 max-w-7xl mx-auto space-y-12">
+        <div className="max-w-2xl mx-auto text-center space-y-5">
+          <h2
+            className="font-display font-bold tracking-tight text-slate-950 dark:text-white leading-tight"
+            style={{ fontSize: 'clamp(1.85rem, 3.6vw, 3rem)', textWrap: 'balance' }}
+          >
+            One platform.
+            <br />
+            Endless possibilities.
+          </h2>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => setTemplatesModalOpen(true)}
+              className="px-5 py-2.5 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-xs sm:text-sm font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+            >
+              View templates
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenAuth('signup')}
+              className="px-5 py-2.5 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+            >
+              Get started
+            </button>
+          </div>
+        </div>
+
+        {/* Interactive Mini UI Cards Strip */}
+        <div className="grid md:grid-cols-3 gap-6 items-stretch">
+          {/* Card 1: Revenue Tracker Showcase */}
+          <div className="flex flex-col gap-2.5">
+            <div className="px-3.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#0D1322] text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
+              Show this month&apos;s M-Pesa &amp; USD revenue.
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onStartWithPrompt(
+                  'Create a multi-currency revenue dashboard tracking TZS M-Pesa, KES, NGN, and USD settlements with interactive charts',
+                  'build'
+                )
+              }
+              className="flex-1 text-left rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 flex flex-col justify-between gap-4 hover:border-[#0B57D0]/60 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Monthly Volume</div>
+                  <div className="text-2xl font-bold text-slate-950 dark:text-white tabular-nums">
+                    $48,250
+                  </div>
+                </div>
+                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  +22.4%
+                </span>
+              </div>
+              <svg viewBox="0 0 280 80" className="w-full h-20 overflow-visible" aria-hidden="true">
+                <defs>
+                  <linearGradient id="selvixSpark" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#2589FF" />
+                    <stop offset="60%" stopColor="#EC4899" />
+                    <stop offset="100%" stopColor="#F97316" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M4 66 C 48 64, 72 44, 108 48 C 142 52, 168 24, 206 28 C 234 31, 256 14, 274 10"
+                  fill="none"
+                  stroke="url(#selvixSpark)"
+                  strokeWidth="3.5"
+                  strokeLinecap="round"
+                />
+                <circle cx="274" cy="10" r="5" fill="#F97316" />
+              </svg>
+            </button>
+          </div>
+
+          {/* Card 2: Product Launch Browser Window Showcase */}
+          <div className="flex flex-col gap-2.5">
+            <div className="px-3.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#0D1322] text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
+              Make a landing page for our summer launch.
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onStartWithPrompt(
+                  'Make a vibrant summer product launch landing page with interactive countdown, pricing tiers, and email waitlist',
+                  'build'
+                )
+              }
+              className="flex-1 text-left rounded-2xl overflow-hidden border border-slate-200/90 dark:border-white/10 p-5 flex flex-col justify-between text-white relative group cursor-pointer"
+              style={{
+                background:
+                  'linear-gradient(135deg, #2589FF 0%, #9333EA 48%, #F97316 100%)',
+              }}
+            >
+              <div className="flex items-center justify-between text-[11px] opacity-90">
+                <span className="font-semibold">Selvix Launch</span>
+                <span>01 / 04</span>
+              </div>
+              <div className="py-4 space-y-1.5">
+                <div className="text-2xl font-display font-bold tracking-tight">Launch Week</div>
+                <div className="text-xs text-white/85">
+                  Instant storefront generated in 1 prompt
+                </div>
+              </div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold group-hover:translate-x-0.5 transition-transform">
+                <span>Build similar site</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </div>
+            </button>
+          </div>
+
+          {/* Card 3: Interactive Light/Dark Toggle Card */}
+          <div className="flex flex-col gap-2.5">
+            <div className="px-3.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#0D1322] text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
+              Always include a smooth dark mode toggle.
+            </div>
+            <div
+              className={`flex-1 rounded-2xl border p-5 flex flex-col justify-between transition-colors ${
+                miniCardDark
+                  ? 'bg-[#0B1222] border-white/10 text-white'
+                  : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold">Theme Preview</span>
+                {miniCardDark ? (
+                  <Moon className="w-4 h-4 text-orange-400" />
+                ) : (
+                  <Sun className="w-4 h-4 text-[#0B57D0]" />
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-4 py-3">
+                <div>
+                  <div className="text-sm font-bold">
+                    {miniCardDark ? 'Obsidian Dark' : 'Crisp Light'}
+                  </div>
+                  <div
+                    className={`text-xs ${
+                      miniCardDark ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    Tap switch to preview
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMiniCardDark((v) => !v)}
+                  className={`w-14 h-8 rounded-full p-1 transition-colors flex items-center cursor-pointer ${
+                    miniCardDark
+                      ? 'bg-gradient-to-r from-[#2589FF] to-[#F97316] justify-end'
+                      : 'bg-slate-200 justify-start'
+                  }`}
+                  aria-label="Toggle demo card theme"
+                >
+                  <span className="w-6 h-6 rounded-full bg-white shadow-sm block" />
+                </button>
+              </div>
+              <div
+                className={`text-[11px] ${
+                  miniCardDark ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                Automatic WCAG contrast pairing built in.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Starter Templates Row (Real local assets with CSS fallback) */}
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-2">
+          {templates.slice(0, 4).map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => onStartWithTemplate(tpl)}
+              className="group text-left rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden hover:border-[#0B57D0]/60 transition-colors cursor-pointer flex flex-col"
+            >
+              <div className="relative aspect-[16/10] w-full bg-gradient-to-br from-[#0B57D0]/15 via-slate-100 to-orange-500/15 dark:from-[#0B57D0]/25 dark:via-[#0D1322] dark:to-orange-500/20 overflow-hidden">
+                {tpl.previewImage ? (
+                  <img
+                    src={tpl.previewImage}
+                    alt={tpl.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <Layers className="w-7 h-7 text-[#0B57D0]" />
+                  </div>
+                )}
+              </div>
+              <div className="p-4 flex-1 flex flex-col justify-between gap-2">
+                <div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {tpl.category}
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
+                    {tpl.name}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">
+                    {tpl.tagline}
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA] pt-1">
+                  <span>Use template</span>
+                  <ArrowRight className="w-3 h-3" />
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* 3. CAPABILITIES STACK (Reference Image 5 — Payments, Hosting, Security, Multi-Agent) */}
+      <section ref={capabilitiesRef} className="py-12 px-4 sm:px-8 max-w-5xl mx-auto space-y-5">
+        {/* Card 1: Payments & Global + East Africa Corridors */}
+        <div className="rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden">
+          <div className="relative h-56 sm:h-64 bg-gradient-to-b from-slate-50 via-blue-50/40 to-white dark:from-[#070C18] dark:via-[#0A1328] dark:to-[#0D1322] overflow-hidden p-4 sm:p-6">
+            {/* Clean Stylized Corridor SVG */}
+            <svg
+              viewBox="0 0 640 220"
+              className="w-full h-full opacity-90"
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id="payArc" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#2589FF" />
+                  <stop offset="50%" stopColor="#EC4899" />
+                  <stop offset="100%" stopColor="#F97316" />
+                </linearGradient>
+              </defs>
+              {/* Subtle latitude/longitude grid */}
+              <g stroke="currentColor" className="text-slate-200 dark:text-white/10" strokeWidth="1">
+                <line x1="0" y1="55" x2="640" y2="55" />
+                <line x1="0" y1="110" x2="640" y2="110" />
+                <line x1="0" y1="165" x2="640" y2="165" />
+                <line x1="160" y1="0" x2="160" y2="220" />
+                <line x1="320" y1="0" x2="320" y2="220" />
+                <line x1="480" y1="0" x2="480" y2="220" />
+              </g>
+              {/* Payment settlement arcs connecting Dar, Nairobi, Lagos, London, New York */}
+              <path
+                d="M 110 72 Q 240 20 355 96"
+                fill="none"
+                stroke="url(#payArc)"
+                strokeWidth="2.2"
+              />
+              <path
+                d="M 355 96 Q 430 130 465 152"
+                fill="none"
+                stroke="url(#payArc)"
+                strokeWidth="2.2"
+              />
+              <path
+                d="M 355 96 Q 450 48 530 66"
+                fill="none"
+                stroke="url(#payArc)"
+                strokeWidth="2.2"
+              />
+              <circle cx="110" cy="72" r="5" fill="#2589FF" />
+              <circle cx="355" cy="96" r="5" fill="#EC4899" />
+              <circle cx="465" cy="152" r="5" fill="#F97316" />
+              <circle cx="530" cy="66" r="5" fill="#0B57D0" />
+            </svg>
+
+            {/* Floating Real Settlement Currency Indicators */}
+            <div className="absolute top-6 left-6 sm:left-12 rounded-xl border border-slate-200/90 dark:border-white/15 bg-white/95 dark:bg-[#0B1222]/95 px-3 py-1.5 text-xs font-semibold shadow-sm tabular-nums">
+              USD $48 <span className="text-emerald-600 dark:text-emerald-400">Paid</span>
+            </div>
+            <div className="hidden sm:block absolute top-10 right-12 rounded-xl border border-slate-200/90 dark:border-white/15 bg-white/95 dark:bg-[#0B1222]/95 px-3 py-1.5 text-xs font-semibold shadow-sm tabular-nums">
+              GBP £56 <span className="text-emerald-600 dark:text-emerald-400">Paid</span>
+            </div>
+            <div className="absolute bottom-8 left-1/2 -translate-x-1/2 sm:translate-x-0 sm:left-56 rounded-xl border border-slate-200/90 dark:border-white/15 bg-white/95 dark:bg-[#0B1222]/95 px-3 py-1.5 text-xs font-semibold shadow-sm tabular-nums">
+              TZS 45,000 M-Pesa <span className="text-emerald-600 dark:text-emerald-400">Paid</span>
+            </div>
+            <div className="hidden md:block absolute bottom-8 right-16 rounded-xl border border-slate-200/90 dark:border-white/15 bg-white/95 dark:bg-[#0B1222]/95 px-3 py-1.5 text-xs font-semibold shadow-sm tabular-nums">
+              KES 6,500 <span className="text-emerald-600 dark:text-emerald-400">Paid</span>
+            </div>
+          </div>
+
+          <div className="p-6 sm:p-8 space-y-1.5">
+            <h3 className="font-display text-lg sm:text-xl font-bold text-slate-950 dark:text-white">
+              Payments, ready locally and globally
+            </h3>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+              Accept M-Pesa, Mixx by Yas, Airtel Money, Stripe, and PayPal with multi-currency pricing across East Africa and global markets.
+            </p>
+          </div>
+        </div>
+
+        {/* Cards 2, 3, 4 */}
+        <div className="grid md:grid-cols-2 gap-5">
+          <div className="rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 sm:p-8 space-y-3">
+            <div className="w-10 h-10 rounded-xl bg-[#0B57D0]/10 text-[#0B57D0] dark:text-[#60A5FA] flex items-center justify-center">
+              <Cloud className="w-5 h-5" />
+            </div>
+            <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+              Native hosting &amp; custom domains
+            </h3>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Selvix handles preview deployments, domain routing on{' '}
+              <span className="font-mono text-slate-800 dark:text-slate-200">
+                *.{domainConfig.publishDomain}
+              </span>
+              , SSL checks, and full Vite + React ZIP exports. Your code always stays yours.
+            </p>
+          </div>
+
+          <div
+            ref={securityRef as React.RefObject<HTMLDivElement>}
+            className="rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 sm:p-8 space-y-3"
+          >
+            <div className="w-10 h-10 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 flex items-center justify-center">
+              <Lock className="w-5 h-5" />
+            </div>
+            <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+              Safe and secure, as standard
+            </h3>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Built on PostgreSQL Row-Level Security, encrypted server-side secrets, strict domain verification, and immutable audit trails.
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div className="flex items-start gap-4">
+            <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+              <Cpu className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                Multi-Agent Architect, Coder &amp; Auto-Debugger
+              </h3>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                Every prompt runs through structured planning, clean TypeScript/React generation, live sandbox verification, and zero-cost error auto-fixing.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenAuth('signup')}
+            className="px-5 py-2.5 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Try the Builder
+          </button>
+        </div>
+      </section>
+
+      {/* 4. SCALE & SPEED METRICS (Reference Image 6) */}
+      <section className="py-16 px-4 sm:px-8 max-w-5xl mx-auto space-y-10">
+        <div className="max-w-xl space-y-4">
+          <h2
+            className="font-display font-bold tracking-tight text-slate-950 dark:text-white leading-tight"
+            style={{ fontSize: 'clamp(1.5rem, 3vw, 2.25rem)', textWrap: 'balance' }}
+          >
+            Solo founders, agencies, and growing companies build with Selvix AI Studio.
+          </h2>
+          <button
+            type="button"
+            onClick={() => scrollToSection(storiesRef)}
+            className="px-5 py-2.5 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+          >
+            See customer stories
+          </button>
+        </div>
+
+        <div className="rounded-3xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 sm:p-10 relative overflow-hidden">
+          <div className="relative z-10 grid sm:grid-cols-3 gap-8">
+            <div className="space-y-1">
+              <div className="font-display text-3xl sm:text-4xl font-bold text-[#0B57D0] dark:text-[#60A5FA] tabular-nums">
+                &lt; 60s
+              </div>
+              <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                Prompt to live app preview
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Real React, Tailwind &amp; TypeScript output
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="font-display text-3xl sm:text-4xl font-bold text-pink-600 dark:text-pink-400 tabular-nums">
+                3 Agents
+              </div>
+              <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                Architect, Coder &amp; Auto-Fix
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Plus free One-Click Undo on every edit
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="font-display text-3xl sm:text-4xl font-bold text-orange-500 tabular-nums">
+                100% Own
+              </div>
+              <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                Full source &amp; ZIP exports
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Zero lock-in with custom domain support
+              </div>
+            </div>
+          </div>
+
+          {/* Upward Curve Graphic */}
+          <svg
+            viewBox="0 0 800 120"
+            className="w-full h-24 mt-6 opacity-85"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="growthStroke" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#2589FF" />
+                <stop offset="50%" stopColor="#EC4899" />
+                <stop offset="100%" stopColor="#F97316" />
+              </linearGradient>
+              <linearGradient id="growthBars" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#F97316" stopOpacity="0.35" />
+                <stop offset="100%" stopColor="#F97316" stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M 40 112 Q 420 105 780 12 L 780 118 L 40 118 Z"
+              fill="url(#growthBars)"
+            />
+            <path
+              d="M 40 112 Q 420 105 780 12"
+              fill="none"
+              stroke="url(#growthStroke)"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      </section>
+
+      {/* 5. PROOF IN PRODUCTION & CUSTOMER STORIES (Reference Image 7) */}
+      <section ref={storiesRef} className="py-12 px-4 sm:px-8 max-w-5xl mx-auto space-y-5">
+        <div className="flex items-end justify-between gap-4">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
+            Proof in production
+          </h2>
+          <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline">
+            Real workflows shipped on Selvix
+          </span>
+        </div>
+
+        {/* Featured Editorial Story Card */}
+        <div className="relative rounded-3xl overflow-hidden border border-slate-200/90 dark:border-white/10 bg-[#0B1222] text-white min-h-[340px] flex flex-col justify-between p-6 sm:p-10">
+          {templates[0]?.previewImage && (
+            <img
+              src={templates[0].previewImage}
+              alt="Featured Selvix production storefront"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover opacity-35"
+            />
+          )}
+          <div
+            className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-[#0B1F4A]/50"
+            aria-hidden="true"
+          />
+
+          <div className="relative z-10 flex items-center justify-between gap-3">
+            <span className="font-display font-bold text-base sm:text-lg tracking-tight">
+              PayBridge Regional Studio
+            </span>
+            <button
+              type="button"
+              onClick={() => setFeaturedStoryOpen((v) => !v)}
+              className="px-4 py-2 rounded-full bg-white text-slate-950 hover:bg-slate-100 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              {featuredStoryOpen ? 'Hide details' : 'Read the story'}
+            </button>
+          </div>
+
+          <div className="relative z-10 max-w-2xl space-y-4 pt-12">
+            <h3 className="font-display text-2xl sm:text-3xl font-bold leading-snug">
+              How product teams ship client demos and payment portals 4x faster with Selvix AI Studio
+            </h3>
+            <div className="grid sm:grid-cols-3 gap-3 text-xs text-slate-200 pt-1">
+              <div className="tabular-nums">
+                <span className="font-bold text-white">50%+</span> less time from brief to demo
+              </div>
+              <div className="tabular-nums">
+                <span className="font-bold text-white">3–4</span> interactive apps built per week
+              </div>
+              <div className="tabular-nums">
+                <span className="font-bold text-white">6 min</span> average first working build
+              </div>
+            </div>
+
+            {featuredStoryOpen && (
+              <div className="rounded-2xl border border-white/15 bg-black/55 backdrop-blur-md p-4 text-xs text-slate-200 leading-relaxed space-y-1.5">
+                <p>
+                  Instead of wiring boilerplate layouts and payment forms from scratch before every client pitch, the team describes the workflow in Selvix AI Studio, iterates live with Click-to-Edit, and exports or publishes straight from the dashboard.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Expandable Customer Story Rows */}
+        <div className="grid gap-3">
+          {CUSTOMER_STORIES.map((story) => {
+            const isOpen = expandedStoryId === story.id;
+            return (
+              <div
+                key={story.id}
+                className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 transition-colors"
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <div className="font-display text-sm font-bold text-slate-950 dark:text-white">
+                      {story.company}
+                    </div>
+                    <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                      {story.summary}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedStoryId(isOpen ? null : story.id)}
+                    className="w-8 h-8 rounded-full border border-slate-200 dark:border-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.08] shrink-0 cursor-pointer"
+                    aria-label={isOpen ? `Collapse ${story.company}` : `Expand ${story.company}`}
+                  >
+                    {isOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+
+                {isOpen && (
+                  <div className="mt-4 pt-4 border-t border-slate-100 dark:border-white/10 grid sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <div className="font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                        Before Selvix
+                      </div>
+                      <p className="text-slate-700 dark:text-slate-300">{story.before}</p>
+                    </div>
+                    <div>
+                      <div className="font-semibold text-[#0B57D0] dark:text-[#60A5FA] mb-1">
+                        Production Outcome
+                      </div>
+                      <p className="text-slate-900 dark:text-white font-medium">{story.outcome}</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 6. ECOSYSTEM & INTEGRATIONS (Reference Image 8) */}
+      <section className="py-16 px-4 sm:px-8 max-w-5xl mx-auto space-y-10">
+        <div className="text-center space-y-3 max-w-xl mx-auto">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
+            For building and beyond
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Connect databases, payment rails, AI models, and custom domains inside one cohesive workspace.
+          </p>
+        </div>
+
+        <div
+          className="rounded-3xl p-6 sm:p-10 text-white relative overflow-hidden"
+          style={{
+            background:
+              'linear-gradient(155deg, #0B1F4A 0%, #0B57D0 42%, #EC4899 82%, #F97316 100%)',
+          }}
+        >
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 max-w-3xl mx-auto">
+            {INTEGRATIONS_LIST.map((item) => (
+              <div
+                key={item.name}
+                className="rounded-2xl bg-white/15 backdrop-blur-md border border-white/20 px-4 py-3.5 flex items-center justify-between gap-2"
+              >
+                <div>
+                  <div className="text-xs sm:text-sm font-bold text-white">{item.name}</div>
+                  <div className="text-[11px] text-white/80">{item.tag}</div>
+                </div>
+                <Sparkles className="w-4 h-4 text-white/75 shrink-0" />
+              </div>
+            ))}
+          </div>
+
+          <div className="text-center mt-8 space-y-1">
+            <div className="font-display text-lg sm:text-xl font-bold">
+              Your entire app stack, connected
+            </div>
+            <p className="text-xs text-white/85">
+              Deploy to preview routes immediately and bind your own domain whenever you launch.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 7. TRANSPARENT PRICING PREVIEW */}
+      <section ref={pricingRef} className="py-14 px-4 sm:px-8 max-w-6xl mx-auto space-y-8">
+        <div className="text-center max-w-xl mx-auto space-y-2">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
+            Flexible plans from TZS 2,000 to Enterprise
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Start free or top up locally with M-Pesa, Mixx by Yas, Airtel Money, Stripe, and PayPal.
+          </p>
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {displayPlans.map((plan) => (
+            <div
+              key={plan.id}
+              className={`rounded-2xl border p-6 flex flex-col justify-between gap-5 ${
+                plan.highlighted
+                  ? 'border-[#0B57D0] bg-white dark:bg-[#0D1322] shadow-lg'
+                  : 'border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322]'
+              }`}
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
+                    {plan.name}
+                  </h3>
+                  {plan.highlighted && (
+                    <span className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA]">
+                      Popular
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">{plan.subtitle}</p>
+                <div className="flex items-baseline gap-1 tabular-nums pt-1">
+                  <span className="text-2xl font-bold text-slate-950 dark:text-white">
+                    ${plan.monthlyPriceUsd}
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">/ month</span>
+                </div>
+                <ul className="space-y-2 pt-2 border-t border-slate-100 dark:border-white/10 text-xs text-slate-600 dark:text-slate-300">
+                  {plan.features.slice(0, 3).map((feat) => (
+                    <li key={feat} className="flex items-start gap-2">
+                      <Check className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA] shrink-0 mt-0.5" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenAuth('signup')}
+                className={`w-full py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                  plan.highlighted
+                    ? 'bg-[#0B57D0] hover:bg-blue-600 text-white'
+                    : 'border border-slate-200 dark:border-white/15 text-slate-800 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06]'
+                }`}
+              >
+                Get started
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 8. BOTTOM CONVERSION BANNER (Reference Image 9) */}
+      <section className="relative bg-[#05070D] text-white pt-20 pb-24 px-4 sm:px-8 overflow-hidden">
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-[-10%] h-[82%] blur-[80px] opacity-85"
+          style={{
+            background:
+              'radial-gradient(70% 70% at 50% 95%, rgba(249, 115, 22, 0.88) 0%, rgba(236, 72, 153, 0.72) 38%, rgba(37, 137, 255, 0.65) 70%, transparent 92%)',
+          }}
+          aria-hidden="true"
+        />
+
+        <div className="relative z-10 max-w-2xl mx-auto text-center space-y-6">
+          <h2
+            className="font-display font-bold tracking-tight leading-tight"
+            style={{ fontSize: 'clamp(1.85rem, 4vw, 3rem)', textWrap: 'balance' }}
+          >
+            Ready to bring your idea to life?
+          </h2>
+
+          <form
+            onSubmit={handleBottomSubmit}
+            className="rounded-3xl bg-white/95 text-slate-900 p-4 sm:p-5 shadow-2xl text-left space-y-3"
+          >
+            <textarea
+              rows={2}
+              value={bottomPrompt}
+              onChange={(e) => setBottomPrompt(e.target.value)}
+              placeholder="Describe the website or app you want to launch..."
+              className="w-full resize-none bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-500">
+                Free starter credits included on signup
+              </span>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0B1F4A] hover:bg-[#0B57D0] text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <span>Build now</span>
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      {/* 9. DARK FOOTER (Reference Images 10 & 11) */}
+      <footer className="bg-[#05070D] text-slate-300 border-t border-white/10 pt-14 pb-12 px-4 sm:px-8">
+        <div className="max-w-6xl mx-auto space-y-12">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <BrandLogo size={32} />
+              <span className="font-display font-bold text-base text-white">
+                Selvix AI Studio
+              </span>
+            </div>
+            <div className="text-xs text-slate-400 font-mono">
+              {domainConfig.studioDomain} · {domainConfig.supportEmail}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-8 text-xs">
+            <div className="space-y-3">
+              <div className="font-bold text-white">Product</div>
+              <ul className="space-y-2 text-slate-400">
+                <li>
+                  <button type="button" onClick={() => onOpenAuth('signup')} className="hover:text-white cursor-pointer">
+                    AI App Builder
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => setTemplatesModalOpen(true)} className="hover:text-white cursor-pointer">
+                    Starter Templates
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => scrollToSection(pricingRef)} className="hover:text-white cursor-pointer">
+                    Plans &amp; Pricing
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => scrollToSection(capabilitiesRef)} className="hover:text-white cursor-pointer">
+                    Native Hosting
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-3">
+              <div className="font-bold text-white">Solutions</div>
+              <ul className="space-y-2 text-slate-400">
+                <li>
+                  <button type="button" onClick={() => scrollToSection(solutionsRef)} className="hover:text-white cursor-pointer">
+                    Online Stores
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => scrollToSection(solutionsRef)} className="hover:text-white cursor-pointer">
+                    Fintech Portals
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => scrollToSection(solutionsRef)} className="hover:text-white cursor-pointer">
+                    Agencies &amp; Teams
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => scrollToSection(solutionsRef)} className="hover:text-white cursor-pointer">
+                    Internal Tools
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-3">
+              <div className="font-bold text-white">Resources</div>
+              <ul className="space-y-2 text-slate-400">
+                <li>
+                  <button type="button" onClick={() => scrollToSection(storiesRef)} className="hover:text-white cursor-pointer">
+                    Customer Stories
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => scrollToSection(securityRef)} className="hover:text-white cursor-pointer">
+                    Security &amp; RLS
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => onOpenAuth('login')} className="hover:text-white cursor-pointer">
+                    Sign In
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-3">
+              <div className="font-bold text-white">Legal &amp; Support</div>
+              <ul className="space-y-2 text-slate-400">
+                <li>
+                  <button type="button" onClick={() => setLegalDoc('privacy')} className="hover:text-white cursor-pointer">
+                    Privacy Policy
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => setLegalDoc('terms')} className="hover:text-white cursor-pointer">
+                    Terms of Service
+                  </button>
+                </li>
+                <li className="font-mono text-[11px] text-slate-400 break-all">
+                  {domainConfig.supportEmail}
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="pt-8 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-[11px] text-slate-500">
+            <span>© {new Date().getFullYear()} Selvix AI Studio. All rights reserved.</span>
+            <span className="inline-flex items-center gap-1.5 text-slate-400">
+              <Globe className="w-3.5 h-3.5" />
+              <span>EN / SW · Global &amp; East Africa Ready</span>
+            </span>
+          </div>
+        </div>
+      </footer>
+
+      {/* Templates Gallery Quick Modal */}
+      {templatesModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs"
+          onClick={() => setTemplatesModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[85vh] rounded-3xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B1222] overflow-hidden flex flex-col shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between">
+              <div>
+                <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
+                  Selvix AI Studio Starter Templates
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Pick any starter template to sign up and customize immediately.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTemplatesModalOpen(false)}
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+                aria-label="Close templates gallery"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto grid sm:grid-cols-2 md:grid-cols-3 gap-4">
+              {templates.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => {
+                    setTemplatesModalOpen(false);
+                    onStartWithTemplate(tpl);
+                  }}
+                  className="text-left rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1322] overflow-hidden hover:border-[#0B57D0] transition-colors cursor-pointer flex flex-col"
+                >
+                  <div className="aspect-[16/10] bg-gradient-to-br from-[#0B57D0]/15 to-orange-500/15 overflow-hidden">
+                    {tpl.previewImage ? (
+                      <img
+                        src={tpl.previewImage}
+                        alt={tpl.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center">
+                        <Code2 className="w-6 h-6 text-[#0B57D0]" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-3.5 space-y-1">
+                    <div className="text-[11px] text-slate-500">{tpl.category}</div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">{tpl.name}</div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
+                      {tpl.tagline}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Legal Summary Modal */}
+      {legalDoc && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={() => setLegalDoc(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1222] p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                {legalDoc === 'terms'
+                  ? 'Selvix AI Studio — Terms of Service'
+                  : 'Selvix AI Studio — Privacy Policy'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setLegalDoc(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                aria-label="Close legal dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="text-xs text-slate-600 dark:text-slate-300 space-y-2.5 leading-relaxed">
+              {legalDoc === 'terms' ? (
+                <>
+                  <p>
+                    Selvix AI Studio empowers you to build, edit, preview, export, and publish web applications. You retain ownership of all source code generated in your workspace.
+                  </p>
+                  <p>
+                    Free accounts include starter credits and display the Selvix watermark badge on published previews. Paid plans unlock higher monthly credits and white-label deployments.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    User authentication tokens, project configurations, and secrets are protected using PostgreSQL Row-Level Security and encrypted credential storage.
+                  </p>
+                  <p>
+                    For privacy inquiries, contact{' '}
+                    <span className="font-mono font-semibold text-[#0B57D0] dark:text-[#60A5FA]">
+                      {domainConfig.supportEmail}
+                    </span>
+                    .
+                  </p>
+                </>
+              )}
+            </div>
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setLegalDoc(null)}
+                className="px-4 py-2 rounded-lg bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

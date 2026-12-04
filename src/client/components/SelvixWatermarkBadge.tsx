@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
+import { getClientDomainConfig } from '../services/domainRuntime.ts';
 
 interface SelvixWatermarkBadgeProps {
   onRequestUpgrade?: () => void;
   previewOnly?: boolean;
+  studioUrl?: string;
 }
 
 /**
@@ -15,7 +17,9 @@ interface SelvixWatermarkBadgeProps {
 export const SelvixWatermarkBadge: React.FC<SelvixWatermarkBadgeProps> = ({
   onRequestUpgrade,
   previewOnly = false,
+  studioUrl,
 }) => {
+  const resolvedStudioUrl = studioUrl || getClientDomainConfig().studioUrl;
   const [dismissedForView, setDismissedForView] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
 
@@ -82,7 +86,7 @@ export const SelvixWatermarkBadge: React.FC<SelvixWatermarkBadgeProps> = ({
         title="Edit with Selvix AI — Pro ($25/mo)+ removes watermark permanently"
       >
         <a
-          href="https://builder.selvixtech.online"
+          href={resolvedStudioUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 text-[10.5px] leading-none tracking-tight no-underline whitespace-nowrap"

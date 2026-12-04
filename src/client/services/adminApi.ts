@@ -2,11 +2,14 @@ import type {
   AIConfigSummary,
   AdminAnalyticsDTO,
   AdminDeploymentRecord,
+  AdminDomainManagementDTO,
   AdminProjectRecord,
   AdminSessionInfo,
   AdminUserRecord,
   AnalyticsDateRange,
   AuditLogEntry,
+  DomainConfigDTO,
+  DomainHealthCheckDTO,
   IntegrationConfigSummary,
   PaymentTransactionDTO,
   PlanConfigDTO,
@@ -20,6 +23,7 @@ import type {
 export async function fetchPublicCatalog(): Promise<{
   templates: PlatformTemplateSummary[];
   plans: PlanConfigDTO[];
+  domains?: DomainConfigDTO;
 }> {
   const res = await fetch('/api/public/catalog');
   if (!res.ok) throw new Error('Failed to load platform catalog.');
@@ -585,7 +589,7 @@ export async function updateAdminIntegrations(
 
 export async function testAdminIntegration(
   token: string,
-  provider: 'vercel' | 'netlify' | 'stripe' | 'flutterwave' | 'resend'
+  provider: 'selvix_vps' | 'cloudflare' | 'stripe' | 'flutterwave' | 'resend'
 ): Promise<{ ok: boolean; provider: string; latencyMs?: number; detail?: string; error?: string }> {
   const res = await fetch('/api/admin/integrations/test', {
     method: 'POST',
@@ -694,3 +698,47 @@ export async function updateAdminReferralStatus(
   if (!res.ok) throw new Error(data.error || 'Failed to update referral status.');
   return data.referral;
 }
+
+export async function fetchAdminDomains(token: string): Promise<AdminDomainManagementDTO> {
+  const res = await fetch('/api/admin/domains', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load domain management settings.');
+  return data;
+}
+
+export async function updateAdminDomains(
+  token: string,
+  payload: { studioDomain: string; publishDomain: string; supportEmail?: string }
+): Promise<AdminDomainManagementDTO> {
+  const res = await fetch('/api/admin/domains', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save domain settings.');
+  return data;
+}
+
+export async function checkAdminDomainHealth(
+  token: string,
+  customDomain?: string
+): Promise<{ ok: boolean; checks: DomainHealthCheckDTO[] }> {
+  const res = await fetch('/api/admin/domains/check', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(customDomain ? { customDomain } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to inspect domain DNS and SSL status.');
+  return data;
+}
+

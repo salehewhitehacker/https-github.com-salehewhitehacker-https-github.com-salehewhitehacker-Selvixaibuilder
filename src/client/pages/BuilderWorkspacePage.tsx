@@ -25,6 +25,7 @@ import type {
   AppRoute,
   CollaboratorRole,
   ConversationMessage,
+  DomainConfigDTO,
   GeneratedMediaItem,
   LinkAccessPermission,
   Project,
@@ -36,6 +37,7 @@ import type {
   WatermarkEntitlementDTO,
 } from '../../shared/types/models.ts';
 import { isPaidNoWatermarkTier } from '../../shared/watermark/selvixBadge.ts';
+import { getClientDomainConfig } from '../services/domainRuntime.ts';
 import { serializeAttachmentsForHistory } from '../hooks/useAttachments.ts';
 import type { ThemeMode } from '../hooks/useTheme.ts';
 import type { WorkspaceSettings } from '../services/projectStorage.ts';
@@ -54,6 +56,7 @@ interface BuilderWorkspacePageProps {
   project: Project | null;
   projects: Project[];
   userProfile: UserProfile;
+  domainConfig?: DomainConfigDTO;
   pendingPrompt: {
     prompt: string;
     mode: 'build' | 'plan';
@@ -102,6 +105,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   project,
   projects,
   userProfile,
+  domainConfig,
   pendingPrompt,
   onConsumePendingPrompt,
   aiConfigured,
@@ -560,7 +564,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                       cPanel Ready (HTML5 + PHP)
                     </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Zero Node.js · Upload &amp; extract directly on *.selvixtech.online
+                      Zero Node.js · Upload &amp; extract directly on *.{domainConfig?.publishDomain || getClientDomainConfig().publishDomain}
                     </div>
                   </div>
                 </button>
@@ -605,7 +609,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           <button
             onClick={() => setDeployOpen(true)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors whitespace-nowrap"
-            title="Publish live & configure *.selvixtech.online link"
+            title={`Deploy Website & configure *.${domainConfig?.publishDomain || getClientDomainConfig().publishDomain} or local preview`}
           >
             <Globe className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Publish</span>
@@ -774,6 +778,8 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             <LivePreviewPanel
               projectName={project.name}
               subdomainSlug={project.subdomainSlug}
+              publishDomain={domainConfig?.publishDomain || getClientDomainConfig().publishDomain}
+              studioUrl={domainConfig?.studioUrl || getClientDomainConfig().studioUrl}
               files={project.files}
               autoRefresh={settings.autoRefreshPreview}
               isFullscreen={previewFullscreen}
@@ -833,6 +839,14 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           setMobileTab('preview');
           setPreviewFullscreen(true);
         }}
+        onOpenDeploymentDashboard={
+          onNavigate
+            ? () => {
+                setDeployOpen(false);
+                onNavigate('deployments');
+              }
+            : undefined
+        }
         onExportZip={() => exportProjectAsZip(project, showWatermark)}
         onExportCPanelZip={async () => {
           try {

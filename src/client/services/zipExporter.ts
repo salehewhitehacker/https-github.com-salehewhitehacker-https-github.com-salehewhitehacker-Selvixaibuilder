@@ -4,6 +4,7 @@ import {
   buildTamperProofWatermarkHtml,
   sanitizeAntiWatermarkCode,
 } from '../../shared/watermark/selvixBadge.ts';
+import { getClientDomainConfig } from './domainRuntime.ts';
 
 function slugify(name: string): string {
   return (
@@ -27,7 +28,7 @@ export async function exportProjectAsZip(
       ? sanitizeAntiWatermarkCode(file.content)
       : file.content;
     if (includeWatermark && file.path === 'index.html') {
-      const wm = buildTamperProofWatermarkHtml({ builderUrl: 'https://builder.selvixtech.online' });
+      const wm = buildTamperProofWatermarkHtml({ builderUrl: getClientDomainConfig().studioUrl });
       const injected = content.includes('</body>')
         ? content.replace('</body>', `${wm}\n  </body>`)
         : `${content}\n${wm}`;
@@ -75,7 +76,7 @@ export async function exportProjectAsZip(
 
   if (!project.files['index.html']) {
     const wm = includeWatermark
-      ? buildTamperProofWatermarkHtml({ builderUrl: 'https://builder.selvixtech.online' })
+      ? buildTamperProofWatermarkHtml({ builderUrl: getClientDomainConfig().studioUrl })
       : '';
     zip.file(
       'index.html',
@@ -131,7 +132,7 @@ export default defineConfig({
       'README.md',
       `# ${project.name}
 
-Generated with **SELVIX AI BUILDER** — *Describe It. Build It. Launch It.*
+Generated with **SELVIX AI STUDIO** — *Describe It. Build It. Launch It.*
 By Selvix Technology.
 
 ## Run Locally
@@ -158,7 +159,7 @@ npm run dev
 /**
  * Clean cPanel-Ready Export (Zero Vendor Lock-in):
  * Generates standalone HTML5 + Tailwind CDN + compiled JS/CSS + PHP 8 contact/MySQL starter + .htaccess
- * that opens immediately on any cPanel shared hosting (*.selvixtech.online or custom domain) without Node.js.
+ * that opens immediately on any cPanel shared hosting or custom domain without Node.js.
  */
 export async function exportProjectForCPanel(
   project: Project,
@@ -213,8 +214,9 @@ export async function exportProjectForCPanel(
     : bundleData.css || '';
   const safeCss = rawCss.replace(/<\/style>/gi, '<\\/style>');
   const safeAppJs = includeWatermark ? sanitizeAntiWatermarkCode(appJs) : appJs;
+  const domainCfg = getClientDomainConfig();
   const watermarkBlock = includeWatermark
-    ? buildTamperProofWatermarkHtml({ builderUrl: 'https://builder.selvixtech.online' })
+    ? buildTamperProofWatermarkHtml({ builderUrl: domainCfg.studioUrl })
     : '';
 
   zip.file(
@@ -284,13 +286,13 @@ RewriteRule . /index.html [L]
 
   zip.file(
     'README_CPANEL.txt',
-    `SELVIX AI BUILDER — Clean cPanel Hosting Export
+    `SELVIX AI STUDIO — Clean cPanel Hosting Export
 Project: ${project.name}
-Subdomain Target: ${slug}.selvixtech.online
+Subdomain Target: ${slug}.${domainCfg.publishDomain}
 
 HOW TO DEPLOY ON CPANEL (ZERO NODE.JS NEEDED):
 1. Log in to cPanel -> File Manager.
-2. Open public_html/ (or your wildcard subdomain folder for ${slug}.selvixtech.online).
+2. Open public_html/ (or your wildcard subdomain folder for ${slug}.${domainCfg.publishDomain}).
 3. Upload this ZIP and click "Extract".
 4. Your site opens immediately in any browser! PHP endpoints live in /api/contact.php.
 `

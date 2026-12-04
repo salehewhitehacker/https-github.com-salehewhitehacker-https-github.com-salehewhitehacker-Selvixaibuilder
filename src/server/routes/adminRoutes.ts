@@ -36,6 +36,7 @@ import {
   getEffectiveGeminiRuntimeConfig,
   getSafeAIConfigSummary,
   getSafeIntegrationsSummary,
+  normalizeSupportedGeminiModel,
   resolveEffectiveWatermark,
   restoreDefaultTemplates,
 } from '../services/admin/platformCatalogService.ts';
@@ -46,6 +47,18 @@ import {
   updateReferralSettingsAdmin,
   updateReferralStatusAdmin,
 } from '../services/admin/referralService.ts';
+import {
+  getDecryptedHostingInfrastructure,
+  isAllowedVpsAgentUrl,
+  saveAdminHostingInfrastructure,
+} from '../services/deployment/vpsInfrastructure.ts';
+import {
+  checkDomainConnectionAndSsl,
+  getAdminDomainManagementData,
+  getEffectiveDomainConfig,
+  saveAdminDomainConfig,
+} from '../services/deployment/domainManagementService.ts';
+import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
 import { createGeminiClientWithKey } from '../services/ai/geminiClient.ts';
 
 export const adminRouter = Router();
@@ -583,7 +596,7 @@ adminRouter.post(
       const description =
         typeof body.description === 'string' && body.description.trim()
           ? body.description.trim().slice(0, 500)
-          : `Customizable ${name} template built for Selvix AI Builder.`;
+          : `Customizable ${name} template built for Selvix AI Studio.`;
       const targetUseCase =
         typeof body.targetUseCase === 'string' && body.targetUseCase.trim()
           ? body.targetUseCase.trim().slice(0, 200)
@@ -1049,34 +1062,40 @@ adminRouter.patch(
         await tx
           .update(aiSystemSettings)
           .set({
-            activeModel:
+            activeModel: normalizeSupportedGeminiModel(
               typeof body.activeModel === 'string' && body.activeModel.trim()
                 ? body.activeModel.trim()
-                : row?.activeModel ?? 'gemini-4-hydrogen',
-            fallbackModel:
+                : row?.activeModel
+            ),
+            fallbackModel: normalizeSupportedGeminiModel(
               typeof body.fallbackModel === 'string' && body.fallbackModel.trim()
                 ? body.fallbackModel.trim()
-                : row?.fallbackModel ?? 'gemini-2.5-flash',
-            freeTierModel:
+                : row?.fallbackModel
+            ),
+            freeTierModel: normalizeSupportedGeminiModel(
               typeof body.freeTierModel === 'string' && body.freeTierModel.trim()
                 ? body.freeTierModel.trim()
-                : row?.freeTierModel ?? 'gemini-2.5-flash',
-            proTierModel:
+                : row?.freeTierModel
+            ),
+            proTierModel: normalizeSupportedGeminiModel(
               typeof body.proTierModel === 'string' && body.proTierModel.trim()
                 ? body.proTierModel.trim()
-                : row?.proTierModel ?? 'gemini-4-hydrogen',
-            architectModel:
+                : row?.proTierModel
+            ),
+            architectModel: normalizeSupportedGeminiModel(
               typeof body.architectModel === 'string' && body.architectModel.trim()
                 ? body.architectModel.trim()
-                : row?.architectModel ?? 'gemini-2.5-flash',
+                : row?.architectModel
+            ),
             coderModel:
               typeof body.coderModel === 'string' && body.coderModel.trim()
                 ? body.coderModel.trim()
                 : row?.coderModel ?? 'deepseek/deepseek-chat-v3-0324',
-            debuggerModel:
+            debuggerModel: normalizeSupportedGeminiModel(
               typeof body.debuggerModel === 'string' && body.debuggerModel.trim()
                 ? body.debuggerModel.trim()
-                : row?.debuggerModel ?? 'gemini-2.5-flash',
+                : row?.debuggerModel
+            ),
             multiAgentEnabled:
               typeof body.multiAgentEnabled === 'boolean'
                 ? body.multiAgentEnabled
@@ -1792,11 +1811,13 @@ adminRouter.post(
 
 /**
  * GET /api/admin/deployments
- * Subdomains & Projects Monitor (*.selvixtech.online) with code inspection.
+ * Subdomains & Projects Monitor with dynamic hosting base domain and code inspection.
  */
 adminRouter.get('/deployments', async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
+    const domainCfg = await getEffectiveDomainConfig();
+    const baseDomain = domainCfg.publishDomain;
     const rows: AdminDeploymentRecord[] = await withRlsContext(actor.uid, actor.role, async (tx) => {
       const [depRows, userRows] = await Promise.all([
         tx.select().from(publishedDeployments).orderBy(desc(publishedDeployments.updatedAt)).limit(100),
@@ -1811,17 +1832,14 @@ adminRouter.get('/deployments', async (req: AdminRequest, res) => {
         ownerEmail: emailByUid.get(row.ownerUid) || row.ownerUid,
         title: row.title,
         livePath: `/app/${row.slug}`,
-        subdomainAlias: `${row.slug}.selvixtech.online`,
+        subdomainAlias: `${row.slug}.${baseDomain}`,
         filesCount: row.filesCount,
         visitsCount: row.visitsCount,
         status: row.status === 'suspended' ? 'suspended' : 'active',
         isFeatured: row.isFeatured,
-        deployEngine:
-          row.deployEngine === 'vercel'
-            ? 'vercel'
-            : row.deployEngine === 'netlify'
-            ? 'netlify'
-            : 'selvix_cloud',
+        deployEngine: row.deployEngine === 'selvix_vps' ? 'selvix_vps' : 'selvix_local_dev',
+        activeRunId: row.activeRunId ?? null,
+        framework: row.framework ?? 'react-vite',
         externalUrl: row.externalUrl ?? null,
         customDomain: row.customDomain ?? null,
         showWatermark: row.showWatermark,
@@ -1919,7 +1937,7 @@ adminRouter.patch(
 
 /**
  * GET /api/admin/integrations
- * Masked view of Payment Gateways & Hidden External Deploy Engines (Vercel/Netlify/GitHub/Supabase).
+ * Masked view of Payment Gateways & Native Selvix Hosting Infrastructure (VPS / Docker / Nginx / Cloudflare).
  */
 adminRouter.get('/integrations', async (req: AdminRequest, res) => {
   try {
@@ -1934,7 +1952,7 @@ adminRouter.get('/integrations', async (req: AdminRequest, res) => {
 
 /**
  * PATCH /api/admin/integrations
- * Update Payment Gateways, WhatsApp Phone, and Hidden External Deploy Engines.
+ * Update Payment Gateways, WhatsApp Phone, and Selvix VPS / Cloudflare Hosting Infrastructure.
  */
 adminRouter.patch(
   '/integrations',
@@ -2025,24 +2043,6 @@ adminRouter.patch(
               typeof body.whatsappMerchantPhone === 'string' && body.whatsappMerchantPhone.trim()
                 ? body.whatsappMerchantPhone.trim().slice(0, 32)
                 : row?.whatsappMerchantPhone ?? '+255755000000',
-            vercelEnabled:
-              typeof body.vercelEnabled === 'boolean'
-                ? body.vercelEnabled
-                : row?.vercelEnabled ?? false,
-            vercelTokenEncrypted: maybeEncrypt(
-              body.vercelToken,
-              body.clearVercelToken,
-              row?.vercelTokenEncrypted
-            ),
-            netlifyEnabled:
-              typeof body.netlifyEnabled === 'boolean'
-                ? body.netlifyEnabled
-                : row?.netlifyEnabled ?? false,
-            netlifyTokenEncrypted: maybeEncrypt(
-              body.netlifyToken,
-              body.clearNetlifyToken,
-              row?.netlifyTokenEncrypted
-            ),
             githubOauthEncrypted: maybeEncrypt(
               incomingGithub,
               body.clearGithubOauth,
@@ -2074,19 +2074,27 @@ adminRouter.patch(
             supportEmail:
               typeof body.supportEmail === 'string' && body.supportEmail.trim()
                 ? body.supportEmail.trim().slice(0, 120)
-                : row?.supportEmail ?? 'support@selvixtech.online',
+                : row?.supportEmail ?? getEnvDomainDefaults().supportEmail,
             primaryDomain:
               typeof body.primaryDomain === 'string' && body.primaryDomain.trim()
                 ? body.primaryDomain.trim().slice(0, 120)
-                : row?.primaryDomain ?? 'builder.selvixtech.online',
+                : row?.primaryDomain ?? getEnvDomainDefaults().studioDomain,
             wildcardDomain:
-              typeof body.wildcardDomain === 'string' && body.wildcardDomain.trim()
+              typeof body.hostingBaseDomain === 'string' && body.hostingBaseDomain.trim()
+                ? body.hostingBaseDomain.trim().slice(0, 120)
+                : typeof body.wildcardDomain === 'string' && body.wildcardDomain.trim()
                 ? body.wildcardDomain.trim().slice(0, 120)
-                : row?.wildcardDomain ?? 'selvixtech.online',
+                : row?.wildcardDomain ?? getEnvDomainDefaults().publishDomain,
             updatedBy: actor.email,
             updatedAt: new Date(),
           })
           .where(eq(platformIntegrations.id, 'default'));
+      });
+
+      await saveAdminHostingInfrastructure({
+        actorUid: actor.uid,
+        actorEmail: actor.email,
+        body,
       });
 
       const integrations = await getSafeIntegrationsSummary(actor.uid, actor.role);
@@ -2102,8 +2110,9 @@ adminRouter.patch(
           flutterwaveEnabled: integrations.flutterwaveEnabled,
           stripeEnabled: integrations.stripeEnabled,
           paypalEnabled: integrations.paypalEnabled,
-          vercelEnabled: integrations.vercelEnabled,
-          netlifyEnabled: integrations.netlifyEnabled,
+          vpsHostingEnabled: integrations.vpsHostingEnabled,
+          hasCloudflareToken: integrations.hasCloudflareToken,
+          hostingBaseDomain: integrations.hostingBaseDomain,
           hasCpanelToken: integrations.hasCpanelToken,
           hasResendKey: integrations.hasResendKey,
           primaryDomain: integrations.primaryDomain,
@@ -2114,7 +2123,7 @@ adminRouter.patch(
       res.json({ ok: true, integrations });
     } catch (err) {
       console.error('[Admin Integrations Update Error]', err);
-      res.status(500).json({ error: 'Failed to update payment & deploy integrations.' });
+      res.status(500).json({ error: 'Failed to update payment & hosting infrastructure.' });
     }
   }
 );
@@ -2126,44 +2135,94 @@ adminRouter.post(
     try {
       const actor = req.adminUser!;
       const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim().toLowerCase() : '';
-      const tokens = await getDecryptedIntegrationTokens();
+      const [tokens, infra] = await Promise.all([
+        getDecryptedIntegrationTokens(),
+        getDecryptedHostingInfrastructure(),
+      ]);
       const started = Date.now();
 
-      if (provider === 'vercel') {
-        if (!tokens.vercelToken) {
-          res.status(400).json({ ok: false, error: 'Vercel API token is not configured.' });
+      if (provider === 'selvix_vps') {
+        if (!infra.vpsAgentUrl || !infra.vpsAgentSecret) {
+          res.status(400).json({
+            ok: false,
+            error: 'Selvix Hosting is not configured yet. Set VPS Agent URL and Secret first.',
+          });
           return;
         }
-        const response = await fetch('https://api.vercel.com/v2/user', {
-          headers: { Authorization: `Bearer ${tokens.vercelToken}` },
+        if (!isAllowedVpsAgentUrl(infra.vpsAgentUrl)) {
+          res.status(400).json({
+            ok: false,
+            error: 'VPS Agent URL must be a valid public HTTPS endpoint.',
+          });
+          return;
+        }
+        const healthUrl = `${infra.vpsAgentUrl.replace(/\/+$/, '')}/health`;
+        const response = await fetch(healthUrl, {
+          headers: { Authorization: `Bearer ${infra.vpsAgentSecret}` },
         });
-        const data = (await response.json().catch(() => ({}))) as { user?: { username?: string }; error?: { message?: string } };
         if (!response.ok) {
-          res.status(502).json({ ok: false, error: data.error?.message || `Vercel rejected token (${response.status}).` });
+          res.status(502).json({
+            ok: false,
+            error: `Selvix VPS node rejected health check (${response.status}).`,
+          });
           return;
         }
         const latencyMs = Date.now() - started;
-        await recordAuditLog(actor, 'INTEGRATION_API_TESTED', 'gateway', 'vercel', { latencyMs, ok: true }, actor.ipAddress);
-        res.json({ ok: true, provider: 'vercel', latencyMs, detail: `Vercel verified (@${data.user?.username || 'account'})` });
+        await recordAuditLog(
+          actor,
+          'INTEGRATION_API_TESTED',
+          'deploy_engine',
+          'selvix_vps',
+          { latencyMs, ok: true },
+          actor.ipAddress
+        );
+        res.json({
+          ok: true,
+          provider: 'selvix_vps',
+          latencyMs,
+          detail: `Selvix VPS build agent verified (${infra.vpsHost || 'remote node'})`,
+        });
         return;
       }
 
-      if (provider === 'netlify') {
-        if (!tokens.netlifyToken) {
-          res.status(400).json({ ok: false, error: 'Netlify API token is not configured.' });
+      if (provider === 'cloudflare') {
+        if (!infra.cloudflareToken) {
+          res.status(400).json({
+            ok: false,
+            error: 'Cloudflare API token is not configured yet.',
+          });
           return;
         }
-        const response = await fetch('https://api.netlify.com/api/v1/user', {
-          headers: { Authorization: `Bearer ${tokens.netlifyToken}` },
+        const response = await fetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
+          headers: { Authorization: `Bearer ${infra.cloudflareToken}` },
         });
-        const data = (await response.json().catch(() => ({}))) as { email?: string; message?: string };
-        if (!response.ok) {
-          res.status(502).json({ ok: false, error: data.message || `Netlify rejected token (${response.status}).` });
+        const data = (await response.json().catch(() => ({}))) as {
+          success?: boolean;
+          errors?: Array<{ message?: string }>;
+        };
+        if (!response.ok || !data.success) {
+          res.status(502).json({
+            ok: false,
+            error:
+              data.errors?.[0]?.message || `Cloudflare rejected token (${response.status}).`,
+          });
           return;
         }
         const latencyMs = Date.now() - started;
-        await recordAuditLog(actor, 'INTEGRATION_API_TESTED', 'gateway', 'netlify', { latencyMs, ok: true }, actor.ipAddress);
-        res.json({ ok: true, provider: 'netlify', latencyMs, detail: `Netlify verified (${data.email || 'account'})` });
+        await recordAuditLog(
+          actor,
+          'INTEGRATION_API_TESTED',
+          'deploy_engine',
+          'cloudflare',
+          { latencyMs, ok: true },
+          actor.ipAddress
+        );
+        res.json({
+          ok: true,
+          provider: 'cloudflare',
+          latencyMs,
+          detail: `Cloudflare DNS/SSL token active for *.${infra.hostingBaseDomain}`,
+        });
         return;
       }
 
@@ -2224,7 +2283,7 @@ adminRouter.post(
         return;
       }
 
-      res.status(400).json({ ok: false, error: 'Live testing supports vercel, netlify, stripe, flutterwave, or resend.' });
+      res.status(400).json({ ok: false, error: 'Live testing supports selvix_vps, cloudflare, stripe, flutterwave, or resend.' });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Integration test request failed.';
       res.status(502).json({ ok: false, error: message });
@@ -2326,4 +2385,98 @@ adminRouter.patch(
     }
   }
 );
+
+/**
+ * GET /api/admin/domains
+ * Returns current configurable Studio & Published Projects domain settings + dynamic DNS instructions.
+ */
+adminRouter.get('/domains', async (_req: AdminRequest, res) => {
+  try {
+    await ensurePlatformCatalogSeeded();
+    const data = await getAdminDomainManagementData();
+    res.json(data);
+  } catch (err) {
+    console.error('[Admin Domains Get Error]', err);
+    res.status(500).json({ error: 'Failed to load domain management settings.' });
+  }
+});
+
+/**
+ * PUT /api/admin/domains
+ * Allows Admin / Super Admin to update Studio domain, Published Projects domain, and Support Email without rebuilding.
+ */
+adminRouter.put(
+  '/domains',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      await ensurePlatformCatalogSeeded();
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as {
+        studioDomain?: string;
+        publishDomain?: string;
+        supportEmail?: string;
+      };
+
+      const updated = await saveAdminDomainConfig({
+        actorUid: actor.uid,
+        actorEmail: actor.email,
+        studioDomain: typeof body.studioDomain === 'string' ? body.studioDomain : '',
+        publishDomain: typeof body.publishDomain === 'string' ? body.publishDomain : '',
+        supportEmail: typeof body.supportEmail === 'string' ? body.supportEmail : undefined,
+      });
+
+      await recordAuditLog(
+        actor,
+        'DOMAINS_UPDATED',
+        'system',
+        'domains',
+        {
+          studioDomain: updated.config.studioDomain,
+          publishDomain: updated.config.publishDomain,
+          supportEmail: updated.config.supportEmail,
+        },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, ...updated });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save domain configuration.';
+      const isValidation = msg.toLowerCase().includes('invalid') || msg.toLowerCase().includes('valid');
+      res.status(isValidation ? 400 : 500).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/domains/check
+ * Runs live DNS resolution (A/AAAA/CNAME), HTTP reachability, and TLS/SSL certificate inspection.
+ */
+adminRouter.post('/domains/check', async (req: AdminRequest, res) => {
+  try {
+    await ensurePlatformCatalogSeeded();
+    const body = (req.body ?? {}) as { customDomain?: string };
+    const domainCfg = await getEffectiveDomainConfig();
+
+    const targets: Array<{ domain: string; role: 'studio' | 'publish' | 'custom' }> = [
+      { domain: domainCfg.studioDomain, role: 'studio' },
+    ];
+    if (domainCfg.publishDomain && domainCfg.publishDomain !== domainCfg.studioDomain) {
+      targets.push({ domain: domainCfg.publishDomain, role: 'publish' });
+    }
+    if (typeof body.customDomain === 'string' && body.customDomain.trim()) {
+      targets.push({ domain: body.customDomain.trim(), role: 'custom' });
+    }
+
+    const checks = await Promise.all(
+      targets.map((t) => checkDomainConnectionAndSsl(t.domain, t.role))
+    );
+
+    res.json({ ok: true, checks });
+  } catch (err) {
+    console.error('[Admin Domains Check Error]', err);
+    res.status(500).json({ error: 'Failed to inspect domain DNS and SSL status.' });
+  }
+});
+
 

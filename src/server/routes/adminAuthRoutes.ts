@@ -97,6 +97,70 @@ publicAuthRouter.post('/sync', async (req, res) => {
 });
 
 /**
+ * POST /api/auth/firebase-verify
+ * Verifies a signed-in user's Firebase ID token on the server, syncs their PostgreSQL workspace
+ * account strictly with `'user'` default role, and returns the authoritative user record.
+ */
+publicAuthRouter.post('/firebase-verify', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const idToken =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : typeof req.body?.idToken === 'string'
+        ? req.body.idToken.trim()
+        : '';
+
+    if (!idToken) {
+      res.status(401).json({ error: 'Missing Firebase authentication token.' });
+      return;
+    }
+
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    const email = (decoded.email ?? '').trim().toLowerCase();
+    if (!email) {
+      res.status(400).json({ error: 'Authenticated account must have an email address.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const requestedName =
+      typeof body.fullName === 'string' && body.fullName.trim() ? body.fullName.trim() : '';
+    const fullName = requestedName || decoded.name || email.split('@')[0];
+
+    const synced = await syncUserWithDefaultRole({
+      uid: decoded.uid,
+      email,
+      fullName,
+      allowOwnerBootstrap: false,
+    });
+
+    const userRecord = await withRlsContext(synced.uid, 'system_auth', async (tx) => {
+      const rows = await tx.select().from(users).where(eq(users.uid, synced.uid));
+      return rows[0] ?? null;
+    });
+
+    res.json({
+      ok: true,
+      user: {
+        uid: synced.uid,
+        email: userRecord?.email ?? email,
+        fullName: userRecord?.fullName ?? fullName,
+        workspaceName: userRecord?.workspaceName ?? `${fullName.split(' ')[0]} Studio`,
+        region: userRecord?.region ?? 'Africa / Global',
+        planTier: userRecord?.planTier ?? 'Free',
+        monthlyCreditsLimit: userRecord?.monthlyCreditsLimit ?? 30,
+        topUpCredits: userRecord?.topUpCredits ?? 0,
+        role: synced.role,
+      },
+    });
+  } catch (err) {
+    console.error('[Firebase Public Verify Error]', err);
+    res.status(401).json({ error: 'Invalid or expired authentication session.' });
+  }
+});
+
+/**
  * GET /api/auth/entitlements?uid=...&projectId=...
  * Server-authoritative plan tier, credits balance, and watermark enforcement status.
  * Client UI, preview, ZIP export, and live deploy all respect this PostgreSQL truth.

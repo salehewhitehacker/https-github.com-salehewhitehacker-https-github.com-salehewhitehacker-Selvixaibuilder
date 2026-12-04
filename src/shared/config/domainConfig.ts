@@ -1,0 +1,56 @@
+import type { DomainConfigDTO } from '../types/models.ts';
+
+const FALLBACK_DEV_DOMAIN = 'selvixtech.online';
+
+export function normalizeDomainHost(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/[^a-z0-9.-]/g, '')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 120);
+}
+
+export function isValidFqdn(domain: string): boolean {
+  if (!domain) return false;
+  const domainRegex = /^(?=.{3,120}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
+  return domainRegex.test(domain);
+}
+
+export function getEnvDomainDefaults(): DomainConfigDTO {
+  const procEnv: Record<string, string | undefined> =
+    typeof process !== 'undefined' && process.env ? process.env : {};
+  const viteEnv: Record<string, unknown> =
+    typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, unknown> }).env
+      ? ((import.meta as { env?: Record<string, unknown> }).env as Record<string, unknown>)
+      : {};
+
+  const envStudio =
+    normalizeDomainHost(procEnv.SELVIX_STUDIO_DOMAIN) ||
+    normalizeDomainHost(typeof viteEnv.VITE_SELVIX_STUDIO_DOMAIN === 'string' ? viteEnv.VITE_SELVIX_STUDIO_DOMAIN : '');
+
+  const envPublish =
+    normalizeDomainHost(procEnv.SELVIX_PUBLISH_DOMAIN) ||
+    normalizeDomainHost(procEnv.SELVIX_HOSTING_DOMAIN) ||
+    normalizeDomainHost(typeof viteEnv.VITE_SELVIX_PUBLISH_DOMAIN === 'string' ? viteEnv.VITE_SELVIX_PUBLISH_DOMAIN : '');
+
+  const studioDomain = isValidFqdn(envStudio) ? envStudio : FALLBACK_DEV_DOMAIN;
+  const publishDomain = isValidFqdn(envPublish) ? envPublish : studioDomain;
+
+  const rawSupport =
+    procEnv.SELVIX_SUPPORT_EMAIL?.trim() ||
+    (typeof viteEnv.VITE_SELVIX_SUPPORT_EMAIL === 'string' ? viteEnv.VITE_SELVIX_SUPPORT_EMAIL.trim() : '');
+  const supportEmail = rawSupport && rawSupport.includes('@') ? rawSupport : `support@${studioDomain}`;
+
+  return {
+    studioDomain,
+    publishDomain,
+    supportEmail,
+    studioUrl: `https://${studioDomain}`,
+    publishBaseUrl: `https://${publishDomain}`,
+  };
+}

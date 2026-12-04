@@ -19,7 +19,7 @@ export function buildCustomTemplateFiles(params: {
   const safeTagline = params.tagline.trim() || 'Modern web application ready to customize.';
   const safeDescription =
     params.description.trim() ||
-    'Built with Selvix AI Builder — edit layouts, colors, and features anytime.';
+    'Built with Selvix AI Studio — edit layouts, colors, and features anytime.';
   const safeCategory = params.category.trim() || 'Custom';
 
   const defaultAppCode = `import React, { useState } from 'react';

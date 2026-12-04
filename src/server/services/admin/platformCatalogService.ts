@@ -22,126 +22,162 @@ import type {
   WatermarkOverride,
 } from '../../../shared/types/models.ts';
 import { decryptSecret, maskApiKey } from './cryptoSecurity.ts';
+import { getEffectiveDomainConfig } from '../deployment/domainManagementService.ts';
+import {
+  getAdminHostingSummary,
+  getDeploymentInfrastructureStatus,
+} from '../deployment/vpsInfrastructure.ts';
+import { getEnvDomainDefaults } from '../../../shared/config/domainConfig.ts';
+import type { DomainConfigDTO } from '../../../shared/types/models.ts';
 
-export const DEFAULT_PLAN_SEEDS: PlanConfigDTO[] = [
-  {
-    id: 'Free',
-    name: 'Free',
-    subtitle: 'For exploring AI app creation on *.selvixtech.online',
-    monthlyPriceUsd: 0,
-    defaultMonthlyCredits: 30,
-    highlighted: false,
-    features: [
-      'Public projects & *.selvixtech.online preview link',
-      'Free Auto-Fix bug repairs (0 credits)',
-      'Monaco code editor & live sandbox',
-      'Clean cPanel HTML/PHP + Vite ZIP export',
-      'Includes Built with Selvix AI viral badge',
-    ],
-    tiers: [{ credits: 30, monthlyUsd: 0 }],
-  },
-  {
-    id: 'Pay-As-You-Go',
-    name: 'Pay-As-You-Go',
-    subtitle: 'Starter package from TZS 2,000 (~$1) — no monthly lock-in',
-    monthlyPriceUsd: 1,
-    defaultMonthlyCredits: 25,
-    highlighted: false,
-    features: [
-      'Instant +25 AI credits from TZS 2,000',
-      'M-Pesa, Mixx by Yas, Airtel Money & HaloPesa',
-      'Free Auto-Fix & One-Click Undo rollback',
-      'Instant *.selvixtech.online hosting + cPanel ZIP',
-    ],
-    tiers: [
-      { credits: 25, monthlyUsd: 1 },
-      { credits: 75, monthlyUsd: 3 },
-      { credits: 150, monthlyUsd: 6 },
-    ],
-  },
-  {
-    id: 'Pro',
-    name: 'Pro',
-    subtitle: 'For solo founders & shipping products fast',
-    monthlyPriceUsd: 25,
-    defaultMonthlyCredits: 100,
-    highlighted: true,
-    features: [
-      'Everything in Free + 5 daily bonus credits',
-      'Private projects & custom *.selvixtech.online subdomain',
-      'Remove Selvix AI watermark automatically',
-      'Role-based sharing (Owner, Admin, Can edit)',
-      'Priority Pro AI Coder (DeepSeek V3 / Gemini Pro)',
-    ],
-    tiers: [
-      { credits: 100, monthlyUsd: 25 },
-      { credits: 200, monthlyUsd: 50 },
-      { credits: 400, monthlyUsd: 100 },
-      { credits: 800, monthlyUsd: 200 },
-      { credits: 1200, monthlyUsd: 290 },
-      { credits: 2000, monthlyUsd: 450 },
-      { credits: 5000, monthlyUsd: 990 },
-    ],
-  },
-  {
-    id: 'Business',
-    name: 'Business',
-    subtitle: 'For teams, agencies & scaling startups',
-    monthlyPriceUsd: 50,
-    defaultMonthlyCredits: 100,
-    highlighted: false,
-    features: [
-      'Everything in Pro across unlimited seats',
-      'Centralized workspace credit management',
-      'Granular RBAC: Owner, Admin, Can edit, View',
-      'Hidden Edge Cloud deployments & custom domains',
-      'Zero Selvix watermark across all team apps',
-    ],
-    tiers: [
-      { credits: 100, monthlyUsd: 50 },
-      { credits: 200, monthlyUsd: 100 },
-      { credits: 400, monthlyUsd: 200 },
-      { credits: 800, monthlyUsd: 400 },
-      { credits: 2000, monthlyUsd: 950 },
-      { credits: 5000, monthlyUsd: 2100 },
-      { credits: 10000, monthlyUsd: 3900 },
-    ],
-  },
-  {
-    id: 'White-Label',
-    name: 'White-Label',
-    subtitle: 'Full agency brand ownership with zero Selvix branding',
-    monthlyPriceUsd: 99,
-    defaultMonthlyCredits: 600,
-    highlighted: false,
-    features: [
-      '100% White-Label sites & client exports',
-      'Remove Selvix badge globally across all projects',
-      'Custom client domains + cPanel PHP packages',
-      'Priority Multi-Agent Architect + Coder + Auto-Debugger',
-    ],
-    tiers: [
-      { credits: 600, monthlyUsd: 99 },
-      { credits: 1500, monthlyUsd: 220 },
-      { credits: 4000, monthlyUsd: 520 },
-    ],
-  },
-  {
-    id: 'Enterprise',
-    name: 'Enterprise',
-    subtitle: 'For large African & global organizations',
-    monthlyPriceUsd: 0,
-    defaultMonthlyCredits: 15000,
-    highlighted: false,
-    features: [
-      'Dedicated AI inference capacity & rate limits',
-      'Custom invoicing (USD, TZS, KES, UGX, ZAR)',
-      'Private VPC & PostgreSQL cloud deployment',
-      'Dedicated solutions architect & onboarding',
-    ],
-    tiers: [{ credits: 15000, monthlyUsd: 0 }],
-  },
-];
+export function buildDefaultPlanSeeds(publishDomain = getEnvDomainDefaults().publishDomain): PlanConfigDTO[] {
+  return [
+    {
+      id: 'Free',
+      name: 'Free',
+      subtitle: `For exploring AI app creation on *.${publishDomain}`,
+      monthlyPriceUsd: 0,
+      defaultMonthlyCredits: 30,
+      highlighted: false,
+      features: [
+        `Public projects & *.${publishDomain} preview link`,
+        'Free Auto-Fix bug repairs (0 credits)',
+        'Monaco code editor & live sandbox',
+        'Clean cPanel HTML/PHP + Vite ZIP export',
+        'Includes Built with Selvix AI viral badge',
+      ],
+      tiers: [{ credits: 30, monthlyUsd: 0 }],
+    },
+    {
+      id: 'Pay-As-You-Go',
+      name: 'Pay-As-You-Go',
+      subtitle: 'Starter package from TZS 2,000 (~$1) — no monthly lock-in',
+      monthlyPriceUsd: 1,
+      defaultMonthlyCredits: 25,
+      highlighted: false,
+      features: [
+        'Instant +25 AI credits from TZS 2,000',
+        'M-Pesa, Mixx by Yas, Airtel Money & HaloPesa',
+        'Free Auto-Fix & One-Click Undo rollback',
+        `Instant *.${publishDomain} hosting + cPanel ZIP`,
+      ],
+      tiers: [
+        { credits: 25, monthlyUsd: 1 },
+        { credits: 75, monthlyUsd: 3 },
+        { credits: 150, monthlyUsd: 6 },
+      ],
+    },
+    {
+      id: 'Pro',
+      name: 'Pro',
+      subtitle: 'For solo founders & shipping products fast',
+      monthlyPriceUsd: 25,
+      defaultMonthlyCredits: 100,
+      highlighted: true,
+      features: [
+        'Everything in Free + 5 daily bonus credits',
+        `Private projects & custom *.${publishDomain} subdomain`,
+        'Remove Selvix AI watermark automatically',
+        'Role-based sharing (Owner, Admin, Can edit)',
+        'Priority Pro AI Coder (DeepSeek V3 / Gemini Pro)',
+      ],
+      tiers: [
+        { credits: 100, monthlyUsd: 25 },
+        { credits: 200, monthlyUsd: 50 },
+        { credits: 400, monthlyUsd: 100 },
+        { credits: 800, monthlyUsd: 200 },
+        { credits: 1200, monthlyUsd: 290 },
+        { credits: 2000, monthlyUsd: 450 },
+        { credits: 5000, monthlyUsd: 990 },
+      ],
+    },
+    {
+      id: 'Business',
+      name: 'Business',
+      subtitle: 'For teams, agencies & scaling startups',
+      monthlyPriceUsd: 50,
+      defaultMonthlyCredits: 100,
+      highlighted: false,
+      features: [
+        'Everything in Pro across unlimited seats',
+        'Centralized workspace credit management',
+        'Granular RBAC: Owner, Admin, Can edit, View',
+        'Selvix Hosting custom domains & instant SSL readiness',
+        'Zero Selvix watermark across all team apps',
+      ],
+      tiers: [
+        { credits: 100, monthlyUsd: 50 },
+        { credits: 200, monthlyUsd: 100 },
+        { credits: 400, monthlyUsd: 200 },
+        { credits: 800, monthlyUsd: 400 },
+        { credits: 2000, monthlyUsd: 950 },
+        { credits: 5000, monthlyUsd: 2100 },
+        { credits: 10000, monthlyUsd: 3900 },
+      ],
+    },
+    {
+      id: 'White-Label',
+      name: 'White-Label',
+      subtitle: 'Full agency brand ownership with zero Selvix branding',
+      monthlyPriceUsd: 99,
+      defaultMonthlyCredits: 600,
+      highlighted: false,
+      features: [
+        '100% White-Label sites & client exports',
+        'Remove Selvix badge globally across all projects',
+        'Custom client domains + cPanel PHP packages',
+        'Priority Multi-Agent Architect + Coder + Auto-Debugger',
+      ],
+      tiers: [
+        { credits: 600, monthlyUsd: 99 },
+        { credits: 1500, monthlyUsd: 220 },
+        { credits: 4000, monthlyUsd: 520 },
+      ],
+    },
+    {
+      id: 'Enterprise',
+      name: 'Enterprise',
+      subtitle: 'For large African & global organizations',
+      monthlyPriceUsd: 0,
+      defaultMonthlyCredits: 15000,
+      highlighted: false,
+      features: [
+        'Dedicated AI inference capacity & rate limits',
+        'Custom invoicing (USD, TZS, KES, UGX, ZAR)',
+        'Private VPC & PostgreSQL cloud deployment',
+        'Dedicated solutions architect & onboarding',
+      ],
+      tiers: [{ credits: 15000, monthlyUsd: 0 }],
+    },
+  ];
+}
+
+export const DEFAULT_PLAN_SEEDS: PlanConfigDTO[] = buildDefaultPlanSeeds();
+
+const RETIRED_GEMINI_MODELS = new Set([
+  'gemini-pro',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-pro',
+  'gemini-2.0-flash-thinking',
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-3.5-flash',
+  'gemini-4-flash',
+]);
+
+export function normalizeSupportedGeminiModel(
+  model: string | null | undefined,
+  fallback = 'gemini-4-hydrogen'
+): string {
+  const cleaned = (model ?? '').trim().replace(/^models\//, '');
+  if (!cleaned) return fallback;
+  if (RETIRED_GEMINI_MODELS.has(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
 
 let catalogSeeded = false;
 
@@ -192,12 +228,12 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
       .values({
         id: 'default',
         activeModel: 'gemini-4-hydrogen',
-        fallbackModel: 'gemini-2.5-flash',
-        freeTierModel: 'gemini-2.5-flash',
+        fallbackModel: 'gemini-4-hydrogen',
+        freeTierModel: 'gemini-4-hydrogen',
         proTierModel: 'gemini-4-hydrogen',
-        architectModel: 'gemini-2.5-flash',
+        architectModel: 'gemini-4-hydrogen',
         coderModel: 'deepseek/deepseek-chat-v3-0324',
-        debuggerModel: 'gemini-2.5-flash',
+        debuggerModel: 'gemini-4-hydrogen',
         multiAgentEnabled: true,
         defaultWatermarkEnabled: true,
         apiKeyOverrideEncrypted: null,
@@ -208,6 +244,43 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
       })
       .onConflictDoNothing({ target: aiSystemSettings.id });
 
+    // Upgrade any existing DB row that still references retired Gemini models (e.g. gemini-2.5-flash)
+    const aiRows = await tx
+      .select()
+      .from(aiSystemSettings)
+      .where(eq(aiSystemSettings.id, 'default'));
+    const aiRow = aiRows[0];
+    if (aiRow) {
+      const nextActive = normalizeSupportedGeminiModel(aiRow.activeModel);
+      const nextFallback = normalizeSupportedGeminiModel(aiRow.fallbackModel);
+      const nextFree = normalizeSupportedGeminiModel(aiRow.freeTierModel);
+      const nextPro = normalizeSupportedGeminiModel(aiRow.proTierModel);
+      const nextArch = normalizeSupportedGeminiModel(aiRow.architectModel);
+      const nextDbg = normalizeSupportedGeminiModel(aiRow.debuggerModel);
+      if (
+        nextActive !== aiRow.activeModel ||
+        nextFallback !== aiRow.fallbackModel ||
+        nextFree !== aiRow.freeTierModel ||
+        nextPro !== aiRow.proTierModel ||
+        nextArch !== aiRow.architectModel ||
+        nextDbg !== aiRow.debuggerModel
+      ) {
+        await tx
+          .update(aiSystemSettings)
+          .set({
+            activeModel: nextActive,
+            fallbackModel: nextFallback,
+            freeTierModel: nextFree,
+            proTierModel: nextPro,
+            architectModel: nextArch,
+            debuggerModel: nextDbg,
+            updatedAt: new Date(),
+          })
+          .where(eq(aiSystemSettings.id, 'default'));
+      }
+    }
+
+    const envDomains = getEnvDomainDefaults();
     await tx
       .insert(platformIntegrations)
       .values({
@@ -218,11 +291,9 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
         stripeEnabled: true,
         paypalEnabled: true,
         whatsappMerchantPhone: '+255755000000',
-        vercelEnabled: false,
-        netlifyEnabled: false,
-        supportEmail: 'support@selvixtech.online',
-        primaryDomain: 'builder.selvixtech.online',
-        wildcardDomain: 'selvixtech.online',
+        supportEmail: envDomains.supportEmail,
+        primaryDomain: envDomains.studioDomain,
+        wildcardDomain: envDomains.publishDomain,
         updatedBy: 'system',
       })
       .onConflictDoNothing({ target: platformIntegrations.id });
@@ -280,9 +351,11 @@ export async function restoreDefaultTemplates(
 export async function getPublicCatalog(): Promise<{
   templates: PlatformTemplateSummary[];
   plans: PlanConfigDTO[];
+  domains: DomainConfigDTO;
 }> {
   await ensurePlatformCatalogSeeded();
   const starterById = new Map(STARTER_TEMPLATES.map((t) => [t.id, t]));
+  const domains = await getEffectiveDomainConfig();
   return withRlsContext('public', 'public', async (tx) => {
     const [tplRows, planRows] = await Promise.all([
       tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name)),
@@ -335,7 +408,7 @@ export async function getPublicCatalog(): Promise<{
         return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
       });
 
-    return { templates, plans };
+    return { templates, plans, domains };
   });
 }
 
@@ -370,13 +443,13 @@ export async function getSafeAIConfigSummary(
       '';
 
     return {
-      activeModel: row?.activeModel ?? 'gemini-4-hydrogen',
-      fallbackModel: row?.fallbackModel ?? 'gemini-2.5-flash',
-      freeTierModel: row?.freeTierModel ?? 'gemini-2.5-flash',
-      proTierModel: row?.proTierModel ?? 'gemini-4-hydrogen',
-      architectModel: row?.architectModel ?? 'gemini-2.5-flash',
+      activeModel: normalizeSupportedGeminiModel(row?.activeModel),
+      fallbackModel: normalizeSupportedGeminiModel(row?.fallbackModel),
+      freeTierModel: normalizeSupportedGeminiModel(row?.freeTierModel),
+      proTierModel: normalizeSupportedGeminiModel(row?.proTierModel),
+      architectModel: normalizeSupportedGeminiModel(row?.architectModel),
       coderModel: row?.coderModel ?? 'deepseek/deepseek-chat-v3-0324',
-      debuggerModel: row?.debuggerModel ?? 'gemini-2.5-flash',
+      debuggerModel: normalizeSupportedGeminiModel(row?.debuggerModel),
       multiAgentEnabled: row?.multiAgentEnabled ?? true,
       defaultWatermarkEnabled: row?.defaultWatermarkEnabled ?? true,
       hasEnvKey: Boolean(envKey),
@@ -446,13 +519,13 @@ export async function getEffectiveGeminiRuntimeConfig(): Promise<{
       openrouterApiKey: openrouterKey || process.env.OPENROUTER_API_KEY?.trim() || '',
       deepseekApiKey: deepseekKey || process.env.DEEPSEEK_API_KEY?.trim() || '',
       groqApiKey: groqKey || process.env.GROQ_API_KEY?.trim() || '',
-      activeModel: row?.activeModel ?? 'gemini-4-hydrogen',
-      fallbackModel: row?.fallbackModel ?? 'gemini-2.5-flash',
-      freeTierModel: row?.freeTierModel ?? 'gemini-2.5-flash',
-      proTierModel: row?.proTierModel ?? 'gemini-4-hydrogen',
-      architectModel: row?.architectModel ?? 'gemini-2.5-flash',
+      activeModel: normalizeSupportedGeminiModel(row?.activeModel),
+      fallbackModel: normalizeSupportedGeminiModel(row?.fallbackModel),
+      freeTierModel: normalizeSupportedGeminiModel(row?.freeTierModel),
+      proTierModel: normalizeSupportedGeminiModel(row?.proTierModel),
+      architectModel: normalizeSupportedGeminiModel(row?.architectModel),
       coderModel: row?.coderModel ?? 'deepseek/deepseek-chat-v3-0324',
-      debuggerModel: row?.debuggerModel ?? 'gemini-2.5-flash',
+      debuggerModel: normalizeSupportedGeminiModel(row?.debuggerModel),
       multiAgentEnabled: row?.multiAgentEnabled ?? true,
       defaultWatermarkEnabled: row?.defaultWatermarkEnabled ?? true,
       maxTokensPerRequest: row?.maxTokensPerRequest ?? 32000,
@@ -465,12 +538,12 @@ export async function getEffectiveGeminiRuntimeConfig(): Promise<{
       deepseekApiKey: process.env.DEEPSEEK_API_KEY?.trim() || '',
       groqApiKey: process.env.GROQ_API_KEY?.trim() || '',
       activeModel: 'gemini-4-hydrogen',
-      fallbackModel: 'gemini-2.5-flash',
-      freeTierModel: 'gemini-2.5-flash',
+      fallbackModel: 'gemini-4-hydrogen',
+      freeTierModel: 'gemini-4-hydrogen',
       proTierModel: 'gemini-4-hydrogen',
-      architectModel: 'gemini-2.5-flash',
+      architectModel: 'gemini-4-hydrogen',
       coderModel: 'deepseek/deepseek-chat-v3-0324',
-      debuggerModel: 'gemini-2.5-flash',
+      debuggerModel: 'gemini-4-hydrogen',
       multiAgentEnabled: true,
       defaultWatermarkEnabled: true,
       maxTokensPerRequest: 32000,
@@ -484,95 +557,100 @@ export async function getSafeIntegrationsSummary(
   actorRole: string
 ): Promise<IntegrationConfigSummary> {
   await ensurePlatformCatalogSeeded();
-  return withRlsContext(actorUid, actorRole, async (tx) => {
-    const rows = await tx
-      .select()
-      .from(platformIntegrations)
-      .where(eq(platformIntegrations.id, 'default'));
-    const row = rows[0];
+  const [hosting, row] = await Promise.all([
+    getAdminHostingSummary(),
+    withRlsContext(actorUid, actorRole, async (tx) => {
+      const rows = await tx
+        .select()
+        .from(platformIntegrations)
+        .where(eq(platformIntegrations.id, 'default'));
+      return rows[0];
+    }),
+  ]);
 
-    const resolve = (encrypted: string | null | undefined, envVal: string | undefined) => {
-      const dbVal = encrypted ? decryptSecret(encrypted) ?? '' : '';
-      const envTrimmed = envVal?.trim() || '';
-      const effective = dbVal || envTrimmed;
-      const source: 'database' | 'env' | 'none' = dbVal
-        ? 'database'
-        : envTrimmed
-        ? 'env'
-        : 'none';
-      return { effective, source };
-    };
+  const resolve = (encrypted: string | null | undefined, envVal: string | undefined) => {
+    const dbVal = encrypted ? decryptSecret(encrypted) ?? '' : '';
+    const envTrimmed = envVal?.trim() || '';
+    const effective = dbVal || envTrimmed;
+    const source: 'database' | 'env' | 'none' = dbVal
+      ? 'database'
+      : envTrimmed
+      ? 'env'
+      : 'none';
+    return { effective, source };
+  };
 
-    const azam = resolve(row?.azampayKeyEncrypted, process.env.AZAMPAY_API_KEY);
-    const selcom = resolve(row?.selcomKeyEncrypted, process.env.SELCOM_API_KEY);
-    const flw = resolve(row?.flutterwaveKeyEncrypted, process.env.FLUTTERWAVE_SECRET_KEY);
-    const stripe = resolve(row?.stripeKeyEncrypted, process.env.STRIPE_SECRET_KEY);
-    const paypal = resolve(row?.paypalKeyEncrypted, process.env.PAYPAL_CLIENT_SECRET);
-    const vercel = resolve(row?.vercelTokenEncrypted, process.env.VERCEL_API_TOKEN);
-    const netlify = resolve(row?.netlifyTokenEncrypted, process.env.NETLIFY_API_TOKEN);
-    const github = resolve(row?.githubOauthEncrypted, process.env.GITHUB_OAUTH_SECRET);
-    const supabase = resolve(row?.supabaseOauthEncrypted, process.env.SUPABASE_OAUTH_SECRET);
-    const cpanel = resolve(row?.cpanelTokenEncrypted, process.env.CPANEL_API_TOKEN);
-    const resend = resolve(row?.resendKeyEncrypted, process.env.RESEND_API_KEY);
+  const azam = resolve(row?.azampayKeyEncrypted, process.env.AZAMPAY_API_KEY);
+  const selcom = resolve(row?.selcomKeyEncrypted, process.env.SELCOM_API_KEY);
+  const flw = resolve(row?.flutterwaveKeyEncrypted, process.env.FLUTTERWAVE_SECRET_KEY);
+  const stripe = resolve(row?.stripeKeyEncrypted, process.env.STRIPE_SECRET_KEY);
+  const paypal = resolve(row?.paypalKeyEncrypted, process.env.PAYPAL_CLIENT_SECRET);
+  const github = resolve(row?.githubOauthEncrypted, process.env.GITHUB_OAUTH_SECRET);
+  const supabase = resolve(row?.supabaseOauthEncrypted, process.env.SUPABASE_OAUTH_SECRET);
+  const cpanel = resolve(row?.cpanelTokenEncrypted, process.env.CPANEL_API_TOKEN);
+  const resend = resolve(row?.resendKeyEncrypted, process.env.RESEND_API_KEY);
 
-    return {
-      azampayEnabled: row?.azampayEnabled ?? true,
-      hasAzampayKey: Boolean(azam.effective),
-      maskedAzampayKey: maskApiKey(azam.effective),
-      selcomEnabled: row?.selcomEnabled ?? true,
-      hasSelcomKey: Boolean(selcom.effective),
-      maskedSelcomKey: maskApiKey(selcom.effective),
-      flutterwaveEnabled: row?.flutterwaveEnabled ?? true,
-      hasFlutterwaveKey: Boolean(flw.effective),
-      maskedFlutterwaveKey: maskApiKey(flw.effective),
-      stripeEnabled: row?.stripeEnabled ?? true,
-      hasStripeKey: Boolean(stripe.effective),
-      maskedStripeKey: maskApiKey(stripe.effective),
-      paypalEnabled: row?.paypalEnabled ?? true,
-      hasPaypalKey: Boolean(paypal.effective),
-      maskedPaypalKey: maskApiKey(paypal.effective),
-      whatsappMerchantPhone: row?.whatsappMerchantPhone ?? '+255755000000',
-      vercelEnabled: row?.vercelEnabled ?? false,
-      hasVercelToken: Boolean(vercel.effective),
-      maskedVercelToken: maskApiKey(vercel.effective),
-      netlifyEnabled: row?.netlifyEnabled ?? false,
-      hasNetlifyToken: Boolean(netlify.effective),
-      maskedNetlifyToken: maskApiKey(netlify.effective),
-      hasGithubOauth: Boolean(github.effective),
-      maskedGithubOauth: maskApiKey(github.effective),
-      hasSupabaseOauth: Boolean(supabase.effective),
-      maskedSupabaseOauth: maskApiKey(supabase.effective),
-      cpanelHost: row?.cpanelHost?.trim() || process.env.CPANEL_HOST?.trim() || '',
-      cpanelUsername: row?.cpanelUsername?.trim() || process.env.CPANEL_USERNAME?.trim() || '',
-      hasCpanelToken: Boolean(cpanel.effective),
-      maskedCpanelToken: maskApiKey(cpanel.effective),
-      hasResendKey: Boolean(resend.effective),
-      maskedResendKey: maskApiKey(resend.effective),
-      supportEmail: row?.supportEmail ?? 'support@selvixtech.online',
-      primaryDomain: row?.primaryDomain ?? 'builder.selvixtech.online',
-      wildcardDomain: row?.wildcardDomain ?? 'selvixtech.online',
-      keySources: {
-        azampay: azam.source,
-        selcom: selcom.source,
-        flutterwave: flw.source,
-        stripe: stripe.source,
-        paypal: paypal.source,
-        vercel: vercel.source,
-        netlify: netlify.source,
-        github: github.source,
-        supabase: supabase.source,
-        cpanel: cpanel.source,
-        resend: resend.source,
-      },
-      updatedBy: row?.updatedBy ?? null,
-      updatedAt: row?.updatedAt ? row.updatedAt.toISOString() : null,
-    };
-  });
+  return {
+    azampayEnabled: row?.azampayEnabled ?? true,
+    hasAzampayKey: Boolean(azam.effective),
+    maskedAzampayKey: maskApiKey(azam.effective),
+    selcomEnabled: row?.selcomEnabled ?? true,
+    hasSelcomKey: Boolean(selcom.effective),
+    maskedSelcomKey: maskApiKey(selcom.effective),
+    flutterwaveEnabled: row?.flutterwaveEnabled ?? true,
+    hasFlutterwaveKey: Boolean(flw.effective),
+    maskedFlutterwaveKey: maskApiKey(flw.effective),
+    stripeEnabled: row?.stripeEnabled ?? true,
+    hasStripeKey: Boolean(stripe.effective),
+    maskedStripeKey: maskApiKey(stripe.effective),
+    paypalEnabled: row?.paypalEnabled ?? true,
+    hasPaypalKey: Boolean(paypal.effective),
+    maskedPaypalKey: maskApiKey(paypal.effective),
+    whatsappMerchantPhone: row?.whatsappMerchantPhone ?? '+255755000000',
+    vpsHostingEnabled: hosting.vpsHostingEnabled,
+    vpsHost: hosting.vpsHost,
+    vpsAgentUrl: hosting.vpsAgentUrl,
+    hasVpsAgentSecret: hosting.hasVpsAgentSecret,
+    maskedVpsAgentSecret: hosting.maskedVpsAgentSecret,
+    vpsDockerImage: hosting.vpsDockerImage,
+    hasCloudflareToken: hosting.hasCloudflareToken,
+    maskedCloudflareToken: hosting.maskedCloudflareToken,
+    cloudflareZoneId: hosting.cloudflareZoneId,
+    hostingBaseDomain: hosting.hostingBaseDomain,
+    hasGithubOauth: Boolean(github.effective),
+    maskedGithubOauth: maskApiKey(github.effective),
+    hasSupabaseOauth: Boolean(supabase.effective),
+    maskedSupabaseOauth: maskApiKey(supabase.effective),
+    cpanelHost: row?.cpanelHost?.trim() || process.env.CPANEL_HOST?.trim() || '',
+    cpanelUsername: row?.cpanelUsername?.trim() || process.env.CPANEL_USERNAME?.trim() || '',
+    hasCpanelToken: Boolean(cpanel.effective),
+    maskedCpanelToken: maskApiKey(cpanel.effective),
+    hasResendKey: Boolean(resend.effective),
+    maskedResendKey: maskApiKey(resend.effective),
+    supportEmail: row?.supportEmail ?? getEnvDomainDefaults().supportEmail,
+    primaryDomain: row?.primaryDomain ?? getEnvDomainDefaults().studioDomain,
+    wildcardDomain: hosting.hostingBaseDomain || row?.wildcardDomain || getEnvDomainDefaults().publishDomain,
+    keySources: {
+      azampay: azam.source,
+      selcom: selcom.source,
+      flutterwave: flw.source,
+      stripe: stripe.source,
+      paypal: paypal.source,
+      vpsAgentSecret: hosting.keySources.vpsAgentSecret,
+      cloudflareToken: hosting.keySources.cloudflareToken,
+      github: github.source,
+      supabase: supabase.source,
+      cpanel: cpanel.source,
+      resend: resend.source,
+    },
+    updatedBy: hosting.updatedAt && (!row?.updatedAt || new Date(hosting.updatedAt) > row.updatedAt)
+      ? hosting.updatedBy
+      : row?.updatedBy ?? null,
+    updatedAt: row?.updatedAt ? row.updatedAt.toISOString() : hosting.updatedAt,
+  };
 }
 
 export async function getDecryptedIntegrationTokens(): Promise<{
-  vercelToken: string;
-  netlifyToken: string;
   stripeKey: string;
   flutterwaveKey: string;
   resendKey: string;
@@ -585,14 +663,6 @@ export async function getDecryptedIntegrationTokens(): Promise<{
       .where(eq(platformIntegrations.id, 'default'));
     const row = rows[0];
     return {
-      vercelToken:
-        (row?.vercelTokenEncrypted ? decryptSecret(row.vercelTokenEncrypted) ?? '' : '') ||
-        process.env.VERCEL_API_TOKEN?.trim() ||
-        '',
-      netlifyToken:
-        (row?.netlifyTokenEncrypted ? decryptSecret(row.netlifyTokenEncrypted) ?? '' : '') ||
-        process.env.NETLIFY_API_TOKEN?.trim() ||
-        '',
       stripeKey:
         (row?.stripeKeyEncrypted ? decryptSecret(row.stripeKeyEncrypted) ?? '' : '') ||
         process.env.STRIPE_SECRET_KEY?.trim() ||
@@ -611,60 +681,27 @@ export async function getDecryptedIntegrationTokens(): Promise<{
 
 export async function getPublicPaymentMethods(): Promise<PublicPaymentMethodsDTO> {
   await ensurePlatformCatalogSeeded();
-  return withRlsContext('public', 'public', async (tx) => {
-    const rows = await tx
-      .select()
-      .from(platformIntegrations)
-      .where(eq(platformIntegrations.id, 'default'));
-    const row = rows[0];
-    const hasVercel = Boolean(
-      (row?.vercelTokenEncrypted && decryptSecret(row.vercelTokenEncrypted)) ||
-        process.env.VERCEL_API_TOKEN?.trim()
-    );
-    const hasNetlify = Boolean(
-      (row?.netlifyTokenEncrypted && decryptSecret(row.netlifyTokenEncrypted)) ||
-        process.env.NETLIFY_API_TOKEN?.trim()
-    );
+  const [infraStatus, row] = await Promise.all([
+    getDeploymentInfrastructureStatus(),
+    withRlsContext('public', 'public', async (tx) => {
+      const rows = await tx
+        .select()
+        .from(platformIntegrations)
+        .where(eq(platformIntegrations.id, 'default'));
+      return rows[0];
+    }),
+  ]);
 
-    return {
-      azampayEnabled: row?.azampayEnabled ?? true,
-      selcomEnabled: row?.selcomEnabled ?? true,
-      flutterwaveEnabled: row?.flutterwaveEnabled ?? true,
-      stripeEnabled: row?.stripeEnabled ?? true,
-      paypalEnabled: row?.paypalEnabled ?? true,
-      whatsappMerchantPhone: row?.whatsappMerchantPhone ?? '+255755000000',
-      externalCloudAvailable:
-        Boolean((row?.vercelEnabled && hasVercel) || (row?.netlifyEnabled && hasNetlify)),
-    };
-  });
-}
-
-export async function getDecryptedDeployTokens(): Promise<{
-  vercelEnabled: boolean;
-  vercelToken: string;
-  netlifyEnabled: boolean;
-  netlifyToken: string;
-}> {
-  await ensurePlatformCatalogSeeded();
-  return withRlsContext('system', 'system_auth', async (tx) => {
-    const rows = await tx
-      .select()
-      .from(platformIntegrations)
-      .where(eq(platformIntegrations.id, 'default'));
-    const row = rows[0];
-    return {
-      vercelEnabled: row?.vercelEnabled ?? false,
-      vercelToken:
-        (row?.vercelTokenEncrypted ? decryptSecret(row.vercelTokenEncrypted) ?? '' : '') ||
-        process.env.VERCEL_API_TOKEN?.trim() ||
-        '',
-      netlifyEnabled: row?.netlifyEnabled ?? false,
-      netlifyToken:
-        (row?.netlifyTokenEncrypted ? decryptSecret(row.netlifyTokenEncrypted) ?? '' : '') ||
-        process.env.NETLIFY_API_TOKEN?.trim() ||
-        '',
-    };
-  });
+  return {
+    azampayEnabled: row?.azampayEnabled ?? true,
+    selcomEnabled: row?.selcomEnabled ?? true,
+    flutterwaveEnabled: row?.flutterwaveEnabled ?? true,
+    stripeEnabled: row?.stripeEnabled ?? true,
+    paypalEnabled: row?.paypalEnabled ?? true,
+    whatsappMerchantPhone: row?.whatsappMerchantPhone ?? '+255755000000',
+    vpsProductionReady: infraStatus.vpsConfigured,
+    hostingBaseDomain: infraStatus.hostingBaseDomain,
+  };
 }
 
 function normalizeWatermarkOverride(raw?: string | null): WatermarkOverride {

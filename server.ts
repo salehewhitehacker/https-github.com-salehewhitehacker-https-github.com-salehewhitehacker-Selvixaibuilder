@@ -37,7 +37,7 @@ async function startServer() {
     const aiCfg = await getEffectiveGeminiRuntimeConfig().catch(() => null);
     res.json({
       ok: true,
-      service: 'SELVIX AI BUILDER',
+      service: 'SELVIX AI STUDIO',
       aiConfigured: Boolean(aiCfg?.apiKey || process.env.GEMINI_API_KEY?.trim()),
     });
   });
@@ -101,11 +101,11 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SELVIX AI BUILDER listening on http://localhost:${PORT}`);
+    console.log(`SELVIX AI STUDIO listening on http://localhost:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start SELVIX AI BUILDER server:', err);
+  console.error('Failed to start SELVIX AI STUDIO server:', err);
   process.exit(1);
 });

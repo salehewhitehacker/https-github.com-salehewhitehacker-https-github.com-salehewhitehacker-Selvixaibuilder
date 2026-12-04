@@ -8,11 +8,16 @@ import type {
 } from '../../../shared/types/models.ts';
 import { sanitizeVirtualPath } from '../../middleware/validateInput.ts';
 import { sanitizeAntiWatermarkCode } from '../../../shared/watermark/selvixBadge.ts';
-import { buildUserPromptPayload, SELVIX_BUILDER_SYSTEM_INSTRUCTION } from '../../utils/promptTemplates.ts';
+import {
+  buildSelvixStudioSystemInstruction,
+  buildUserPromptPayload,
+} from '../../utils/promptTemplates.ts';
 import {
   getEffectiveGeminiRuntimeConfig,
+  normalizeSupportedGeminiModel,
   shouldShowWatermarkForUser,
 } from '../admin/platformCatalogService.ts';
+import { getEffectiveDomainConfig } from '../deployment/domainManagementService.ts';
 import { bundleVirtualProject } from '../preview/bundlerService.ts';
 import { createGeminiClientWithKey, MaintenanceModeError, MissingApiKeyError } from './geminiClient.ts';
 import { detectImageGenerationIntent, generateStudioImages } from './imageStudioService.ts';
@@ -210,13 +215,24 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
     request.userPlanTier || ''
   );
 
-  // Pick tier-aware Gemini model
-  const tierGeminiModel = isPaidPlan
-    ? cfg.proTierModel || cfg.activeModel
-    : cfg.freeTierModel || cfg.activeModel;
+  // Pick tier-aware Gemini model (always normalized against retired models)
+  const fallbackGeminiModel = normalizeSupportedGeminiModel(
+    cfg.fallbackModel || cfg.activeModel,
+    'gemini-4-hydrogen'
+  );
+  const tierGeminiModel = normalizeSupportedGeminiModel(
+    isPaidPlan ? cfg.proTierModel || cfg.activeModel : cfg.freeTierModel || cfg.activeModel,
+    fallbackGeminiModel
+  );
 
-  const architectModel = cfg.architectModel || tierGeminiModel || 'gemini-2.5-flash';
-  const debuggerModel = cfg.debuggerModel || 'gemini-2.5-flash';
+  const architectModel = normalizeSupportedGeminiModel(
+    cfg.architectModel || tierGeminiModel,
+    fallbackGeminiModel
+  );
+  const debuggerModel = normalizeSupportedGeminiModel(
+    cfg.debuggerModel,
+    fallbackGeminiModel
+  );
 
   const geminiClient = cfg.apiKey ? createGeminiClientWithKey(cfg.apiKey) : null;
   const promptPayload = buildUserPromptPayload(request);
@@ -324,6 +340,9 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
           .join('\n')}`
       : '';
 
+  const domainCfg = await getEffectiveDomainConfig().catch(() => null);
+  const studioSystemInstruction = buildSelvixStudioSystemInstruction(domainCfg ?? undefined);
+
   const enrichedPromptPayload =
     (architectPlanNote
       ? `${promptPayload}\n\nARCHITECT SPECIFICATION (Agent 1):\n${architectPlanNote}`
@@ -345,7 +364,7 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
           endpoint: 'https://api.deepseek.com/chat/completions',
           apiKey: cfg.deepseekApiKey,
           model: coderSpec,
-          systemPrompt: SELVIX_BUILDER_SYSTEM_INSTRUCTION,
+          systemPrompt: studioSystemInstruction,
           userPrompt: enrichedPromptPayload,
           maxTokens: cfg.maxTokensPerRequest,
         });
@@ -363,7 +382,7 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
           endpoint: 'https://openrouter.ai/api/v1/chat/completions',
           apiKey: cfg.openrouterApiKey,
           model: coderSpec,
-          systemPrompt: SELVIX_BUILDER_SYSTEM_INSTRUCTION,
+          systemPrompt: studioSystemInstruction,
           userPrompt: enrichedPromptPayload,
           maxTokens: cfg.maxTokensPerRequest,
         });
@@ -381,7 +400,7 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
           endpoint: 'https://api.groq.com/openai/v1/chat/completions',
           apiKey: cfg.groqApiKey,
           model: coderSpec,
-          systemPrompt: SELVIX_BUILDER_SYSTEM_INSTRUCTION,
+          systemPrompt: studioSystemInstruction,
           userPrompt: enrichedPromptPayload,
           maxTokens: cfg.maxTokensPerRequest,
         });
@@ -403,24 +422,52 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
         'Gemini fallback key is required when external coder fails or visual attachments are used.'
       );
     }
-    const response = await withRetry(() =>
-      geminiClient.models.generateContent({
-        model: tierGeminiModel,
-        contents: { parts: [...multimodalParts, { text: enrichedPromptPayload }] },
-        config: {
-          systemInstruction: SELVIX_BUILDER_SYSTEM_INSTRUCTION,
-          responseMimeType: 'application/json',
-          responseSchema: BUILDER_RESPONSE_SCHEMA,
-        },
-      })
-    );
+    let activeCoderModel = tierGeminiModel;
+    let response;
+    try {
+      response = await withRetry(() =>
+        geminiClient.models.generateContent({
+          model: activeCoderModel,
+          contents: { parts: [...multimodalParts, { text: enrichedPromptPayload }] },
+          config: {
+            systemInstruction: studioSystemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: BUILDER_RESPONSE_SCHEMA,
+          },
+        })
+      );
+    } catch (primaryErr) {
+      const errStatus = (primaryErr as { status?: number })?.status;
+      const errMsg = primaryErr instanceof Error ? primaryErr.message : '';
+      const isModelNotFound =
+        errStatus === 404 || errMsg.includes('NOT_FOUND') || errMsg.includes('no longer available');
+      const retryModel =
+        activeCoderModel !== fallbackGeminiModel ? fallbackGeminiModel : 'gemini-4-hydrogen';
+
+      if (isModelNotFound && retryModel !== activeCoderModel) {
+        activeCoderModel = retryModel;
+        response = await withRetry(() =>
+          geminiClient.models.generateContent({
+            model: activeCoderModel,
+            contents: { parts: [...multimodalParts, { text: enrichedPromptPayload }] },
+            config: {
+              systemInstruction: studioSystemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: BUILDER_RESPONSE_SCHEMA,
+            },
+          })
+        );
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const rawText = (response.text ?? '').trim();
     if (!rawText) {
       throw new Error('Gemini returned an empty response. Please try rephrasing your prompt.');
     }
     parsed = parseJsonModelText(rawText);
-    usedCoderModel = tierGeminiModel;
+    usedCoderModel = activeCoderModel;
     totalPromptTokens += response.usageMetadata?.promptTokenCount ?? 0;
     totalCompletionTokens += response.usageMetadata?.candidatesTokenCount ?? 0;
     totalTokens += response.usageMetadata?.totalTokenCount ?? 0;
@@ -448,7 +495,7 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
           model: debuggerModel,
           contents: repairPrompt,
           config: {
-            systemInstruction: SELVIX_BUILDER_SYSTEM_INSTRUCTION,
+            systemInstruction: studioSystemInstruction,
             responseMimeType: 'application/json',
             responseSchema: BUILDER_RESPONSE_SCHEMA,
           },

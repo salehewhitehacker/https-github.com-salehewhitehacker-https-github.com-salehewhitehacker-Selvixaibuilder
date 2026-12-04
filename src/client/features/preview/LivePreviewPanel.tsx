@@ -15,11 +15,14 @@ import type {
   SelectedPreviewElement,
 } from '../../../shared/types/models.ts';
 import { bundleProjectForPreview } from '../../services/apiClient.ts';
+import { getClientDomainConfig } from '../../services/domainRuntime.ts';
 import { SelvixWatermarkBadge } from '../../components/SelvixWatermarkBadge.tsx';
 
 interface LivePreviewPanelProps {
   projectName?: string;
   subdomainSlug?: string;
+  publishDomain?: string;
+  studioUrl?: string;
   files: Record<string, GeneratedFile>;
   autoRefresh: boolean;
   isFullscreen?: boolean;
@@ -36,6 +39,8 @@ interface LivePreviewPanelProps {
 export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   projectName = 'Selvix App',
   subdomainSlug,
+  publishDomain,
+  studioUrl,
   files,
   autoRefresh,
   isFullscreen = false,
@@ -259,7 +264,8 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
           .join('\n')
       : runtimeError;
 
-  const displayUrl = `${subdomainSlug || 'my-app'}.selvixtech.online`;
+  const activePublishDomain = publishDomain || getClientDomainConfig().publishDomain;
+  const displayUrl = `${subdomainSlug || 'my-app'}.${activePublishDomain}`;
 
   return (
     <div
@@ -419,6 +425,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
         {showWatermark && bundleResult?.success && (
           <SelvixWatermarkBadge
             key={`${refreshTick}-${bundleResult.code?.length ?? 0}`}
+            studioUrl={studioUrl || getClientDomainConfig().studioUrl}
             onRequestUpgrade={onRequestUpgrade}
           />
         )}

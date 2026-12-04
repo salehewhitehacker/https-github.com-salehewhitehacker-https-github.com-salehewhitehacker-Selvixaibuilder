@@ -1,3 +1,5 @@
+import { getEnvDomainDefaults } from '../config/domainConfig.ts';
+
 export const PAID_NO_WATERMARK_TIERS = new Set([
   'Pro',
   'Business',
@@ -24,9 +26,9 @@ export function sanitizeAntiWatermarkCode(code: string): string {
     '/* selvix watermark protected */'
   );
 
-  // Neutralize JS DOM queries attempting to remove or hide links to builder.selvixtech.online or selvix-viral-badge
+  // Neutralize JS DOM queries attempting to remove or hide links to the Selvix Studio domain or selvix-viral-badge
   cleaned = cleaned.replace(
-    /document\.(?:getElementById|querySelector|querySelectorAll)\s*\([^)]*(?:selvix-viral-badge|selvixtech\.online|selvix-wm)[^)]*\)/gi,
+    /document\.(?:getElementById|querySelector|querySelectorAll)\s*\([^)]*(?:selvix-viral-badge|data-svx-badge-host|selvix-wm)[^)]*\)/gi,
     'null'
   );
 
@@ -38,14 +40,13 @@ export function sanitizeAntiWatermarkCode(code: string): string {
  * inside a closed Shadow DOM with a MutationObserver + interval self-healing guard
  * so AI-generated CSS or JS cannot hide or remove it.
  *
- * Clicking "Edit with Selvix AI" opens builder.selvixtech.online.
- * Clicking "×" does NOT remove the badge on unpaid sites — instead it shows a
- * brief upgrade tooltip ("Upgrade to Pro ($25/mo) to remove watermark").
+ * Clicking "Edit with Selvix AI" opens the configured Selvix AI Studio URL.
+ * Clicking "×" only hides the badge for the current single view in memory.
  */
 export function buildTamperProofWatermarkHtml(options?: {
   builderUrl?: string;
 }): string {
-  const builderUrl = options?.builderUrl || 'https://builder.selvixtech.online';
+  const builderUrl = options?.builderUrl || getEnvDomainDefaults().studioUrl;
 
   return `
 <script data-selvix-guard="1">

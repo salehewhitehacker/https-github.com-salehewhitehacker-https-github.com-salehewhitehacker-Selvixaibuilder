@@ -131,7 +131,7 @@ export function generateTotpSecret(): string {
 }
 
 export function buildOtpAuthUri(accountName: string, secret: string): string {
-  const issuer = encodeURIComponent('SELVIX AI BUILDER');
+  const issuer = encodeURIComponent('SELVIX AI STUDIO');
   const account = encodeURIComponent(accountName);
   return `otpauth://totp/${issuer}:${account}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`;
 }

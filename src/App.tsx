@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
+import { signOut } from 'firebase/auth';
 import { Menu } from 'lucide-react';
+import { auth } from './lib/firebase.ts';
 import type {
   AdminSessionInfo,
   AppRoute,
+  DomainConfigDTO,
   PlanConfigDTO,
+  PlanTier,
   PlatformTemplateSummary,
   PromptAttachment,
   ReferralSettingsDTO,
   TemplateDefinition,
 } from './shared/types/models.ts';
+import { getEnvDomainDefaults } from './shared/config/domainConfig.ts';
+import { setClientDomainConfig } from './client/services/domainRuntime.ts';
 import { useTheme } from './client/hooks/useTheme.ts';
 import { useProjects } from './client/hooks/useProjects.ts';
 import { checkServerHealth } from './client/services/apiClient.ts';
@@ -26,6 +32,7 @@ import {
   fetchReferralOfferInfo,
   fetchWatermarkEntitlements,
   syncUserProjectsToServer,
+  type VerifiedPublicUserDTO,
 } from './client/services/platformApi.ts';
 import { Sidebar, type ProjectListFilter } from './client/components/Sidebar.tsx';
 import { AppearanceModal } from './client/components/AppearancePanel.tsx';
@@ -41,16 +48,52 @@ import { PlansPage } from './client/pages/PlansPage.tsx';
 import { SettingsPage } from './client/pages/SettingsPage.tsx';
 import { HelpSupportPage } from './client/pages/HelpSupportPage.tsx';
 import { ProfilePage } from './client/pages/ProfilePage.tsx';
+import { DeploymentsPage } from './client/pages/DeploymentsPage.tsx';
 import { AdminLoginPage } from './client/pages/AdminLoginPage.tsx';
 import { AdminDashboardPage } from './client/pages/AdminDashboardPage.tsx';
+import { LandingPage } from './client/pages/LandingPage.tsx';
+import { AuthPage, type AuthProviderId } from './client/pages/AuthPage.tsx';
 
 const PENDING_INVITE_STORAGE_KEY = 'selvix_pending_invite_code';
+const PUBLIC_AUTH_STORAGE_KEY = 'selvix_public_auth_v1';
+
+interface SavedPublicAuthState {
+  signedIn: boolean;
+  lastUsedProvider: AuthProviderId | null;
+  uid?: string;
+}
+
+function readSavedPublicAuth(): SavedPublicAuthState {
+  if (typeof window === 'undefined') {
+    return { signedIn: false, lastUsedProvider: null };
+  }
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_AUTH_STORAGE_KEY);
+    if (!raw) return { signedIn: false, lastUsedProvider: null };
+    const parsed = JSON.parse(raw) as Partial<SavedPublicAuthState>;
+    return {
+      signedIn: Boolean(parsed.signedIn),
+      lastUsedProvider: parsed.lastUsedProvider ?? null,
+      uid: parsed.uid,
+    };
+  } catch {
+    return { signedIn: false, lastUsedProvider: null };
+  }
+}
+
+function savePublicAuthState(next: SavedPublicAuthState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PUBLIC_AUTH_STORAGE_KEY, JSON.stringify(next));
+  } catch {}
+}
 
 function resolveInitialRoute(): AppRoute {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
   if (path === '/admin/login') return 'admin-login';
   if (path === '/admin') return 'admin';
+  if (path === '/deployments') return 'deployments';
   if (path === '/analytics') return 'analytics';
   if (path === '/help') return 'help';
   const inviteMatch = path.match(/^\/invite\/([A-Za-z0-9_-]{3,32})$/);
@@ -114,12 +157,21 @@ export default function App() {
   // Live catalog from Cloud SQL PostgreSQL (templates & pricing plans)
   const [templatesCatalog, setTemplatesCatalog] = useState<PlatformTemplateSummary[] | null>(null);
   const [plansCatalog, setPlansCatalog] = useState<PlanConfigDTO[]>([]);
+  const [domainConfig, setDomainConfig] = useState<DomainConfigDTO>(() => getEnvDomainDefaults());
   const [referralOffer, setReferralOffer] = useState<ReferralSettingsDTO>({
     enabled: true,
     referrerRewardCredits: 100,
     inviteeBonusCredits: 100,
     requireFirstAiUse: true,
   });
+
+  // Public authentication & landing page state
+  const [savedAuthState, setSavedAuthState] = useState<SavedPublicAuthState>(readSavedPublicAuth);
+  const isAuthenticated = savedAuthState.signedIn;
+  const [publicAuthScreen, setPublicAuthScreen] = useState<'landing' | 'signup' | 'login'>('landing');
+  const [pendingLandingTemplate, setPendingLandingTemplate] = useState<TemplateDefinition | null>(
+    null
+  );
 
   // Strict in-memory admin authentication state (NEVER persisted to localStorage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
@@ -130,6 +182,10 @@ export default function App() {
       .then((catalog) => {
         setTemplatesCatalog(catalog.templates ?? []);
         setPlansCatalog(catalog.plans ?? []);
+        if (catalog.domains) {
+          setDomainConfig(catalog.domains);
+          setClientDomainConfig(catalog.domains);
+        }
       })
       .catch(() => {});
     fetchReferralOfferInfo()
@@ -149,24 +205,31 @@ export default function App() {
   useEffect(() => {
     return startLiveHeartbeat({
       projectId: 'platform',
-      ownerUid: userProfile.id || 'platform',
+      ownerUid: isAuthenticated && userProfile.id ? userProfile.id : 'landing-visitor',
       pagePath: typeof window !== 'undefined' ? window.location.pathname : '/',
     });
-  }, [userProfile.id]);
+  }, [isAuthenticated, userProfile.id]);
 
   // Track real page views on route transitions
   useEffect(() => {
     if (route === 'admin' || route === 'admin-login') return;
     trackPageView({
-      projectId: route === 'builder' && activeProject ? activeProject.id : 'platform',
-      ownerUid: userProfile.id || 'platform',
-      pagePath: route === 'dashboard' ? '/' : `/${route}`,
+      projectId:
+        isAuthenticated && route === 'builder' && activeProject ? activeProject.id : 'platform',
+      ownerUid: isAuthenticated && userProfile.id ? userProfile.id : 'landing-visitor',
+      pagePath: !isAuthenticated
+        ? publicAuthScreen === 'landing'
+          ? '/'
+          : `/${publicAuthScreen}`
+        : route === 'dashboard'
+        ? '/'
+        : `/${route}`,
     });
-  }, [route, activeProject?.id, userProfile.id]);
+  }, [isAuthenticated, publicAuthScreen, route, activeProject?.id, userProfile.id]);
 
   // Sync current workspace user record to PostgreSQL & claim any pending /invite/:code
   useEffect(() => {
-    if (!userProfile.id || !userProfile.email) return;
+    if (!isAuthenticated || !userProfile.id || !userProfile.email) return;
     syncWorkspaceUser({
       uid: userProfile.id,
       email: userProfile.email,
@@ -192,6 +255,7 @@ export default function App() {
       })
       .catch(() => {});
   }, [
+    isAuthenticated,
     userProfile.id,
     userProfile.email,
     userProfile.fullName,
@@ -201,7 +265,7 @@ export default function App() {
 
   // Keep user's PostgreSQL projects directory synced so Admin sees all projects & can toggle watermark per project
   useEffect(() => {
-    if (!userProfile.id || projects.length === 0) return;
+    if (!isAuthenticated || !userProfile.id || projects.length === 0) return;
     const timer = window.setTimeout(() => {
       syncUserProjectsToServer({
         ownerUid: userProfile.id,
@@ -215,11 +279,11 @@ export default function App() {
       }).catch(() => {});
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [userProfile.id, userProfile.email, projects]);
+  }, [isAuthenticated, userProfile.id, userProfile.email, projects]);
 
   // Sync authoritative plan tier from PostgreSQL on initial boot / route return
   useEffect(() => {
-    if (!userProfile.id) return;
+    if (!isAuthenticated || !userProfile.id) return;
     fetchWatermarkEntitlements(userProfile.id)
       .then((ent) => {
         if (ent.planTier && ent.planTier !== userProfile.planTier) {
@@ -230,7 +294,7 @@ export default function App() {
         }
       })
       .catch(() => {});
-  }, [userProfile.id]);
+  }, [isAuthenticated, userProfile.id]);
 
   // Keep browser URL synced with /admin and /admin/login and support back/forward
   useEffect(() => {
@@ -244,7 +308,13 @@ export default function App() {
   const syncUrlForRoute = useCallback((nextRoute: AppRoute) => {
     if (typeof window === 'undefined') return;
     const targetPath =
-      nextRoute === 'admin-login' ? '/admin/login' : nextRoute === 'admin' ? '/admin' : '/';
+      nextRoute === 'admin-login'
+        ? '/admin/login'
+        : nextRoute === 'admin'
+        ? '/admin'
+        : nextRoute === 'deployments'
+        ? '/deployments'
+        : '/';
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
@@ -340,6 +410,73 @@ export default function App() {
     [createProjectFromTemplate, syncUrlForRoute]
   );
 
+  const handlePublicAuthenticated = useCallback(
+    (verified: VerifiedPublicUserDTO, provider: AuthProviderId) => {
+      setUserProfile((prev) => ({
+        ...prev,
+        id: verified.uid,
+        email: verified.email,
+        fullName: verified.fullName || prev.fullName,
+        workspaceName: verified.workspaceName || prev.workspaceName,
+        region: verified.region || prev.region,
+        planTier: (verified.planTier as PlanTier) || prev.planTier,
+        monthlyCreditsLimit: verified.monthlyCreditsLimit ?? prev.monthlyCreditsLimit,
+        topUpCredits: verified.topUpCredits ?? prev.topUpCredits,
+      }));
+
+      const nextAuth: SavedPublicAuthState = {
+        signedIn: true,
+        lastUsedProvider: provider,
+        uid: verified.uid,
+      };
+      savePublicAuthState(nextAuth);
+      setSavedAuthState(nextAuth);
+      setPublicAuthScreen('landing');
+
+      if (pendingLandingTemplate) {
+        const tpl = pendingLandingTemplate;
+        setPendingLandingTemplate(null);
+        createProjectFromTemplate(tpl);
+        setRoute('builder');
+        syncUrlForRoute('builder');
+      } else if (pendingPrompt) {
+        createBlankProject('Untitled App', pendingPrompt.prompt.slice(0, 120));
+        setRoute('builder');
+        syncUrlForRoute('builder');
+      } else {
+        setRoute('dashboard');
+        syncUrlForRoute('dashboard');
+      }
+    },
+    [
+      createBlankProject,
+      createProjectFromTemplate,
+      pendingLandingTemplate,
+      pendingPrompt,
+      setUserProfile,
+      syncUrlForRoute,
+    ]
+  );
+
+  const handlePublicLogout = useCallback(() => {
+    signOut(auth).catch(() => {});
+    const nextAuth: SavedPublicAuthState = {
+      signedIn: false,
+      lastUsedProvider: savedAuthState.lastUsedProvider,
+    };
+    savePublicAuthState(nextAuth);
+    setSavedAuthState(nextAuth);
+    setPublicAuthScreen('landing');
+    setPendingLandingTemplate(null);
+    setPendingPrompt(null);
+    setMobileMenuOpen(false);
+    setSearchOpen(false);
+    setInviteOpen(false);
+    setAppearanceOpen(false);
+    setRoute('dashboard');
+    syncUrlForRoute('dashboard');
+  }, [savedAuthState.lastUsedProvider, syncUrlForRoute]);
+
   // Full-screen dedicated Admin Authentication route (/admin/login)
   if (route === 'admin-login' || (route === 'admin' && (!adminToken || !adminSession))) {
     return (
@@ -373,6 +510,42 @@ export default function App() {
     );
   }
 
+  // Public Unauthenticated Experience (Landing Page & Sign Up / Log In)
+  if (!isAuthenticated) {
+    if (publicAuthScreen === 'signup' || publicAuthScreen === 'login') {
+      return (
+        <AuthPage
+          initialMode={publicAuthScreen}
+          lastUsedProvider={savedAuthState.lastUsedProvider}
+          pendingPromptPreview={pendingPrompt?.prompt ?? pendingLandingTemplate?.name ?? null}
+          supportEmail={domainConfig.supportEmail}
+          studioDomain={domainConfig.studioDomain}
+          onBack={() => setPublicAuthScreen('landing')}
+          onAuthenticated={handlePublicAuthenticated}
+        />
+      );
+    }
+
+    return (
+      <LandingPage
+        domainConfig={domainConfig}
+        templatesCatalog={templatesCatalog}
+        plansCatalog={plansCatalog}
+        onOpenAuth={(mode) => setPublicAuthScreen(mode)}
+        onStartWithPrompt={(prompt, mode) => {
+          setPendingPrompt({ prompt, mode });
+          setPendingLandingTemplate(null);
+          setPublicAuthScreen('signup');
+        }}
+        onStartWithTemplate={(tpl) => {
+          setPendingLandingTemplate(tpl);
+          setPendingPrompt(null);
+          setPublicAuthScreen('signup');
+        }}
+      />
+    );
+  }
+
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-slate-100 dark:bg-[#05070D] text-slate-900 dark:text-slate-100">
       <Sidebar
@@ -390,6 +563,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenAppearance={() => setAppearanceOpen(true)}
+        onLogout={handlePublicLogout}
         userProfile={userProfile}
         totalProjects={projects.length}
         totalTokensUsed={totalTokensUsed}
@@ -406,7 +580,7 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
             <span className="font-display text-xs font-bold tracking-wider">
-              SELVIX AI BUILDER
+              SELVIX AI STUDIO
             </span>
             <div className="w-8" />
           </div>
@@ -432,6 +606,7 @@ export default function App() {
             project={activeProject}
             projects={projects}
             userProfile={userProfile}
+            domainConfig={domainConfig}
             pendingPrompt={pendingPrompt}
             onConsumePendingPrompt={() => setPendingPrompt(null)}
             aiConfigured={aiConfigured}
@@ -456,6 +631,18 @@ export default function App() {
             onRestoreVersion={restoreVersion}
             onLogAIUsage={logAIUsage}
             onNavigate={handleNavigate}
+          />
+        )}
+
+        {route === 'deployments' && (
+          <DeploymentsPage
+            projects={projects}
+            activeProject={activeProject}
+            userProfile={userProfile}
+            onSelectProject={setActiveProjectId}
+            onUpdateSubdomain={updateProjectSubdomain}
+            onNavigate={handleNavigate}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
 
@@ -502,6 +689,7 @@ export default function App() {
               userProfile={userProfile}
               creditsUsedThisMonth={totalCreditsUsed}
               plansCatalog={plansCatalog}
+              publishDomain={domainConfig.publishDomain}
               onUpdateProfile={setUserProfile}
               onOpenMobileMenu={() => setMobileMenuOpen(true)}
             />
