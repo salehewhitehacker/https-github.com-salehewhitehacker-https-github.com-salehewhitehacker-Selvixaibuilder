@@ -578,32 +578,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
         onScroll={handleFeedScroll}
         className="flex-1 overflow-y-auto p-4 space-y-5 relative"
       >
-        {messages.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1322] p-4 space-y-2.5">
-            <div className="text-xs font-bold text-slate-900 dark:text-white">
-              Ask Selvix to build or refine your app
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Describe layouts, upload screenshots/logos, or ask Selvix to prepare custom images for your project.
-            </p>
-            <div className="space-y-1.5 pt-1">
-              {[
-                'Add a dark mode toggle and export CSV button',
-                'Create an invoice generator with NGN and USD totals',
-                'Add a contact form with validation and confirmation state',
-              ].map((suggestion) => (
-                <button
-                  key={suggestion}
-                  onClick={() => setInput(suggestion)}
-                  className="block w-full text-left text-xs px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#080D1A] hover:border-orange-500/60 text-slate-700 dark:text-slate-200 transition-colors"
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          messages.map((msg, idx) => {
+        {messages.map((msg, idx) => {
             const isUser = msg.role === 'user';
             const planOpen = expandedPlans[msg.id] ?? true;
             const toolsOpen = expandedTools[msg.id] ?? false;
@@ -1152,8 +1127,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                 )}
               </div>
             );
-          })
-        )}
+          })}
 
         {isGenerating && (
           <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3.5 space-y-2.5">
@@ -1301,7 +1275,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
               placeholder={
                 isDraggingOver
                   ? 'Drop images, screenshots, documents, or code files here...'
-                  : 'Ask Selvix to change layout, generate images, or add features...'
+                  : 'Type your message...'
               }
               className="w-full resize-none bg-transparent text-xs sm:text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
             />

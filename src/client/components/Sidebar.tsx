@@ -17,6 +17,7 @@ import {
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   Rocket,
   Search,
   Settings,
@@ -276,6 +277,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
             </button>
           )}
+
+          <button
+            onClick={() => handleNav('integrations')}
+            title={collapsed ? 'Integrations' : undefined}
+            className={navLinkClass(activeRoute === 'integrations')}
+          >
+            <span className="flex items-center gap-2.5">
+              <Plug className="w-4 h-4 shrink-0" />
+              {!collapsed && <span>Integrations</span>}
+            </span>
+          </button>
 
           <button
             onClick={() => handleNav('usage')}

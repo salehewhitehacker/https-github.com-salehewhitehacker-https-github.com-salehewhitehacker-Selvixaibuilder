@@ -1,3 +1,4 @@
+import { auth } from '../../lib/firebase.ts';
 import type {
   AnalyticsDateRange,
   AnalyticsOverviewDTO,
@@ -12,7 +13,9 @@ import type {
   PublishedDeploymentDTO,
   ReferralSettingsDTO,
   ReferralSummaryDTO,
+  UserIntegrationConnectionDTO,
   WatermarkEntitlementDTO,
+  WorkspaceIntegrationCatalogItemDTO,
 } from '../../shared/types/models.ts';
 
 export interface DeploymentWorkspacePayload {
@@ -335,4 +338,83 @@ export async function verifyFirebaseUserSession(
     throw new Error(data.error || 'Failed to verify user sign-in session.');
   }
   return data.user as VerifiedPublicUserDTO;
+}
+
+async function getRequiredFirebaseBearerHeader(): Promise<Record<string, string>> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Please sign in first to manage workspace integrations.');
+  }
+  const idToken = await user.getIdToken();
+  return { Authorization: `Bearer ${idToken}` };
+}
+
+export async function fetchUserIntegrations(explicitIdToken?: string): Promise<{
+  catalog: WorkspaceIntegrationCatalogItemDTO[];
+  connections: UserIntegrationConnectionDTO[];
+}> {
+  const headers = explicitIdToken
+    ? { Authorization: `Bearer ${explicitIdToken}` }
+    : await getRequiredFirebaseBearerHeader();
+  const res = await fetch('/api/integrations', { headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load workspace integrations.');
+  return {
+    catalog: data.catalog ?? [],
+    connections: data.connections ?? [],
+  };
+}
+
+export async function connectUserIntegrationApi(
+  payload: {
+    integrationId?: string;
+    isCustom?: boolean;
+    customName?: string;
+    customCategory?: string;
+    customDescription?: string;
+    customLogoUrl?: string;
+    customEndpointUrl?: string;
+    accountLabel?: string;
+    apiKey?: string;
+  },
+  explicitIdToken?: string
+): Promise<UserIntegrationConnectionDTO> {
+  const authHeader = explicitIdToken
+    ? { Authorization: `Bearer ${explicitIdToken}` }
+    : await getRequiredFirebaseBearerHeader();
+  const res = await fetch('/api/integrations/connect', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeader,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to connect integration.');
+  return data.connection;
+}
+
+export async function disconnectUserIntegrationApi(integrationId: string): Promise<void> {
+  const authHeader = await getRequiredFirebaseBearerHeader();
+  const res = await fetch('/api/integrations/disconnect', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeader,
+    },
+    body: JSON.stringify({ integrationId }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to disconnect integration.');
+}
+
+export async function deleteUserCustomIntegrationApi(integrationId: string): Promise<void> {
+  const authHeader = await getRequiredFirebaseBearerHeader();
+  const res = await fetch(`/api/integrations/custom/${encodeURIComponent(integrationId)}`, {
+    method: 'DELETE',
+    headers: authHeader,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to remove custom integration.');
 }

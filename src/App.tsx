@@ -5,6 +5,7 @@ import { auth } from './lib/firebase.ts';
 import type {
   AdminSessionInfo,
   AppRoute,
+  CustomerStoryDTO,
   DomainConfigDTO,
   LegalDocumentId,
   LegalDocumentsBundleDTO,
@@ -53,6 +54,7 @@ import { SettingsPage } from './client/pages/SettingsPage.tsx';
 import { HelpSupportPage } from './client/pages/HelpSupportPage.tsx';
 import { ProfilePage } from './client/pages/ProfilePage.tsx';
 import { DeploymentsPage } from './client/pages/DeploymentsPage.tsx';
+import { IntegrationsPage } from './client/pages/IntegrationsPage.tsx';
 import { AdminLoginPage } from './client/pages/AdminLoginPage.tsx';
 import { AdminDashboardPage } from './client/pages/AdminDashboardPage.tsx';
 import { LandingPage } from './client/pages/LandingPage.tsx';
@@ -99,6 +101,7 @@ function resolveInitialRoute(): AppRoute {
   if (path === '/admin/login') return 'admin-login';
   if (path === '/admin') return 'admin';
   if (path === '/deployments') return 'deployments';
+  if (path === '/integrations') return 'integrations';
   if (path === '/analytics') return 'analytics';
   if (path === '/help') return 'help';
   if (path === '/privacy') return 'privacy';
@@ -164,6 +167,7 @@ export default function App() {
   // Live catalog from Cloud SQL PostgreSQL (templates, pricing plans & legal documents)
   const [templatesCatalog, setTemplatesCatalog] = useState<PlatformTemplateSummary[] | null>(null);
   const [plansCatalog, setPlansCatalog] = useState<PlanConfigDTO[]>([]);
+  const [customerStories, setCustomerStories] = useState<CustomerStoryDTO[]>([]);
   const [domainConfig, setDomainConfig] = useState<DomainConfigDTO>(() => getEnvDomainDefaults());
   const [legalDocuments, setLegalDocuments] = useState<LegalDocumentsBundleDTO>(
     DEFAULT_LEGAL_DOCUMENTS
@@ -197,6 +201,9 @@ export default function App() {
       .then((catalog) => {
         setTemplatesCatalog(catalog.templates ?? []);
         setPlansCatalog(catalog.plans ?? []);
+        if (Array.isArray(catalog.customerStories)) {
+          setCustomerStories(catalog.customerStories);
+        }
         if (typeof catalog.templatesEnabledForUser === 'boolean') {
           setUserProfile((prev) =>
             prev.templatesEnabled === catalog.templatesEnabledForUser
@@ -359,6 +366,8 @@ export default function App() {
         ? '/admin'
         : nextRoute === 'deployments'
         ? '/deployments'
+        : nextRoute === 'integrations'
+        ? '/integrations'
         : nextRoute === 'privacy'
         ? '/privacy'
         : nextRoute === 'terms'
@@ -651,6 +660,7 @@ export default function App() {
         domainConfig={domainConfig}
         templatesCatalog={templatesCatalog}
         plansCatalog={plansCatalog}
+        customerStories={customerStories}
         onOpenAuth={(mode) => setPublicAuthScreen(mode)}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         onStartWithPrompt={(prompt, mode) => {
@@ -765,6 +775,14 @@ export default function App() {
             onSelectProject={setActiveProjectId}
             onUpdateSubdomain={updateProjectSubdomain}
             onNavigate={handleNavigate}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          />
+        )}
+
+        {route === 'integrations' && (
+          <IntegrationsPage
+            userId={userProfile.id}
+            userEmail={userProfile.email}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}

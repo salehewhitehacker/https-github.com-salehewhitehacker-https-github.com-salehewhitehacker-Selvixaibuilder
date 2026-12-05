@@ -248,6 +248,7 @@ export type AppRoute =
   | 'projects'
   | 'analytics'
   | 'templates'
+  | 'integrations'
   | 'usage'
   | 'plans'
   | 'settings'
@@ -788,6 +789,65 @@ export interface LegalDocumentDTO {
 export interface LegalDocumentsBundleDTO {
   privacy: LegalDocumentDTO;
   terms: LegalDocumentDTO;
+}
+
+export interface CustomerStoryMetricDTO {
+  value: string;
+  label: string;
+}
+
+export interface CustomerStoryDTO {
+  id: string;
+  company: string;
+  headline: string;
+  summary: string;
+  beforeText: string;
+  outcomeText: string;
+  imageUrl: string;
+  metrics: CustomerStoryMetricDTO[];
+  isFeatured: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export type WorkspaceIntegrationAuthType = 'google_oauth' | 'api_key' | 'webhook';
+export type GoogleWorkspaceServiceType = 'gmail' | 'drive' | 'sheets' | 'calendar';
+
+export interface WorkspaceIntegrationCatalogItemDTO {
+  id: string;
+  name: string;
+  category: string;
+  authType: WorkspaceIntegrationAuthType;
+  googleService: GoogleWorkspaceServiceType | null;
+  description: string;
+  logoUrl: string;
+  brandColor: string;
+  apiKeyLabel: string;
+  apiKeyPlaceholder: string;
+  isRecommended: boolean;
+  isFeatured: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface UserIntegrationConnectionDTO {
+  id: string;
+  integrationId: string;
+  customName?: string | null;
+  customCategory?: string | null;
+  customDescription?: string | null;
+  customLogoUrl?: string | null;
+  customEndpointUrl?: string | null;
+  authType: WorkspaceIntegrationAuthType;
+  status: 'connected' | 'disconnected';
+  accountLabel: string;
+  maskedSecret: string;
+  connectedAt: string;
+  updatedAt: string;
 }
 
 

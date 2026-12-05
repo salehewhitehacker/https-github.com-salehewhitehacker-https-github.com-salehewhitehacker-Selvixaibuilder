@@ -18,14 +18,17 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import { DEFAULT_CUSTOMER_STORIES } from '../../shared/config/storiesDefaults.ts';
 import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
 import type {
+  CustomerStoryDTO,
   DomainConfigDTO,
   PlanConfigDTO,
   PlatformTemplateSummary,
   TemplateDefinition,
 } from '../../shared/types/models.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
 
@@ -33,6 +36,7 @@ interface LandingPageProps {
   domainConfig: DomainConfigDTO;
   templatesCatalog?: PlatformTemplateSummary[] | null;
   plansCatalog?: PlanConfigDTO[];
+  customerStories?: CustomerStoryDTO[];
   onOpenAuth: (mode: 'signup' | 'login') => void;
   onStartWithPrompt: (prompt: string, mode: 'build' | 'plan') => void;
   onStartWithTemplate: (template: TemplateDefinition) => void;
@@ -53,33 +57,6 @@ const QUICK_STARTER_PROMPTS = [
   'Design an agency portfolio site with case studies and booking form',
 ];
 
-const CUSTOMER_STORIES = [
-  {
-    id: 'kilimanjaro',
-    company: 'Kilimanjaro Commerce',
-    summary:
-      'Replaced three disconnected SaaS subscriptions with a unified inventory and mobile money portal built in Selvix AI Studio.',
-    before: 'Manual WhatsApp orders and spreadsheet stock tracking across 4 branches.',
-    outcome: 'Launched a custom React storefront + admin ledger in under 48 hours, saving $640/month.',
-  },
-  {
-    id: 'swahilipay',
-    company: 'Dar & Nairobi Ops Collective',
-    summary:
-      'Built internal client onboarding portals and live deployment previews for 14 regional SMEs.',
-    before: 'Waiting 3 weeks per client for custom landing pages and payment forms.',
-    outcome: 'Ships 3–4 tailored client prototypes every week with clean ZIP & custom domain handoff.',
-  },
-  {
-    id: 'nuru',
-    company: 'Nuru Health Clinics',
-    summary:
-      'Digitized patient check-in, doctor schedules, and billing summaries without hiring an external agency.',
-    before: 'Paper intake registers and delayed end-of-day reconciliation.',
-    outcome: 'Cut patient check-in time by 58% across 2 outpatient clinics.',
-  },
-];
-
 const INTEGRATIONS_LIST = [
   { name: 'Gemini AI', tag: 'Multi-Agent' },
   { name: 'PostgreSQL', tag: 'Cloud SQL + RLS' },
@@ -95,104 +72,29 @@ const INTEGRATIONS_LIST = [
 const TRUSTED_SWIPE_COMPANIES: Array<{
   id: string;
   name: string;
-  glyph:
-    | 'google'
-    | 'airbnb'
-    | 'coinbase'
-    | 'notion'
-    | 'gumroad'
-    | 'paypal'
-    | 'upwork'
-    | 'shopify'
-    | 'stripe'
-    | 'zoom'
-    | 'github'
-    | 'mpesa';
+  glyph: string;
 }> = [
   { id: 'google', name: 'Google', glyph: 'google' },
   { id: 'airbnb', name: 'airbnb', glyph: 'airbnb' },
   { id: 'coinbase', name: 'coinbase', glyph: 'coinbase' },
   { id: 'notion', name: 'Notion', glyph: 'notion' },
-  { id: 'gumroad', name: 'GUMROAD', glyph: 'gumroad' },
   { id: 'paypal', name: 'PayPal', glyph: 'paypal' },
-  { id: 'upwork', name: 'upwork', glyph: 'upwork' },
   { id: 'shopify', name: 'shopify', glyph: 'shopify' },
   { id: 'stripe', name: 'stripe', glyph: 'stripe' },
   { id: 'zoom', name: 'zoom', glyph: 'zoom' },
   { id: 'github', name: 'GitHub', glyph: 'github' },
-  { id: 'mpesa', name: 'M-Pesa', glyph: 'mpesa' },
+  { id: 'slack', name: 'Slack', glyph: 'slack' },
+  { id: 'figma', name: 'Figma', glyph: 'figma' },
+  { id: 'supabase', name: 'Supabase', glyph: 'supabase' },
+  { id: 'mpesa', name: 'M-Pesa', glyph: 'azampay' },
 ];
-
-function renderTrustedCompanyGlyph(
-  glyph: (typeof TRUSTED_SWIPE_COMPANIES)[number]['glyph']
-): React.ReactNode {
-  switch (glyph) {
-    case 'airbnb':
-      return (
-        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-          <path d="M12 3.5c-2.6 4.7-5.5 9.2-5.5 12.1a5.5 5.5 0 0011 0c0-2.9-2.9-7.4-5.5-12.1z" strokeLinejoin="round" />
-          <circle cx="12" cy="14.2" r="1.7" />
-        </svg>
-      );
-    case 'notion':
-      return (
-        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-          <rect x="4" y="4" width="16" height="16" rx="3" />
-          <path d="M8.5 16V8l7 8V8" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'shopify':
-      return (
-        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-          <path d="M6.5 8h11l1.2 12H5.3L6.5 8z" strokeLinejoin="round" />
-          <path d="M9.5 8V6.5a2.5 2.5 0 015 0V8" strokeLinecap="round" />
-        </svg>
-      );
-    case 'paypal':
-      return (
-        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-          <path d="M7.5 19L9.8 5h4.8a3.2 3.2 0 010 6.4H10.8" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M10.5 15h3.6a2.8 2.8 0 000-5.6" strokeLinecap="round" />
-        </svg>
-      );
-    case 'github':
-      return (
-        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-          <circle cx="12" cy="12" r="8.5" />
-          <path d="M9.5 16.5c.8-.5 1.5-.8 2.5-.8s1.7.3 2.5.8M9 11.2a2.8 2.8 0 016 0" strokeLinecap="round" />
-        </svg>
-      );
-    case 'mpesa':
-      return (
-        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-          <rect x="6.5" y="3.5" width="11" height="17" rx="2.5" />
-          <path d="M10 17h4" strokeLinecap="round" />
-        </svg>
-      );
-    case 'stripe':
-      return (
-        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-          <rect x="3.5" y="6" width="17" height="12" rx="2.5" />
-          <path d="M3.5 10.5h17" />
-        </svg>
-      );
-    case 'coinbase':
-      return (
-        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-          <circle cx="12" cy="12" r="8.5" />
-          <path d="M14.5 9.6a3.5 3.5 0 100 4.8" strokeLinecap="round" />
-        </svg>
-      );
-    default:
-      return null;
-  }
-}
 
 const ORBITAL_ACTIVITY_CARDS = [
   {
     id: 'amina',
     actor: 'Amina Hassan',
     initials: 'AH',
+    avatarUrl: 'https://i.ibb.co/99C0YmV8/6bff7ab751622668e3ef078064de7cfe.jpg',
     avatarGradient: 'linear-gradient(135deg, #2589FF 0%, #0B57D0 100%)',
     verb: 'launched',
     target: 'M-Pesa & Stripe Storefront',
@@ -202,6 +104,7 @@ const ORBITAL_ACTIVITY_CARDS = [
     id: 'daniel',
     actor: 'Daniel Otieno',
     initials: 'DO',
+    avatarUrl: 'https://i.ibb.co/1YPgnX0k/792bfba0a65742e4c699a670f2effd6b.jpg',
     avatarGradient: 'linear-gradient(135deg, #EC4899 0%, #F97316 100%)',
     verb: 'connected',
     target: 'PostgreSQL RLS & API Routes',
@@ -211,6 +114,7 @@ const ORBITAL_ACTIVITY_CARDS = [
     id: 'grace',
     actor: 'Grace Kimaro',
     initials: 'GK',
+    avatarUrl: 'https://i.ibb.co/JwYT9N2N/0c2386509cdda60bf4d048cc2ddd2c5b.jpg',
     avatarGradient: 'linear-gradient(135deg, #0B1F4A 0%, #2589FF 100%)',
     verb: 'deployed',
     target: 'Live Preview on Custom Domain',
@@ -220,6 +124,7 @@ const ORBITAL_ACTIVITY_CARDS = [
     id: 'selvix',
     actor: 'Selvix PayBridge',
     initials: 'SP',
+    avatarUrl: 'https://i.ibb.co/mWrQbyB/IMG-20261205-WA0183.jpg',
     avatarGradient: 'linear-gradient(135deg, #F97316 0%, #EC4899 100%)',
     verb: 'verified',
     target: 'Universal Web ZIP Export',
@@ -227,109 +132,42 @@ const ORBITAL_ACTIVITY_CARDS = [
   },
 ];
 
-function renderEcosystemTileIcon(
-  kind: 'grid' | 'spark' | 'infinity' | 'coin' | 'layers' | 'ai' | 'cloud' | 'stack' | 'cube' | 'bolt'
-): React.ReactNode {
-  switch (kind) {
-    case 'grid':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
-          <rect x="3" y="3" width="8" height="8" rx="2" fill="#2589FF" />
-          <rect x="13" y="3" width="8" height="8" rx="2" fill="#EC4899" />
-          <rect x="3" y="13" width="8" height="8" rx="2" fill="#F97316" />
-          <rect x="13" y="13" width="8" height="8" rx="2" fill="#10B981" />
-        </svg>
-      );
-    case 'spark':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
-          <path
-            d="M12 2v20M4.9 4.9l14.2 14.2M2 12h20M4.9 19.1L19.1 4.9"
-            stroke="#0B57D0"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          />
-          <circle cx="12" cy="12" r="3.2" fill="#F97316" />
-        </svg>
-      );
-    case 'infinity':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
-          <path
-            d="M8.5 16c-2.5 0-4.5-1.8-4.5-4s2-4 4.5-4c2.8 0 4.2 8 7 8 2.5 0 4.5-1.8 4.5-4s-2-4-4.5-4c-2.8 0-4.2 8-7 8z"
-            stroke="#2589FF"
-            strokeWidth="2.3"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-    case 'coin':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" fill="#F59E0B" />
-          <path d="M9 12.5l2 2 4.2-4.6" stroke="#0B1F4A" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-        </svg>
-      );
-    case 'layers':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
-          <path d="M12 3l9 5-9 5-9-5 9-5z" fill="#2589FF" />
-          <path d="M3 13l9 5 9-5" stroke="#EC4899" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M3 17l9 4 9-4" stroke="#F97316" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'ai':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" fill="#FFF7ED" />
-          <path
-            d="M12 4.5v15M5.5 8.2l13 7.6M18.5 8.2l-13 7.6"
-            stroke="#F97316"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-    case 'cloud':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
-          <path
-            d="M7 17.5h10a3.5 3.5 0 00.4-6.98A5 5 0 007.8 8.7 4 4 0 007 17.5z"
-            fill="#0B57D0"
-          />
-          <path d="M7 19.8c3.2 1.6 6.8 1.6 10 0" stroke="#F97316" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      );
-    case 'stack':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
-          <rect x="4" y="5" width="16" height="3.2" rx="1.5" fill="#0B57D0" />
-          <rect x="4" y="10.4" width="11" height="3.2" rx="1.5" fill="#2589FF" />
-          <rect x="4" y="15.8" width="6.5" height="3.2" rx="1.5" fill="#EC4899" />
-        </svg>
-      );
-    case 'cube':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
-          <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" fill="#2589FF" fillOpacity="0.18" stroke="#0B57D0" strokeWidth="1.8" />
-          <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" stroke="#EC4899" strokeWidth="1.8" />
-        </svg>
-      );
-    case 'bolt':
-      return (
-        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
-          <circle cx="12" cy="7.5" r="2.6" fill="#EC4899" />
-          <circle cx="7.5" cy="15.5" r="2.6" fill="#F97316" />
-          <circle cx="16.5" cy="15.5" r="2.6" fill="#2589FF" />
-        </svg>
-      );
+const OrbitalAvatar: React.FC<{
+  actor: string;
+  initials: string;
+  avatarUrl: string;
+  avatarGradient: string;
+}> = ({ actor, initials, avatarUrl, avatarGradient }) => {
+  const [imgError, setImgError] = useState(false);
+
+  if (avatarUrl && !imgError) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={actor}
+        referrerPolicy="no-referrer"
+        onError={() => setImgError(true)}
+        className="w-10 h-10 rounded-full object-cover shrink-0 border border-slate-200/80 dark:border-white/20 shadow-xs"
+      />
+    );
   }
-}
+
+  return (
+    <div
+      data-no-translate="true"
+      className="w-10 h-10 rounded-full text-white font-display font-bold text-xs flex items-center justify-center shrink-0 shadow-xs"
+      style={{ background: avatarGradient }}
+    >
+      {initials}
+    </div>
+  );
+};
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   domainConfig,
   templatesCatalog,
   plansCatalog,
+  customerStories,
   onOpenAuth,
   onStartWithPrompt,
   onStartWithTemplate,
@@ -890,30 +728,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <motion.div
               animate={{ y: [-6, 6, -6] }}
               transition={{ duration: 6.2, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-[16%] left-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/85 dark:bg-[#0D1322]/85 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+              className="absolute top-[16%] left-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
             >
-              {renderEcosystemTileIcon('grid')}
+              <BrandMarkSvg id="slack" name="Slack" size={22} />
             </motion.div>
             <motion.div
               animate={{ y: [5, -6, 5] }}
               transition={{ duration: 5.4, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-[48%] left-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/85 dark:bg-[#0D1322]/85 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+              className="absolute top-[48%] left-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
             >
-              {renderEcosystemTileIcon('infinity')}
+              <BrandMarkSvg id="meta" name="Meta" size={20} />
             </motion.div>
             <motion.div
               animate={{ y: [-5, 7, -5] }}
               transition={{ duration: 6.8, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-[18%] right-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/85 dark:bg-[#0D1322]/85 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+              className="absolute top-[18%] right-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
             >
-              {renderEcosystemTileIcon('ai')}
+              <BrandMarkSvg id="openai" name="OpenAI" size={22} />
             </motion.div>
             <motion.div
               animate={{ y: [6, -5, 6] }}
               transition={{ duration: 5.8, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-[49%] right-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/85 dark:bg-[#0D1322]/85 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+              className="absolute top-[49%] right-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
             >
-              {renderEcosystemTileIcon('cloud')}
+              <BrandMarkSvg id="aws" name="AWS" size={20} />
             </motion.div>
           </div>
         </div>
@@ -1083,9 +921,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div
                   key={`${brand.id}-${idx}`}
                   data-no-translate="true"
-                  className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors shrink-0 select-none"
+                  className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-colors shrink-0 select-none"
                 >
-                  {renderTrustedCompanyGlyph(brand.glyph)}
+                  <BrandMarkSvg id={brand.glyph} name={brand.name} size={18} />
                   <span className="font-display text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
                     {brand.name}
                   </span>
@@ -1130,35 +968,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 transition={{ duration: 5.5, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute top-[6%] left-[12%] lg:left-[18%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('grid')}
+                <BrandMarkSvg id="slack" name="Slack" size={22} />
               </motion.div>
               <motion.div
                 animate={{ y: [5, -6, 5] }}
                 transition={{ duration: 6.1, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute top-[30%] left-[4%] lg:left-[9%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('spark')}
+                <BrandMarkSvg id="google" name="Google" size={22} />
               </motion.div>
               <motion.div
                 animate={{ y: [-5, 5, -5] }}
                 transition={{ duration: 4.9, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute top-[47%] left-[15%] lg:left-[21%] w-11 h-11 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('infinity')}
+                <BrandMarkSvg id="meta" name="Meta" size={20} />
               </motion.div>
               <motion.div
                 animate={{ y: [6, -5, 6] }}
                 transition={{ duration: 6.6, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute bottom-[18%] left-[5%] lg:left-[8%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('coin')}
+                <BrandMarkSvg id="gmail" name="Gmail" size={22} />
               </motion.div>
               <motion.div
                 animate={{ y: [-4, 6, -4] }}
                 transition={{ duration: 5.2, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute bottom-[6%] left-[19%] lg:left-[23%] w-11 h-11 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('layers')}
+                <BrandMarkSvg id="google_drive" name="Google Drive" size={20} />
               </motion.div>
 
               {/* Right Orbit Arc */}
@@ -1167,35 +1005,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 transition={{ duration: 5.8, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute top-[7%] right-[12%] lg:right-[18%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('ai')}
+                <BrandMarkSvg id="openai" name="OpenAI" size={22} />
               </motion.div>
               <motion.div
                 animate={{ y: [-6, 5, -6] }}
                 transition={{ duration: 6.4, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute top-[30%] right-[4%] lg:right-[9%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('cloud')}
+                <BrandMarkSvg id="aws" name="AWS" size={22} />
               </motion.div>
               <motion.div
                 animate={{ y: [5, -5, 5] }}
                 transition={{ duration: 5.1, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute top-[47%] right-[15%] lg:right-[21%] w-11 h-11 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('stack')}
+                <BrandMarkSvg id="supabase" name="Supabase" size={20} />
               </motion.div>
               <motion.div
                 animate={{ y: [-5, 6, -5] }}
                 transition={{ duration: 6.7, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute bottom-[18%] right-[5%] lg:right-[8%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('bolt')}
+                <BrandMarkSvg id="figma" name="Figma" size={22} />
               </motion.div>
               <motion.div
                 animate={{ y: [4, -6, 4] }}
                 transition={{ duration: 5.4, repeat: Infinity, ease: 'easeInOut' }}
                 className="absolute bottom-[6%] right-[19%] lg:right-[23%] w-11 h-11 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
               >
-                {renderEcosystemTileIcon('cube')}
+                <BrandMarkSvg id="airtable" name="Airtable" size={20} />
               </motion.div>
             </div>
           </div>
@@ -1267,13 +1105,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
                       className={`${widthClass} text-left rounded-2xl border border-slate-200/90 dark:border-white/15 bg-white/95 dark:bg-[#0B1222]/95 backdrop-blur-md px-4 py-3.5 shadow-[0_14px_34px_-14px_rgba(11,31,74,0.2)] flex items-center gap-3.5 transition-colors hover:border-[#0B57D0]/45 cursor-pointer`}
                     >
-                      <div
-                        data-no-translate="true"
-                        className="w-10 h-10 rounded-full text-white font-display font-bold text-xs flex items-center justify-center shrink-0 shadow-xs"
-                        style={{ background: card.avatarGradient }}
-                      >
-                        {card.initials}
-                      </div>
+                      <OrbitalAvatar
+                        actor={card.actor}
+                        initials={card.initials}
+                        avatarUrl={card.avatarUrl}
+                        avatarGradient={card.avatarGradient}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 truncate">
                           <span
@@ -1753,7 +1590,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      {/* 5. PROOF IN PRODUCTION & CUSTOMER STORIES (Reference Image 7) */}
+      {/* 5. PROOF IN PRODUCTION & CUSTOMER STORIES (Admin-Editable + Animated Expandable Photo & Narrative) */}
       <section ref={storiesRef} className="py-12 px-4 sm:px-8 max-w-5xl mx-auto space-y-5">
         <div className="flex items-end justify-between gap-4">
           <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
@@ -1764,111 +1601,221 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </span>
         </div>
 
-        {/* Featured Editorial Story Card */}
-        <div className="relative rounded-3xl overflow-hidden border border-slate-200/90 dark:border-white/10 bg-[#0B1222] text-white min-h-[340px] flex flex-col justify-between p-6 sm:p-10">
-          {templates[0]?.previewImage && (
-            <img
-              src={templates[0].previewImage}
-              alt="Featured Selvix production storefront"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover opacity-35"
-            />
-          )}
-          <div
-            className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-[#0B1F4A]/50"
-            aria-hidden="true"
-          />
+        {(() => {
+          const activeStories = (
+            customerStories && customerStories.length > 0
+              ? customerStories
+              : DEFAULT_CUSTOMER_STORIES
+          ).filter((s) => s.isActive);
+          const featuredStory =
+            activeStories.find((s) => s.isFeatured) ?? activeStories[0] ?? DEFAULT_CUSTOMER_STORIES[0];
+          const secondaryStories = activeStories.filter((s) => s.id !== featuredStory.id);
+          const featuredBg = featuredStory.imageUrl || templates[0]?.previewImage || '';
 
-          <div className="relative z-10 flex items-center justify-between gap-3">
-            <span data-no-translate="true" className="font-display font-bold text-base sm:text-lg tracking-tight">
-              PayBridge Regional Studio
-            </span>
-            <button
-              type="button"
-              onClick={() => setFeaturedStoryOpen((v) => !v)}
-              className="px-4 py-2 rounded-full bg-white text-slate-950 hover:bg-slate-100 text-xs font-semibold transition-colors cursor-pointer"
-            >
-              {featuredStoryOpen ? 'Hide details' : 'Read the story'}
-            </button>
-          </div>
+          return (
+            <>
+              {/* Featured Editorial Story Card */}
+              <div className="relative rounded-3xl overflow-hidden border border-slate-200/90 dark:border-white/10 bg-[#0B1222] text-white min-h-[340px] flex flex-col justify-between p-6 sm:p-10">
+                {featuredBg && (
+                  <img
+                    src={featuredBg}
+                    alt={featuredStory.company}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover opacity-50 transition-transform duration-700"
+                  />
+                )}
+                <div
+                  className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-[#0B1F4A]/50"
+                  aria-hidden="true"
+                />
 
-          <div className="relative z-10 max-w-2xl space-y-4 pt-12">
-            <h3 className="font-display text-2xl sm:text-3xl font-bold leading-snug">
-              How product teams ship client demos and payment portals 4x faster with Selvix AI Studio
-            </h3>
-            <div className="grid sm:grid-cols-3 gap-3 text-xs text-slate-200 pt-1">
-              <div className="tabular-nums">
-                <span className="font-bold text-white">50%+</span>{' '}
-                <span>less time from brief to demo</span>
-              </div>
-              <div className="tabular-nums">
-                <span className="font-bold text-white">3–4</span>{' '}
-                <span>interactive apps built per week</span>
-              </div>
-              <div className="tabular-nums">
-                <span className="font-bold text-white">6 min</span>{' '}
-                <span>average first working build</span>
-              </div>
-            </div>
-
-            {featuredStoryOpen && (
-              <div className="rounded-2xl border border-white/15 bg-black/55 backdrop-blur-md p-4 text-xs text-slate-200 leading-relaxed space-y-1.5">
-                <p>
-                  Instead of wiring boilerplate layouts and payment forms from scratch before every client pitch, the team describes the workflow in Selvix AI Studio, iterates live with Click-to-Edit, and exports or publishes straight from the dashboard.
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Expandable Customer Story Rows */}
-        <div className="grid gap-3">
-          {CUSTOMER_STORIES.map((story) => {
-            const isOpen = expandedStoryId === story.id;
-            return (
-              <div
-                key={story.id}
-                className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 transition-colors"
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div className="space-y-1.5">
-                    <div data-no-translate="true" className="font-display text-sm font-bold text-slate-950 dark:text-white">
-                      {story.company}
-                    </div>
-                    <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                      {story.summary}
-                    </p>
-                  </div>
+                <div className="relative z-10 flex items-center justify-between gap-3">
+                  <span
+                    data-no-translate="true"
+                    className="font-display font-bold text-base sm:text-lg tracking-tight"
+                  >
+                    {featuredStory.company}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setExpandedStoryId(isOpen ? null : story.id)}
-                    className="w-8 h-8 rounded-full border border-slate-200 dark:border-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.08] shrink-0 cursor-pointer"
-                    aria-label={isOpen ? `Collapse ${story.company}` : `Expand ${story.company}`}
+                    onClick={() => setFeaturedStoryOpen((v) => !v)}
+                    className="px-4 py-2 rounded-full bg-white text-slate-950 hover:bg-slate-100 text-xs font-semibold transition-colors cursor-pointer"
                   >
-                    {isOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                    {featuredStoryOpen ? 'Hide details' : 'Read the story'}
                   </button>
                 </div>
 
-                {isOpen && (
-                  <div className="mt-4 pt-4 border-t border-slate-100 dark:border-white/10 grid sm:grid-cols-2 gap-4 text-xs">
-                    <div>
-                      <div className="font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Before Selvix
-                      </div>
-                      <p className="text-slate-700 dark:text-slate-300">{story.before}</p>
+                <div className="relative z-10 max-w-2xl space-y-4 pt-12">
+                  <h3 className="font-display text-2xl sm:text-3xl font-bold leading-snug">
+                    {featuredStory.headline || featuredStory.summary}
+                  </h3>
+                  {featuredStory.metrics.length > 0 && (
+                    <div className="grid sm:grid-cols-3 gap-3 text-xs text-slate-200 pt-1">
+                      {featuredStory.metrics.slice(0, 3).map((m, idx) => (
+                        <div key={`${m.label}-${idx}`} className="tabular-nums">
+                          <span className="font-bold text-white">{m.value}</span>{' '}
+                          <span>{m.label}</span>
+                        </div>
+                      ))}
                     </div>
-                    <div>
-                      <div className="font-semibold text-[#0B57D0] dark:text-[#60A5FA] mb-1">
-                        Production Outcome
-                      </div>
-                      <p className="text-slate-900 dark:text-white font-medium">{story.outcome}</p>
-                    </div>
-                  </div>
-                )}
+                  )}
+
+                  <AnimatePresence initial={false}>
+                    {featuredStoryOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 6 }}
+                        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                        className="rounded-2xl border border-white/15 bg-black/60 backdrop-blur-md p-4 sm:p-5 text-xs text-slate-200 leading-relaxed space-y-3"
+                      >
+                        <p>{featuredStory.summary}</p>
+                        {(featuredStory.beforeText || featuredStory.outcomeText) && (
+                          <div className="grid sm:grid-cols-2 gap-3 pt-2 border-t border-white/15">
+                            {featuredStory.beforeText && (
+                              <div>
+                                <div className="font-semibold text-slate-400 mb-0.5">Before Selvix</div>
+                                <p>{featuredStory.beforeText}</p>
+                              </div>
+                            )}
+                            {featuredStory.outcomeText && (
+                              <div>
+                                <div className="font-semibold text-blue-300 mb-0.5">
+                                  Production Outcome
+                                </div>
+                                <p className="text-white font-medium">{featuredStory.outcomeText}</p>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               </div>
-            );
-          })}
-        </div>
+
+              {/* Expandable Customer Story Rows (Text + Story Photo + Smooth Motion Animation) */}
+              <div className="grid gap-3">
+                {secondaryStories.map((story) => {
+                  const isOpen = expandedStoryId === story.id;
+                  return (
+                    <div
+                      key={story.id}
+                      className={`rounded-2xl border bg-white dark:bg-[#0D1322] p-5 transition-colors ${
+                        isOpen
+                          ? 'border-[#0B57D0]/45 dark:border-[#60A5FA]/40 shadow-sm'
+                          : 'border-slate-200/90 dark:border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="space-y-1.5">
+                          <div
+                            data-no-translate="true"
+                            className="font-display text-sm font-bold text-slate-950 dark:text-white"
+                          >
+                            {story.company}
+                          </div>
+                          <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                            {story.summary}
+                          </p>
+                        </div>
+                        <motion.button
+                          type="button"
+                          onClick={() => setExpandedStoryId(isOpen ? null : story.id)}
+                          animate={{ rotate: isOpen ? 45 : 0 }}
+                          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                          className="w-8 h-8 rounded-full border border-slate-200 dark:border-white/15 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.08] shrink-0 cursor-pointer"
+                          aria-label={isOpen ? `Collapse ${story.company}` : `Expand ${story.company}`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </motion.button>
+                      </div>
+
+                      <AnimatePresence initial={false}>
+                        {isOpen && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                            className="overflow-hidden"
+                          >
+                            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-white/10 grid md:grid-cols-12 gap-5 items-center">
+                              {story.imageUrl && (
+                                <motion.div
+                                  initial={{ opacity: 0, scale: 0.96 }}
+                                  animate={{ opacity: 1, scale: 1 }}
+                                  transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                                  className="md:col-span-5 relative aspect-[16/10] rounded-2xl overflow-hidden border border-slate-200/80 dark:border-white/10 bg-[#0B1222]"
+                                >
+                                  <img
+                                    src={story.imageUrl}
+                                    alt={story.company}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <div
+                                    className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent"
+                                    aria-hidden="true"
+                                  />
+                                  {story.headline && (
+                                    <div className="absolute bottom-2.5 left-3 right-3 text-[11px] font-semibold text-white line-clamp-2">
+                                      {story.headline}
+                                    </div>
+                                  )}
+                                </motion.div>
+                              )}
+
+                              <div
+                                className={`${
+                                  story.imageUrl ? 'md:col-span-7' : 'md:col-span-12'
+                                } space-y-3 text-xs`}
+                              >
+                                <div className="grid sm:grid-cols-2 gap-4">
+                                  <div>
+                                    <div className="font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                      Before Selvix
+                                    </div>
+                                    <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                                      {story.beforeText}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <div className="font-semibold text-[#0B57D0] dark:text-[#60A5FA] mb-1">
+                                      Production Outcome
+                                    </div>
+                                    <p className="text-slate-900 dark:text-white font-medium leading-relaxed">
+                                      {story.outcomeText}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                {story.metrics.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1 pt-2 border-t border-slate-100 dark:border-white/10 text-xs tabular-nums">
+                                    {story.metrics.map((m, idx) => (
+                                      <div key={`${m.label}-${idx}`}>
+                                        <span className="font-bold text-slate-950 dark:text-white">
+                                          {m.value}
+                                        </span>{' '}
+                                        <span className="text-slate-500 dark:text-slate-400">
+                                          {m.label}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          );
+        })()}
       </section>
 
       {/* 6. ECOSYSTEM & INTEGRATIONS (Reference Image 8) */}

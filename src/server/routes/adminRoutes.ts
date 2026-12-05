@@ -18,8 +18,11 @@ import type {
   AdminProjectRecord,
   AdminUserRecord,
   AnalyticsDateRange,
+  CustomerStoryMetricDTO,
+  GoogleWorkspaceServiceType,
   PlatformRole,
   WatermarkOverride,
+  WorkspaceIntegrationAuthType,
 } from '../../shared/types/models.ts';
 import {
   AdminRequest,
@@ -67,6 +70,18 @@ import {
   resetAdminLegalDocument,
   saveAdminLegalDocument,
 } from '../services/admin/legalDocumentsService.ts';
+import {
+  deleteAdminCustomerStory,
+  getAdminCustomerStories,
+  restoreDefaultCustomerStories,
+  saveAdminCustomerStory,
+} from '../services/admin/customerStoriesService.ts';
+import {
+  deleteAdminWorkspaceIntegration,
+  getAdminWorkspaceIntegrationsCatalog,
+  restoreDefaultWorkspaceIntegrations,
+  saveAdminWorkspaceIntegration,
+} from '../services/admin/workspaceIntegrationsService.ts';
 
 export const adminRouter = Router();
 
@@ -2656,6 +2671,374 @@ adminRouter.post(
     } catch (err) {
       console.error('[Admin Legal Reset Error]', err);
       res.status(500).json({ error: 'Failed to reset legal document.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/stories
+ * Returns all Proof & Production Customer Stories for Admin CRUD.
+ */
+adminRouter.get('/stories', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const stories = await getAdminCustomerStories(actor.uid, actor.role);
+    res.json({ stories });
+  } catch (err) {
+    console.error('[Admin Stories Fetch Error]', err);
+    res.status(500).json({ error: 'Failed to load customer stories.' });
+  }
+});
+
+/**
+ * POST /api/admin/stories
+ * Creates or updates a customer story.
+ */
+adminRouter.post(
+  '/stories',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const story = await saveAdminCustomerStory({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        id: typeof body.id === 'string' ? body.id : undefined,
+        company: typeof body.company === 'string' ? body.company : '',
+        headline: typeof body.headline === 'string' ? body.headline : '',
+        summary: typeof body.summary === 'string' ? body.summary : '',
+        beforeText: typeof body.beforeText === 'string' ? body.beforeText : '',
+        outcomeText: typeof body.outcomeText === 'string' ? body.outcomeText : '',
+        imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl : '',
+        metrics: Array.isArray(body.metrics) ? (body.metrics as CustomerStoryMetricDTO[]) : [],
+        isFeatured: Boolean(body.isFeatured),
+        isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
+        sortOrder: typeof body.sortOrder === 'number' ? body.sortOrder : 0,
+      });
+
+      await recordAuditLog(
+        actor,
+        'CUSTOMER_STORY_SAVED',
+        'customer_story',
+        story.id,
+        { company: story.company, isFeatured: story.isFeatured, isActive: story.isActive },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, story });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save customer story.';
+      res.status(msg.includes('must ') || msg.includes('exceeds') ? 400 : 500).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * PUT /api/admin/stories/:id
+ * Updates a specific customer story.
+ */
+adminRouter.put(
+  '/stories/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const story = await saveAdminCustomerStory({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        id: req.params.id,
+        company: typeof body.company === 'string' ? body.company : '',
+        headline: typeof body.headline === 'string' ? body.headline : '',
+        summary: typeof body.summary === 'string' ? body.summary : '',
+        beforeText: typeof body.beforeText === 'string' ? body.beforeText : '',
+        outcomeText: typeof body.outcomeText === 'string' ? body.outcomeText : '',
+        imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl : '',
+        metrics: Array.isArray(body.metrics) ? (body.metrics as CustomerStoryMetricDTO[]) : [],
+        isFeatured: Boolean(body.isFeatured),
+        isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
+        sortOrder: typeof body.sortOrder === 'number' ? body.sortOrder : 0,
+      });
+
+      await recordAuditLog(
+        actor,
+        'CUSTOMER_STORY_UPDATED',
+        'customer_story',
+        story.id,
+        { company: story.company, isFeatured: story.isFeatured, isActive: story.isActive },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, story });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update customer story.';
+      res.status(msg.includes('must ') || msg.includes('exceeds') ? 400 : 500).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * DELETE /api/admin/stories/:id
+ */
+adminRouter.delete(
+  '/stories/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const deleted = await deleteAdminCustomerStory({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        id: req.params.id,
+      });
+      if (!deleted) {
+        res.status(404).json({ error: 'Customer story not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'CUSTOMER_STORY_DELETED',
+        'customer_story',
+        req.params.id,
+        {},
+        actor.ipAddress
+      );
+
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[Admin Story Delete Error]', err);
+      res.status(500).json({ error: 'Failed to delete customer story.' });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/stories/restore-defaults
+ */
+adminRouter.post(
+  '/stories/restore-defaults',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const stories = await restoreDefaultCustomerStories({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+      });
+      await recordAuditLog(
+        actor,
+        'CUSTOMER_STORIES_RESTORED',
+        'customer_story',
+        'defaults',
+        { count: stories.length },
+        actor.ipAddress
+      );
+      res.json({ ok: true, stories });
+    } catch (err) {
+      console.error('[Admin Stories Restore Error]', err);
+      res.status(500).json({ error: 'Failed to restore default stories.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/workspace-integrations
+ * Returns all Admin-managed Connectors & User Integrations Catalog items.
+ */
+adminRouter.get('/workspace-integrations', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const integrations = await getAdminWorkspaceIntegrationsCatalog(actor.uid, actor.role);
+    res.json({ integrations });
+  } catch (err) {
+    console.error('[Admin Workspace Integrations Fetch Error]', err);
+    res.status(500).json({ error: 'Failed to load workspace integrations catalog.' });
+  }
+});
+
+/**
+ * POST /api/admin/workspace-integrations
+ */
+adminRouter.post(
+  '/workspace-integrations',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const integration = await saveAdminWorkspaceIntegration({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        id: typeof body.id === 'string' ? body.id : undefined,
+        name: typeof body.name === 'string' ? body.name : '',
+        category: typeof body.category === 'string' ? body.category : 'Productivity',
+        authType:
+          typeof body.authType === 'string'
+            ? (body.authType as WorkspaceIntegrationAuthType)
+            : 'api_key',
+        googleService:
+          typeof body.googleService === 'string'
+            ? (body.googleService as GoogleWorkspaceServiceType)
+            : null,
+        description: typeof body.description === 'string' ? body.description : '',
+        logoUrl: typeof body.logoUrl === 'string' ? body.logoUrl : '',
+        brandColor: typeof body.brandColor === 'string' ? body.brandColor : '#0B57D0',
+        apiKeyLabel: typeof body.apiKeyLabel === 'string' ? body.apiKeyLabel : 'API Key',
+        apiKeyPlaceholder:
+          typeof body.apiKeyPlaceholder === 'string'
+            ? body.apiKeyPlaceholder
+            : 'Paste your API key...',
+        isRecommended: Boolean(body.isRecommended),
+        isFeatured: Boolean(body.isFeatured),
+        isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
+        sortOrder: typeof body.sortOrder === 'number' ? body.sortOrder : 50,
+      });
+
+      await recordAuditLog(
+        actor,
+        'WORKSPACE_INTEGRATION_SAVED',
+        'workspace_integration',
+        integration.id,
+        {
+          name: integration.name,
+          category: integration.category,
+          authType: integration.authType,
+          isActive: integration.isActive,
+        },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, integration });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save integration.';
+      res.status(msg.includes('must ') || msg.includes('exceeds') ? 400 : 500).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * PUT /api/admin/workspace-integrations/:id
+ */
+adminRouter.put(
+  '/workspace-integrations/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const integration = await saveAdminWorkspaceIntegration({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        id: req.params.id,
+        name: typeof body.name === 'string' ? body.name : '',
+        category: typeof body.category === 'string' ? body.category : 'Productivity',
+        authType:
+          typeof body.authType === 'string'
+            ? (body.authType as WorkspaceIntegrationAuthType)
+            : 'api_key',
+        googleService:
+          typeof body.googleService === 'string'
+            ? (body.googleService as GoogleWorkspaceServiceType)
+            : null,
+        description: typeof body.description === 'string' ? body.description : '',
+        logoUrl: typeof body.logoUrl === 'string' ? body.logoUrl : '',
+        brandColor: typeof body.brandColor === 'string' ? body.brandColor : '#0B57D0',
+        apiKeyLabel: typeof body.apiKeyLabel === 'string' ? body.apiKeyLabel : 'API Key',
+        apiKeyPlaceholder:
+          typeof body.apiKeyPlaceholder === 'string'
+            ? body.apiKeyPlaceholder
+            : 'Paste your API key...',
+        isRecommended: Boolean(body.isRecommended),
+        isFeatured: Boolean(body.isFeatured),
+        isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
+        sortOrder: typeof body.sortOrder === 'number' ? body.sortOrder : 50,
+      });
+
+      await recordAuditLog(
+        actor,
+        'WORKSPACE_INTEGRATION_UPDATED',
+        'workspace_integration',
+        integration.id,
+        {
+          name: integration.name,
+          category: integration.category,
+          authType: integration.authType,
+          isActive: integration.isActive,
+        },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, integration });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update integration.';
+      res.status(msg.includes('must ') || msg.includes('exceeds') ? 400 : 500).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * DELETE /api/admin/workspace-integrations/:id
+ */
+adminRouter.delete(
+  '/workspace-integrations/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const deleted = await deleteAdminWorkspaceIntegration({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        id: req.params.id,
+      });
+      if (!deleted) {
+        res.status(404).json({ error: 'Integration not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'WORKSPACE_INTEGRATION_DELETED',
+        'workspace_integration',
+        req.params.id,
+        {},
+        actor.ipAddress
+      );
+
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[Admin Workspace Integration Delete Error]', err);
+      res.status(500).json({ error: 'Failed to delete integration.' });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/workspace-integrations/restore-defaults
+ */
+adminRouter.post(
+  '/workspace-integrations/restore-defaults',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const integrations = await restoreDefaultWorkspaceIntegrations({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+      });
+      await recordAuditLog(
+        actor,
+        'WORKSPACE_INTEGRATIONS_RESTORED',
+        'workspace_integration',
+        'defaults',
+        { count: integrations.length },
+        actor.ipAddress
+      );
+      res.json({ ok: true, integrations });
+    } catch (err) {
+      console.error('[Admin Workspace Integrations Restore Error]', err);
+      res.status(500).json({ error: 'Failed to restore default integrations.' });
     }
   }
 );

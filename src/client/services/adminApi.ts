@@ -8,8 +8,11 @@ import type {
   AdminUserRecord,
   AnalyticsDateRange,
   AuditLogEntry,
+  CustomerStoryDTO,
+  CustomerStoryMetricDTO,
   DomainConfigDTO,
   DomainHealthCheckDTO,
+  GoogleWorkspaceServiceType,
   IntegrationConfigSummary,
   LegalDocumentDTO,
   LegalDocumentId,
@@ -21,6 +24,8 @@ import type {
   ReferralRecordDTO,
   ReferralSettingsDTO,
   WatermarkOverride,
+  WorkspaceIntegrationAuthType,
+  WorkspaceIntegrationCatalogItemDTO,
 } from '../../shared/types/models.ts';
 
 export async function fetchPublicCatalog(uid?: string): Promise<{
@@ -29,6 +34,7 @@ export async function fetchPublicCatalog(uid?: string): Promise<{
   plans: PlanConfigDTO[];
   domains?: DomainConfigDTO;
   legalDocuments?: LegalDocumentsBundleDTO;
+  customerStories?: CustomerStoryDTO[];
 }> {
   const qs = uid ? `?uid=${encodeURIComponent(uid)}` : '';
   const res = await fetch(`/api/public/catalog${qs}`);
@@ -817,4 +823,131 @@ export async function resetAdminLegalDocument(
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to reset legal document.');
   return data.document;
+}
+
+export async function fetchAdminCustomerStories(token: string): Promise<CustomerStoryDTO[]> {
+  const res = await fetch('/api/admin/stories', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load customer stories.');
+  return data.stories ?? [];
+}
+
+export async function saveAdminCustomerStoryApi(
+  token: string,
+  payload: {
+    id?: string;
+    company: string;
+    headline?: string;
+    summary: string;
+    beforeText?: string;
+    outcomeText?: string;
+    imageUrl?: string;
+    metrics?: CustomerStoryMetricDTO[];
+    isFeatured?: boolean;
+    isActive?: boolean;
+    sortOrder?: number;
+  }
+): Promise<CustomerStoryDTO> {
+  const url = payload.id ? `/api/admin/stories/${encodeURIComponent(payload.id)}` : '/api/admin/stories';
+  const method = payload.id ? 'PUT' : 'POST';
+  const res = await fetch(url, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save customer story.');
+  return data.story;
+}
+
+export async function deleteAdminCustomerStoryApi(token: string, id: string): Promise<void> {
+  const res = await fetch(`/api/admin/stories/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete customer story.');
+}
+
+export async function restoreAdminCustomerStoriesApi(token: string): Promise<CustomerStoryDTO[]> {
+  const res = await fetch('/api/admin/stories/restore-defaults', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to restore default customer stories.');
+  return data.stories ?? [];
+}
+
+export async function fetchAdminWorkspaceIntegrations(
+  token: string
+): Promise<WorkspaceIntegrationCatalogItemDTO[]> {
+  const res = await fetch('/api/admin/workspace-integrations', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load workspace integrations.');
+  return data.integrations ?? [];
+}
+
+export async function saveAdminWorkspaceIntegrationApi(
+  token: string,
+  payload: {
+    id?: string;
+    name: string;
+    category: string;
+    authType: WorkspaceIntegrationAuthType;
+    googleService?: GoogleWorkspaceServiceType | null;
+    description: string;
+    logoUrl?: string;
+    brandColor?: string;
+    apiKeyLabel?: string;
+    apiKeyPlaceholder?: string;
+    isRecommended?: boolean;
+    isFeatured?: boolean;
+    isActive?: boolean;
+    sortOrder?: number;
+  }
+): Promise<WorkspaceIntegrationCatalogItemDTO> {
+  const url = payload.id
+    ? `/api/admin/workspace-integrations/${encodeURIComponent(payload.id)}`
+    : '/api/admin/workspace-integrations';
+  const method = payload.id ? 'PUT' : 'POST';
+  const res = await fetch(url, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save integration.');
+  return data.integration;
+}
+
+export async function deleteAdminWorkspaceIntegrationApi(token: string, id: string): Promise<void> {
+  const res = await fetch(`/api/admin/workspace-integrations/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete integration.');
+}
+
+export async function restoreAdminWorkspaceIntegrationsApi(
+  token: string
+): Promise<WorkspaceIntegrationCatalogItemDTO[]> {
+  const res = await fetch('/api/admin/workspace-integrations/restore-defaults', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to restore default integrations.');
+  return data.integrations ?? [];
 }

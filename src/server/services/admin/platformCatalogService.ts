@@ -15,6 +15,7 @@ import { isPaidNoWatermarkTier } from '../../../shared/watermark/selvixBadge.ts'
 import type {
   AIConfigSummary,
   AvailablePaymentGatewayDTO,
+  CustomerStoryDTO,
   DomainConfigDTO,
   GatewayCapabilityConfig,
   IntegrationConfigSummary,
@@ -27,6 +28,7 @@ import type {
   WatermarkOverride,
 } from '../../../shared/types/models.ts';
 import { decryptSecret, maskApiKey } from './cryptoSecurity.ts';
+import { getPublicCustomerStories } from './customerStoriesService.ts';
 import { getPublicLegalDocuments } from './legalDocumentsService.ts';
 import { getEffectiveDomainConfig } from '../deployment/domainManagementService.ts';
 import {
@@ -479,12 +481,14 @@ export async function getPublicCatalog(ownerUid?: string): Promise<{
   plans: PlanConfigDTO[];
   domains: DomainConfigDTO;
   legalDocuments: LegalDocumentsBundleDTO;
+  customerStories: CustomerStoryDTO[];
 }> {
   await ensurePlatformCatalogSeeded();
   const starterById = new Map(STARTER_TEMPLATES.map((t) => [t.id, t]));
-  const [domains, legalDocs] = await Promise.all([
+  const [domains, legalDocs, stories] = await Promise.all([
     getEffectiveDomainConfig(),
     getPublicLegalDocuments(),
+    getPublicCustomerStories(),
   ]);
   return withRlsContext(ownerUid || 'public', ownerUid ? 'system_auth' : 'public', async (tx) => {
     const [tplRows, planRows, userRows] = await Promise.all([
@@ -551,7 +555,14 @@ export async function getPublicCatalog(ownerUid?: string): Promise<{
         return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
       });
 
-    return { templates, templatesEnabledForUser, plans, domains, legalDocuments: legalDocs };
+    return {
+      templates,
+      templatesEnabledForUser,
+      plans,
+      domains,
+      legalDocuments: legalDocs,
+      customerStories: stories,
+    };
   });
 }
 

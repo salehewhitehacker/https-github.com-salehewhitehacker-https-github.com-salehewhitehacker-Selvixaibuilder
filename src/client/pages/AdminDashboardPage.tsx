@@ -7,6 +7,8 @@ import {
   BadgeCheck,
   Ban,
   BarChart3,
+  BookOpen,
+  Boxes,
   Check,
   CheckCircle2,
   Coins,
@@ -34,6 +36,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Star,
   Trash2,
   Upload,
   Users,
@@ -59,8 +62,11 @@ import type {
   AdminUserRecord,
   AnalyticsDateRange,
   AuditLogEntry,
+  CustomerStoryDTO,
+  CustomerStoryMetricDTO,
   DomainHealthCheckDTO,
   GatewayCapabilityConfig,
+  GoogleWorkspaceServiceType,
   IntegrationConfigSummary,
   LegalDocumentDTO,
   LegalDocumentId,
@@ -73,6 +79,8 @@ import type {
   ReferralRecordDTO,
   ReferralSettingsDTO,
   WatermarkOverride,
+  WorkspaceIntegrationAuthType,
+  WorkspaceIntegrationCatalogItemDTO,
 } from '../../shared/types/models.ts';
 import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
 import {
@@ -85,6 +93,7 @@ import {
   parseSupportedCountriesList,
 } from '../../shared/config/paymentConfig.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
 import { SelvixWatermarkBadge } from '../components/SelvixWatermarkBadge.tsx';
 import { parseLegalMarkdown, renderInlineLegalText } from './LegalPage.tsx';
 import {
@@ -93,12 +102,15 @@ import {
   checkAdminDomainHealth,
   createAdminTemplate,
   createAdminUser,
+  deleteAdminCustomerStoryApi,
   deleteAdminTemplate,
+  deleteAdminWorkspaceIntegrationApi,
   deleteAllAdminTemplates,
   disableTwoFactor,
   fetchAdminAIConfig,
   fetchAdminAnalytics,
   fetchAdminAuditLogs,
+  fetchAdminCustomerStories,
   fetchAdminDeployments,
   fetchAdminDomains,
   fetchAdminIntegrations,
@@ -111,10 +123,15 @@ import {
   fetchAdminTemplates,
   fetchAdminTransactions,
   fetchAdminUsers,
+  fetchAdminWorkspaceIntegrations,
   logoutAdmin,
   moderateAdminDeployment,
   resetAdminLegalDocument,
+  restoreAdminCustomerStoriesApi,
+  restoreAdminWorkspaceIntegrationsApi,
   restoreDefaultAdminTemplates,
+  saveAdminCustomerStoryApi,
+  saveAdminWorkspaceIntegrationApi,
   setupTwoFactor,
   testAdminAIConfig,
   testAdminAIProvider,
@@ -147,10 +164,12 @@ type AdminTab =
   | 'watermark'
   | 'referrals'
   | 'templates'
+  | 'stories'
   | 'plans'
   | 'api-vault'
   | 'ai'
   | 'integrations'
+  | 'user-integrations'
   | 'legal'
   | 'security';
 
@@ -205,6 +224,76 @@ function compressTemplateImage(file: File): Promise<string> {
     img.onerror = () => {
       URL.revokeObjectURL(url);
       reject(new Error('Could not decode selected image.'));
+    };
+    img.src = url;
+  });
+}
+
+function compressBrandLogoImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (file.type === 'image/svg+xml') {
+      if (file.size > 200 * 1024) {
+        reject(new Error('SVG logo file must be under 200 KB.'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = typeof reader.result === 'string' ? reader.result : '';
+        if (
+          /<script/i.test(text) ||
+          /<foreignObject/i.test(text) ||
+          /javascript:/i.test(text) ||
+          /\son[a-z]+\s*=/i.test(text)
+        ) {
+          reject(new Error('SVG contains unsupported active script content.'));
+          return;
+        }
+        const bytes = new TextEncoder().encode(text);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 1) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        resolve(`data:image/svg+xml;base64,${btoa(binary)}`);
+      };
+      reader.onerror = () => reject(new Error('Could not read SVG logo file.'));
+      reader.readAsText(file);
+      return;
+    }
+
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      reject(new Error('Only PNG, JPG, WEBP, or SVG logos are allowed.'));
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      reject(new Error('Logo file must be under 3 MB.'));
+      return;
+    }
+
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 256;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas context unavailable.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png'));
+      } catch (e) {
+        reject(e);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not decode selected logo image.'));
     };
     img.src = url;
   });
@@ -464,6 +553,76 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [confirmResetLegal, setConfirmResetLegal] = useState(false);
   const [legalShowLivePreview, setLegalShowLivePreview] = useState(true);
 
+  // Proof in Production Customer Stories Editor state
+  const [storiesList, setStoriesList] = useState<CustomerStoryDTO[]>([]);
+  const [editingStoryId, setEditingStoryId] = useState<string | null>(null);
+  const [storyForm, setStoryForm] = useState<{
+    id: string;
+    company: string;
+    headline: string;
+    summary: string;
+    beforeText: string;
+    outcomeText: string;
+    imageUrl: string;
+    metrics: CustomerStoryMetricDTO[];
+    isFeatured: boolean;
+    isActive: boolean;
+    sortOrder: number;
+  }>({
+    id: '',
+    company: '',
+    headline: '',
+    summary: '',
+    beforeText: '',
+    outcomeText: '',
+    imageUrl: '',
+    metrics: [{ value: '', label: '' }],
+    isFeatured: false,
+    isActive: true,
+    sortOrder: 0,
+  });
+  const [savingStory, setSavingStory] = useState(false);
+  const [deletingStoryId, setDeletingStoryId] = useState<string | null>(null);
+  const [restoringStories, setRestoringStories] = useState(false);
+
+  // Workspace User Integrations Catalog Editor state
+  const [workspaceIntList, setWorkspaceIntList] = useState<WorkspaceIntegrationCatalogItemDTO[]>([]);
+  const [editingWsIntId, setEditingWsIntId] = useState<string | null>(null);
+  const [wsIntForm, setWsIntForm] = useState<{
+    id: string;
+    name: string;
+    category: string;
+    authType: WorkspaceIntegrationAuthType;
+    googleService: GoogleWorkspaceServiceType | '';
+    description: string;
+    logoUrl: string;
+    brandColor: string;
+    apiKeyLabel: string;
+    apiKeyPlaceholder: string;
+    isRecommended: boolean;
+    isFeatured: boolean;
+    isActive: boolean;
+    sortOrder: number;
+  }>({
+    id: '',
+    name: '',
+    category: 'Developer',
+    authType: 'api_key',
+    googleService: '',
+    description: '',
+    logoUrl: '',
+    brandColor: '#0B57D0',
+    apiKeyLabel: 'API Key',
+    apiKeyPlaceholder: 'Paste your API key...',
+    isRecommended: true,
+    isFeatured: false,
+    isActive: true,
+    sortOrder: 0,
+  });
+  const [savingWsInt, setSavingWsInt] = useState(false);
+  const [deletingWsIntId, setDeletingWsIntId] = useState<string | null>(null);
+  const [restoringWsInt, setRestoringWsInt] = useState(false);
+
   const notify = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
     if (type === 'ok') {
@@ -494,6 +653,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         domCfg,
         txs,
         legalBundle,
+        storiesData,
+        wsIntegrationsData,
       ] = await Promise.all([
         fetchAdminOverview(token),
         fetchAdminUsers(token),
@@ -509,6 +670,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         fetchAdminDomains(token).catch(() => null),
         fetchAdminTransactions(token).catch(() => [] as PaymentTransactionDTO[]),
         fetchAdminLegalDocuments(token).catch(() => DEFAULT_LEGAL_DOCUMENTS),
+        fetchAdminCustomerStories(token).catch(() => [] as CustomerStoryDTO[]),
+        fetchAdminWorkspaceIntegrations(token).catch(() => [] as WorkspaceIntegrationCatalogItemDTO[]),
       ]);
 
       setOverview(ov);
@@ -606,6 +769,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           },
         });
       }
+      setStoriesList(storiesData);
+      setWorkspaceIntList(wsIntegrationsData);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Session expired.';
       if (msg.toLowerCase().includes('unauthorized') || msg.toLowerCase().includes('forbidden')) {
@@ -1359,6 +1524,236 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const resetStoryEditor = () => {
+    setEditingStoryId(null);
+    setStoryForm({
+      id: '',
+      company: '',
+      headline: '',
+      summary: '',
+      beforeText: '',
+      outcomeText: '',
+      imageUrl: '',
+      metrics: [{ value: '', label: '' }],
+      isFeatured: false,
+      isActive: true,
+      sortOrder: storiesList.length,
+    });
+  };
+
+  const startEditStory = (story: CustomerStoryDTO) => {
+    setEditingStoryId(story.id);
+    setStoryForm({
+      id: story.id,
+      company: story.company,
+      headline: story.headline,
+      summary: story.summary,
+      beforeText: story.beforeText,
+      outcomeText: story.outcomeText,
+      imageUrl: story.imageUrl,
+      metrics: story.metrics.length > 0 ? [...story.metrics] : [{ value: '', label: '' }],
+      isFeatured: story.isFeatured,
+      isActive: story.isActive,
+      sortOrder: story.sortOrder,
+    });
+  };
+
+  const handleStoryImageUpload = async (file: File) => {
+    try {
+      const dataUrl = await compressTemplateImage(file);
+      setStoryForm((prev) => ({ ...prev, imageUrl: dataUrl }));
+      notify('ok', 'Story image uploaded cleanly.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Story image upload failed.');
+    }
+  };
+
+  const handleSaveStory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!storyForm.company.trim() || !storyForm.summary.trim()) {
+      notify('err', 'Company name and story summary are required.');
+      return;
+    }
+    setSavingStory(true);
+    try {
+      const cleanedMetrics = storyForm.metrics
+        .map((m) => ({ value: m.value.trim(), label: m.label.trim() }))
+        .filter((m) => m.value && m.label);
+      const saved = await saveAdminCustomerStoryApi(token, {
+        id: editingStoryId || storyForm.id.trim() || undefined,
+        company: storyForm.company.trim(),
+        headline: storyForm.headline.trim(),
+        summary: storyForm.summary.trim(),
+        beforeText: storyForm.beforeText.trim(),
+        outcomeText: storyForm.outcomeText.trim(),
+        imageUrl: storyForm.imageUrl.trim(),
+        metrics: cleanedMetrics,
+        isFeatured: storyForm.isFeatured,
+        isActive: storyForm.isActive,
+        sortOrder: Number(storyForm.sortOrder) || 0,
+      });
+      const updatedList = await fetchAdminCustomerStories(token);
+      setStoriesList(updatedList);
+      startEditStory(saved);
+      onCatalogUpdated();
+      notify('ok', `Customer story "${saved.company}" published live.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to save customer story.');
+    } finally {
+      setSavingStory(false);
+    }
+  };
+
+  const handleDeleteStory = async (story: CustomerStoryDTO) => {
+    setDeletingStoryId(story.id);
+    try {
+      await deleteAdminCustomerStoryApi(token, story.id);
+      const updatedList = await fetchAdminCustomerStories(token);
+      setStoriesList(updatedList);
+      if (editingStoryId === story.id) {
+        resetStoryEditor();
+      }
+      onCatalogUpdated();
+      notify('ok', `Story "${story.company}" deleted.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to delete story.');
+    } finally {
+      setDeletingStoryId(null);
+    }
+  };
+
+  const handleRestoreDefaultStories = async () => {
+    setRestoringStories(true);
+    try {
+      const restored = await restoreAdminCustomerStoriesApi(token);
+      setStoriesList(restored);
+      onCatalogUpdated();
+      notify('ok', 'Default Proof in Production stories restored.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to restore default stories.');
+    } finally {
+      setRestoringStories(false);
+    }
+  };
+
+  const resetWsIntEditor = () => {
+    setEditingWsIntId(null);
+    setWsIntForm({
+      id: '',
+      name: '',
+      category: 'Developer',
+      authType: 'api_key',
+      googleService: '',
+      description: '',
+      logoUrl: '',
+      brandColor: '#0B57D0',
+      apiKeyLabel: 'API Key',
+      apiKeyPlaceholder: 'Paste your API key...',
+      isRecommended: true,
+      isFeatured: false,
+      isActive: true,
+      sortOrder: workspaceIntList.length,
+    });
+  };
+
+  const startEditWsInt = (item: WorkspaceIntegrationCatalogItemDTO) => {
+    setEditingWsIntId(item.id);
+    setWsIntForm({
+      id: item.id,
+      name: item.name,
+      category: item.category,
+      authType: item.authType,
+      googleService: item.googleService ?? '',
+      description: item.description,
+      logoUrl: item.logoUrl,
+      brandColor: item.brandColor || '#0B57D0',
+      apiKeyLabel: item.apiKeyLabel || 'API Key',
+      apiKeyPlaceholder: item.apiKeyPlaceholder || 'Paste your API key...',
+      isRecommended: item.isRecommended,
+      isFeatured: item.isFeatured,
+      isActive: item.isActive,
+      sortOrder: item.sortOrder,
+    });
+  };
+
+  const handleWsIntLogoUpload = async (file: File) => {
+    try {
+      const dataUrl = await compressBrandLogoImage(file);
+      setWsIntForm((prev) => ({ ...prev, logoUrl: dataUrl }));
+      notify('ok', 'Connector logo uploaded cleanly.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Connector logo upload failed.');
+    }
+  };
+
+  const handleSaveWsInt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wsIntForm.name.trim()) {
+      notify('err', 'Integration name is required.');
+      return;
+    }
+    setSavingWsInt(true);
+    try {
+      const saved = await saveAdminWorkspaceIntegrationApi(token, {
+        id: editingWsIntId || wsIntForm.id.trim() || undefined,
+        name: wsIntForm.name.trim(),
+        category: wsIntForm.category.trim() || 'Developer',
+        authType: wsIntForm.authType,
+        googleService:
+          wsIntForm.authType === 'google_oauth' && wsIntForm.googleService
+            ? wsIntForm.googleService
+            : null,
+        description: wsIntForm.description.trim(),
+        logoUrl: wsIntForm.logoUrl.trim(),
+        brandColor: wsIntForm.brandColor.trim() || '#0B57D0',
+        apiKeyLabel: wsIntForm.apiKeyLabel.trim() || 'API Key',
+        apiKeyPlaceholder: wsIntForm.apiKeyPlaceholder.trim() || 'Paste your API key...',
+        isRecommended: wsIntForm.isRecommended,
+        isFeatured: wsIntForm.isFeatured,
+        isActive: wsIntForm.isActive,
+        sortOrder: Number(wsIntForm.sortOrder) || 0,
+      });
+      const updated = await fetchAdminWorkspaceIntegrations(token);
+      setWorkspaceIntList(updated);
+      startEditWsInt(saved);
+      notify('ok', `Integration "${saved.name}" saved to user catalog.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to save integration.');
+    } finally {
+      setSavingWsInt(false);
+    }
+  };
+
+  const handleDeleteWsInt = async (item: WorkspaceIntegrationCatalogItemDTO) => {
+    setDeletingWsIntId(item.id);
+    try {
+      await deleteAdminWorkspaceIntegrationApi(token, item.id);
+      const updated = await fetchAdminWorkspaceIntegrations(token);
+      setWorkspaceIntList(updated);
+      if (editingWsIntId === item.id) {
+        resetWsIntEditor();
+      }
+      notify('ok', `Integration "${item.name}" removed.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to remove integration.');
+    } finally {
+      setDeletingWsIntId(null);
+    }
+  };
+
+  const handleRestoreWsInts = async () => {
+    setRestoringWsInt(true);
+    try {
+      const restored = await restoreAdminWorkspaceIntegrationsApi(token);
+      setWorkspaceIntList(restored);
+      notify('ok', 'Default user integrations restored.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to restore default integrations.');
+    } finally {
+      setRestoringWsInt(false);
+    }
+  };
+
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
@@ -1369,10 +1764,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'watermark', label: 'Watermark Control', icon: BadgeCheck },
     { id: 'referrals', label: 'Referrals & Offers', icon: Gift },
     { id: 'templates', label: 'Templates & Images', icon: LayoutTemplate },
+    { id: 'stories', label: 'Proof & Stories', icon: BookOpen },
     { id: 'plans', label: 'Plans & Features', icon: CreditCard },
     { id: 'api-vault', label: 'All APIs & Vault', icon: KeyRound },
     { id: 'ai', label: 'Multi-Agent AI & Keys', icon: Cpu },
     { id: 'integrations', label: 'Gateways & Cloud', icon: Plug },
+    { id: 'user-integrations', label: 'User Integrations', icon: Boxes },
     { id: 'legal', label: 'Privacy & Terms', icon: Scale },
     { id: 'security', label: 'Security & Audit Logs', icon: ShieldCheck },
   ];
@@ -6422,6 +6819,874 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   </div>
                 );
               })()}
+
+              {/* PROOF & CUSTOMER STORIES EDITOR TAB */}
+              {activeTab === 'stories' && (
+                <div className="max-w-7xl space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Proof in Production — Customer Stories
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Manage landing-page case studies, photos, Before/Outcome narratives, and impact metrics shown when visitors click +.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={resetStoryEditor}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add New Story</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={restoringStories || !canEditCatalog}
+                        onClick={handleRestoreDefaultStories}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-50"
+                      >
+                        {restoringStories ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        )}
+                        <span>Restore Defaults</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid lg:grid-cols-12 gap-6 items-start">
+                    {/* Left: Stories List */}
+                    <div className="lg:col-span-5 space-y-3">
+                      {storiesList.length === 0 ? (
+                        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-8 text-center text-xs text-slate-500">
+                          No stories saved yet. Add a story on the right or restore defaults.
+                        </div>
+                      ) : (
+                        storiesList.map((story) => {
+                          const selected = editingStoryId === story.id;
+                          return (
+                            <div
+                              key={story.id}
+                              onClick={() => startEditStory(story)}
+                              className={`cursor-pointer rounded-2xl border p-4 transition-all ${
+                                selected
+                                  ? 'border-[#0B57D0] bg-[#0B57D0]/5 dark:bg-[#0B57D0]/10 shadow-sm'
+                                  : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] hover:border-slate-300 dark:hover:border-white/20'
+                              }`}
+                            >
+                              <div className="flex items-start gap-3">
+                                <div className="w-16 h-16 rounded-xl overflow-hidden bg-slate-100 dark:bg-[#060B16] border border-slate-200 dark:border-white/10 shrink-0 flex items-center justify-center">
+                                  {story.imageUrl ? (
+                                    <img
+                                      src={story.imageUrl}
+                                      alt={story.company}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <ImageIcon className="w-5 h-5 text-slate-400" />
+                                  )}
+                                </div>
+
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="font-display font-bold text-sm text-slate-900 dark:text-white truncate">
+                                      {story.company}
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {story.isFeatured && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                                          <Star className="w-2.5 h-2.5" /> Featured
+                                        </span>
+                                      )}
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                          story.isActive
+                                            ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                            : 'bg-slate-200 dark:bg-white/10 text-slate-500'
+                                        }`}
+                                      >
+                                        {story.isActive ? 'Live' : 'Hidden'}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 mt-1">
+                                    {story.headline || story.summary}
+                                  </p>
+
+                                  <div className="flex items-center justify-between gap-2 mt-2.5 text-[11px] text-slate-400">
+                                    <span>
+                                      Order #{story.sortOrder} · {story.metrics.length} metrics
+                                    </span>
+
+                                    {canEditCatalog && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleDeleteStory(story);
+                                        }}
+                                        disabled={deletingStoryId === story.id}
+                                        className="inline-flex items-center gap-1 text-red-500 hover:text-red-600 font-semibold disabled:opacity-50"
+                                      >
+                                        {deletingStoryId === story.id ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          <Trash2 className="w-3 h-3" />
+                                        )}
+                                        <span>Delete</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {/* Right: Story Editor Form */}
+                    <form
+                      onSubmit={handleSaveStory}
+                      className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 sm:p-6 space-y-4"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-white/10">
+                        <div>
+                          <h2 className="font-display font-bold text-base text-slate-900 dark:text-white">
+                            {editingStoryId ? `Editing: ${storyForm.company || editingStoryId}` : 'Create New Customer Story'}
+                          </h2>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Changes appear immediately on the landing page Proof in Production section.
+                          </p>
+                        </div>
+                        {editingStoryId && (
+                          <button
+                            type="button"
+                            onClick={resetStoryEditor}
+                            className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white"
+                          >
+                            New Draft
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid sm:grid-cols-3 gap-3">
+                        <div className="space-y-1.5 sm:col-span-2">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Company / Organization Name *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={storyForm.company}
+                            disabled={!canEditCatalog}
+                            onChange={(e) => setStoryForm((p) => ({ ...p, company: e.target.value }))}
+                            placeholder="e.g. Kilimanjaro Commerce"
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Sort Order
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={999}
+                            value={storyForm.sortOrder}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setStoryForm((p) => ({ ...p, sortOrder: Number(e.target.value) || 0 }))
+                            }
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Story Headline
+                        </label>
+                        <input
+                          type="text"
+                          value={storyForm.headline}
+                          disabled={!canEditCatalog}
+                          onChange={(e) => setStoryForm((p) => ({ ...p, headline: e.target.value }))}
+                          placeholder="How this team shipped production software 4x faster on Selvix"
+                          className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Story Narrative / Summary *
+                        </label>
+                        <textarea
+                          rows={3}
+                          required
+                          value={storyForm.summary}
+                          disabled={!canEditCatalog}
+                          onChange={(e) => setStoryForm((p) => ({ ...p, summary: e.target.value }))}
+                          placeholder="Describe what the customer built and why it mattered..."
+                          className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                        />
+                      </div>
+
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Before Selvix
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={storyForm.beforeText}
+                            disabled={!canEditCatalog}
+                            onChange={(e) => setStoryForm((p) => ({ ...p, beforeText: e.target.value }))}
+                            placeholder="What challenge they faced previously..."
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Production Outcome
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={storyForm.outcomeText}
+                            disabled={!canEditCatalog}
+                            onChange={(e) => setStoryForm((p) => ({ ...p, outcomeText: e.target.value }))}
+                            placeholder="Measurable result shipped in production..."
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Story Photo Upload + Preview */}
+                      <div className="space-y-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Story Photo (shown in Featured Card &amp; Expanded + Drawer)
+                          </label>
+                          {canEditCatalog && (
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B57D0] text-white text-[11px] font-semibold cursor-pointer hover:bg-blue-600 transition-colors">
+                              <Upload className="w-3 h-3" />
+                              <span>Upload Photo</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                className="sr-only"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) handleStoryImageUpload(file);
+                                  e.currentTarget.value = '';
+                                }}
+                              />
+                            </label>
+                          )}
+                        </div>
+
+                        <input
+                          type="text"
+                          value={storyForm.imageUrl}
+                          disabled={!canEditCatalog}
+                          onChange={(e) => setStoryForm((p) => ({ ...p, imageUrl: e.target.value }))}
+                          placeholder="https://... or /assets/... or upload image above"
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                        />
+
+                        {storyForm.imageUrl && (
+                          <div className="relative h-36 rounded-xl overflow-hidden border border-slate-200 dark:border-white/10">
+                            <img
+                              src={storyForm.imageUrl}
+                              alt="Story preview"
+                              className="w-full h-full object-cover"
+                            />
+                            {canEditCatalog && (
+                              <button
+                                type="button"
+                                onClick={() => setStoryForm((p) => ({ ...p, imageUrl: '' }))}
+                                className="absolute top-2 right-2 px-2 py-1 rounded-md bg-black/70 text-white text-[10px] font-semibold hover:bg-black"
+                              >
+                                Remove Photo
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Impact Metrics */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Impact Metrics (e.g. 50%+ | less time from brief to demo)
+                          </label>
+                          {canEditCatalog && storyForm.metrics.length < 6 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStoryForm((p) => ({
+                                  ...p,
+                                  metrics: [...p.metrics, { value: '', label: '' }],
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline"
+                            >
+                              <Plus className="w-3 h-3" /> Add Metric
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          {storyForm.metrics.map((metric, mIdx) => (
+                            <div key={mIdx} className="grid grid-cols-12 gap-2 items-center">
+                              <input
+                                type="text"
+                                value={metric.value}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setStoryForm((p) => ({
+                                    ...p,
+                                    metrics: p.metrics.map((row, idx) =>
+                                      idx === mIdx ? { ...row, value: e.target.value } : row
+                                    ),
+                                  }))
+                                }
+                                placeholder="50%+"
+                                className="col-span-4 px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                              />
+                              <input
+                                type="text"
+                                value={metric.label}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setStoryForm((p) => ({
+                                    ...p,
+                                    metrics: p.metrics.map((row, idx) =>
+                                      idx === mIdx ? { ...row, label: e.target.value } : row
+                                    ),
+                                  }))
+                                }
+                                placeholder="faster delivery from prompt to production"
+                                className="col-span-7 px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                              />
+                              <button
+                                type="button"
+                                disabled={!canEditCatalog || storyForm.metrics.length <= 1}
+                                onClick={() =>
+                                  setStoryForm((p) => ({
+                                    ...p,
+                                    metrics: p.metrics.filter((_, idx) => idx !== mIdx),
+                                  }))
+                                }
+                                className="col-span-1 flex justify-center text-slate-400 hover:text-red-500 disabled:opacity-30"
+                                title="Remove metric"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-6 pt-1">
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={storyForm.isFeatured}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setStoryForm((p) => ({ ...p, isFeatured: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-[#0B57D0]"
+                          />
+                          <span>Featured Hero Card (Big Spotlight Banner)</span>
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={storyForm.isActive}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setStoryForm((p) => ({ ...p, isActive: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-[#0B57D0]"
+                          />
+                          <span>Published on Landing Page</span>
+                        </label>
+                      </div>
+
+                      {canEditCatalog && (
+                        <div className="pt-3 border-t border-slate-100 dark:border-white/10 flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={savingStory}
+                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-60 transition-colors"
+                          >
+                            {savingStory ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{editingStoryId ? 'Update Story Live' : 'Publish Story Live'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {/* USER INTEGRATIONS CATALOG MANAGER TAB */}
+              {activeTab === 'user-integrations' && (
+                <div className="max-w-7xl space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Workspace Integrations &amp; Logos Catalog
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Add or customize integrations shown in the user Integrations page, set custom PNG/SVG logos, and manage Google OAuth or API Key connectors.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={resetWsIntEditor}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Integration</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={restoringWsInt || !canEditCatalog}
+                        onClick={handleRestoreWsInts}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-50"
+                      >
+                        {restoringWsInt ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        )}
+                        <span>Restore Defaults</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid lg:grid-cols-12 gap-6 items-start">
+                    {/* Left: Integrations List */}
+                    <div className="lg:col-span-6 space-y-2.5 max-h-[760px] overflow-y-auto pr-1">
+                      {workspaceIntList.map((item) => {
+                        const selected = editingWsIntId === item.id;
+                        return (
+                          <div
+                            key={item.id}
+                            onClick={() => startEditWsInt(item)}
+                            className={`cursor-pointer rounded-2xl border p-3.5 flex items-center gap-3.5 transition-all ${
+                              selected
+                                ? 'border-[#0B57D0] bg-[#0B57D0]/5 dark:bg-[#0B57D0]/10 shadow-sm'
+                                : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] hover:border-slate-300 dark:hover:border-white/20'
+                            }`}
+                          >
+                            <div className="w-11 h-11 rounded-xl bg-white dark:bg-[#070B14] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0 shadow-xs">
+                              <BrandMarkSvg
+                                id={item.id}
+                                name={item.name}
+                                logoUrl={item.logoUrl}
+                                brandColor={item.brandColor}
+                                size={26}
+                              />
+                            </div>
+
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-display font-bold text-sm text-slate-900 dark:text-white truncate">
+                                  {item.name}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300">
+                                  {item.category}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                    item.authType === 'google_oauth'
+                                      ? 'bg-blue-100 dark:bg-blue-950/60 text-[#0B57D0] dark:text-[#60A5FA]'
+                                      : item.authType === 'webhook'
+                                      ? 'bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300'
+                                      : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  {item.authType === 'google_oauth'
+                                    ? 'Auto Google OAuth'
+                                    : item.authType === 'webhook'
+                                    ? 'Webhook'
+                                    : 'API Key'}
+                                </span>
+                                {!item.isActive && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-100 text-red-700">
+                                    Hidden
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                {item.description}
+                              </p>
+                            </div>
+
+                            {canEditCatalog && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteWsInt(item);
+                                }}
+                                disabled={deletingWsIntId === item.id}
+                                className="p-2 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors shrink-0"
+                                title="Delete integration"
+                              >
+                                {deletingWsIntId === item.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Right: Integration Editor Form */}
+                    <form
+                      onSubmit={handleSaveWsInt}
+                      className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 sm:p-6 space-y-4"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-white/10">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-slate-50 dark:bg-[#060B16] border border-slate-200 dark:border-white/10 flex items-center justify-center">
+                            <BrandMarkSvg
+                              id={wsIntForm.id || wsIntForm.name || 'custom'}
+                              name={wsIntForm.name}
+                              logoUrl={wsIntForm.logoUrl}
+                              brandColor={wsIntForm.brandColor}
+                              size={24}
+                            />
+                          </div>
+                          <div>
+                            <h2 className="font-display font-bold text-base text-slate-900 dark:text-white">
+                              {editingWsIntId ? `Editing: ${wsIntForm.name}` : 'Create New Integration'}
+                            </h2>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Published live inside the user Integrations menu.
+                            </p>
+                          </div>
+                        </div>
+
+                        {editingWsIntId && (
+                          <button
+                            type="button"
+                            onClick={resetWsIntEditor}
+                            className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white"
+                          >
+                            New Connector
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Integration Name *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={wsIntForm.name}
+                            disabled={!canEditCatalog}
+                            onChange={(e) => setWsIntForm((p) => ({ ...p, name: e.target.value }))}
+                            placeholder="e.g. HubSpot, WhatsApp Business, Supabase"
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Category
+                          </label>
+                          <select
+                            value={wsIntForm.category}
+                            disabled={!canEditCatalog}
+                            onChange={(e) => setWsIntForm((p) => ({ ...p, category: e.target.value }))}
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          >
+                            <option value="Google Workspace">Google Workspace</option>
+                            <option value="Developer">Developer</option>
+                            <option value="Payments">Payments</option>
+                            <option value="Marketing">Marketing</option>
+                            <option value="Microsoft">Microsoft</option>
+                            <option value="Custom">Custom</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid sm:grid-cols-3 gap-3">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Connection Method
+                          </label>
+                          <select
+                            value={wsIntForm.authType}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setWsIntForm((p) => ({
+                                ...p,
+                                authType: e.target.value as WorkspaceIntegrationAuthType,
+                              }))
+                            }
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          >
+                            <option value="api_key">User API Key</option>
+                            <option value="google_oauth">Auto Google OAuth</option>
+                            <option value="webhook">Custom Webhook</option>
+                          </select>
+                        </div>
+
+                        {wsIntForm.authType === 'google_oauth' ? (
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Google Service
+                            </label>
+                            <select
+                              value={wsIntForm.googleService}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({
+                                  ...p,
+                                  googleService: e.target.value as GoogleWorkspaceServiceType | '',
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            >
+                              <option value="gmail">Gmail</option>
+                              <option value="drive">Google Drive</option>
+                              <option value="sheets">Google Sheets</option>
+                              <option value="calendar">Google Calendar</option>
+                            </select>
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Brand Accent Color
+                            </label>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="color"
+                                value={wsIntForm.brandColor}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setWsIntForm((p) => ({ ...p, brandColor: e.target.value }))
+                                }
+                                className="h-8 w-10 rounded cursor-pointer border border-slate-200 dark:border-white/15 bg-transparent"
+                              />
+                              <input
+                                type="text"
+                                value={wsIntForm.brandColor}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setWsIntForm((p) => ({ ...p, brandColor: e.target.value }))
+                                }
+                                className="flex-1 px-2.5 py-2 text-xs font-mono rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Sort Order
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={999}
+                            value={wsIntForm.sortOrder}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setWsIntForm((p) => ({ ...p, sortOrder: Number(e.target.value) || 0 }))
+                            }
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Description
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={wsIntForm.description}
+                          disabled={!canEditCatalog}
+                          onChange={(e) =>
+                            setWsIntForm((p) => ({ ...p, description: e.target.value }))
+                          }
+                          placeholder="What this connector lets users automate inside their apps..."
+                          className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                        />
+                      </div>
+
+                      {/* Custom Brand Logo Upload / URL */}
+                      <div className="space-y-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Custom Logo Image (leave empty to use crisp built-in vector mark)
+                          </label>
+                          {canEditCatalog && (
+                            <div className="flex items-center gap-2">
+                              {wsIntForm.logoUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWsIntForm((p) => ({ ...p, logoUrl: '' }))}
+                                  className="text-[11px] font-semibold text-slate-500 hover:text-red-500"
+                                >
+                                  Clear Logo
+                                </button>
+                              )}
+                              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B57D0] text-white text-[11px] font-semibold cursor-pointer hover:bg-blue-600 transition-colors">
+                                <Upload className="w-3 h-3" />
+                                <span>Upload Logo</span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                  className="sr-only"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) handleWsIntLogoUpload(file);
+                                    e.currentTarget.value = '';
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+
+                        <input
+                          type="text"
+                          value={wsIntForm.logoUrl}
+                          disabled={!canEditCatalog}
+                          onChange={(e) => setWsIntForm((p) => ({ ...p, logoUrl: e.target.value }))}
+                          placeholder="https://... or upload PNG/SVG logo above"
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                        />
+                      </div>
+
+                      {wsIntForm.authType !== 'google_oauth' && (
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Credential Field Label
+                            </label>
+                            <input
+                              type="text"
+                              value={wsIntForm.apiKeyLabel}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, apiKeyLabel: e.target.value }))
+                              }
+                              placeholder="e.g. Secret API Key"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Placeholder Hint
+                            </label>
+                            <input
+                              type="text"
+                              value={wsIntForm.apiKeyPlaceholder}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, apiKeyPlaceholder: e.target.value }))
+                              }
+                              placeholder="e.g. sk_live_..."
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-5 pt-1">
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={wsIntForm.isRecommended}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setWsIntForm((p) => ({ ...p, isRecommended: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-[#0B57D0]"
+                          />
+                          <span>Recommended</span>
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={wsIntForm.isFeatured}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setWsIntForm((p) => ({ ...p, isFeatured: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-[#0B57D0]"
+                          />
+                          <span>Hero Spotlight</span>
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={wsIntForm.isActive}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setWsIntForm((p) => ({ ...p, isActive: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-[#0B57D0]"
+                          />
+                          <span>Active for Users</span>
+                        </label>
+                      </div>
+
+                      {canEditCatalog && (
+                        <div className="pt-3 border-t border-slate-100 dark:border-white/10 flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={savingWsInt}
+                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-60 transition-colors"
+                          >
+                            {savingWsInt ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{editingWsIntId ? 'Save Connector' : 'Add Connector'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </form>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </main>

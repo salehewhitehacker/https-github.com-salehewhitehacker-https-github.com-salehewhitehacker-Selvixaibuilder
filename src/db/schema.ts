@@ -10,6 +10,7 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core';
 import type {
+  CustomerStoryMetricDTO,
   DeploymentLogEntry,
   GatewayCapabilityConfig,
   GeneratedFile,
@@ -689,6 +690,116 @@ export const legalDocuments = pgTable(
       to: 'public',
       using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
       withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const customerStories = pgTable(
+  'customer_stories',
+  {
+    id: text('id').primaryKey(),
+    company: text('company').notNull(),
+    headline: text('headline').notNull().default(''),
+    summary: text('summary').notNull(),
+    beforeText: text('before_text').notNull().default(''),
+    outcomeText: text('outcome_text').notNull().default(''),
+    imageUrl: text('image_url').notNull().default(''),
+    metricsJson: jsonb('metrics_json').$type<CustomerStoryMetricDTO[]>().notNull().default([]),
+    isFeatured: boolean('is_featured').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('customer_stories_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap'])`,
+    }),
+    pgPolicy('customer_stories_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const workspaceIntegrationsCatalog = pgTable(
+  'workspace_integrations_catalog',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    category: text('category').notNull().default('Productivity'),
+    authType: text('auth_type').notNull().default('api_key'), // google_oauth | api_key | webhook
+    googleService: text('google_service'), // gmail | drive | sheets | calendar | null
+    description: text('description').notNull().default(''),
+    logoUrl: text('logo_url').notNull().default(''),
+    brandColor: text('brand_color').notNull().default('#0B57D0'),
+    apiKeyLabel: text('api_key_label').notNull().default('API Key'),
+    apiKeyPlaceholder: text('api_key_placeholder').notNull().default('Paste your API key...'),
+    isRecommended: boolean('is_recommended').notNull().default(false),
+    isFeatured: boolean('is_featured').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('workspace_integrations_catalog_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap'])`,
+    }),
+    pgPolicy('workspace_integrations_catalog_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const userIntegrationConnections = pgTable(
+  'user_integration_connections',
+  {
+    id: text('id').primaryKey(),
+    ownerUid: text('owner_uid').notNull(),
+    integrationId: text('integration_id').notNull(),
+    customName: text('custom_name'),
+    customCategory: text('custom_category'),
+    customDescription: text('custom_description'),
+    customLogoUrl: text('custom_logo_url'),
+    customEndpointUrl: text('custom_endpoint_url'),
+    authType: text('auth_type').notNull().default('api_key'),
+    status: text('status').notNull().default('connected'), // connected | disconnected
+    accountLabel: text('account_label').notNull().default(''),
+    secretEncrypted: text('secret_encrypted'),
+    maskedSecret: text('masked_secret').notNull().default(''),
+    connectedAt: timestamp('connected_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('user_integration_connections_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('user_integration_connections_insert_policy', {
+      for: 'insert',
+      to: 'public',
+      withCheck: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('user_integration_connections_update_policy', {
+      for: 'update',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('user_integration_connections_delete_policy', {
+      for: 'delete',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
     }),
   ]
 );
