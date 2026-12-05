@@ -36,6 +36,7 @@ interface LandingPageProps {
   onOpenAuth: (mode: 'signup' | 'login') => void;
   onStartWithPrompt: (prompt: string, mode: 'build' | 'plan') => void;
   onStartWithTemplate: (template: TemplateDefinition) => void;
+  onOpenLegal: (doc: 'privacy' | 'terms') => void;
 }
 
 const HERO_TYPING_PROMPTS = [
@@ -98,6 +99,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenAuth,
   onStartWithPrompt,
   onStartWithTemplate,
+  onOpenLegal,
 }) => {
   const { t } = useLanguage();
   const [heroPrompt, setHeroPrompt] = useState('');
@@ -113,7 +115,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [expandedStoryId, setExpandedStoryId] = useState<string | null>(null);
   const [featuredStoryOpen, setFeaturedStoryOpen] = useState(false);
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
-  const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
 
   // Animated placeholder
   const [typedPlaceholder, setTypedPlaceholder] = useState('');
@@ -1580,12 +1581,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="font-bold text-white">Legal &amp; Support</div>
               <ul className="space-y-2 text-slate-400">
                 <li>
-                  <button type="button" onClick={() => setLegalDoc('privacy')} className="hover:text-white cursor-pointer">
+                  <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:text-white cursor-pointer">
                     Privacy Policy
                   </button>
                 </li>
                 <li>
-                  <button type="button" onClick={() => setLegalDoc('terms')} className="hover:text-white cursor-pointer">
+                  <button type="button" onClick={() => onOpenLegal('terms')} className="hover:text-white cursor-pointer">
                     Terms of Service
                   </button>
                 </li>
@@ -1672,68 +1673,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
 
-      {/* Legal Summary Modal */}
-      {legalDoc && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
-          onClick={() => setLegalDoc(null)}
-        >
-          <div
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1222] p-6 space-y-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                {legalDoc === 'terms'
-                  ? 'Selvix AI Studio — Terms of Service'
-                  : 'Selvix AI Studio — Privacy Policy'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setLegalDoc(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
-                aria-label="Close legal dialog"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300 space-y-2.5 leading-relaxed">
-              {legalDoc === 'terms' ? (
-                <>
-                  <p>
-                    Selvix AI Studio empowers you to build, edit, preview, export, and publish web applications. You retain ownership of all source code generated in your workspace.
-                  </p>
-                  <p>
-                    Free accounts include starter credits and display the Selvix watermark badge on published previews. Paid plans unlock higher monthly credits and white-label deployments.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p>
-                    User authentication tokens, project configurations, and secrets are protected using PostgreSQL Row-Level Security and encrypted credential storage.
-                  </p>
-                  <p>
-                    <span>For privacy inquiries, contact</span>{' '}
-                    <span data-no-translate="true" className="font-mono font-semibold text-[#0B57D0] dark:text-[#60A5FA]">
-                      {domainConfig.supportEmail}
-                    </span>
-                    .
-                  </p>
-                </>
-              )}
-            </div>
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => setLegalDoc(null)}
-                className="px-4 py-2 rounded-lg bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

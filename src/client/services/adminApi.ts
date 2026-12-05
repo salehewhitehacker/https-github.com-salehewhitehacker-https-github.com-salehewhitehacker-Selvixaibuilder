@@ -11,6 +11,9 @@ import type {
   DomainConfigDTO,
   DomainHealthCheckDTO,
   IntegrationConfigSummary,
+  LegalDocumentDTO,
+  LegalDocumentId,
+  LegalDocumentsBundleDTO,
   PaymentTransactionDTO,
   PlanConfigDTO,
   PlatformRole,
@@ -25,10 +28,20 @@ export async function fetchPublicCatalog(uid?: string): Promise<{
   templatesEnabledForUser?: boolean;
   plans: PlanConfigDTO[];
   domains?: DomainConfigDTO;
+  legalDocuments?: LegalDocumentsBundleDTO;
 }> {
   const qs = uid ? `?uid=${encodeURIComponent(uid)}` : '';
   const res = await fetch(`/api/public/catalog${qs}`);
   if (!res.ok) throw new Error('Failed to load platform catalog.');
+  return res.json();
+}
+
+export async function fetchPublicLegalDocuments(): Promise<{
+  documents: LegalDocumentsBundleDTO;
+  domains?: DomainConfigDTO;
+}> {
+  const res = await fetch('/api/public/legal');
+  if (!res.ok) throw new Error('Failed to load legal documents.');
   return res.json();
 }
 
@@ -761,3 +774,47 @@ export async function checkAdminDomainHealth(
   return data;
 }
 
+export async function fetchAdminLegalDocuments(token: string): Promise<LegalDocumentsBundleDTO> {
+  const res = await fetch('/api/admin/legal', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load legal documents.');
+  return data.documents;
+}
+
+export async function updateAdminLegalDocument(
+  token: string,
+  id: LegalDocumentId,
+  payload: {
+    title: string;
+    subtitle: string;
+    lastUpdatedLabel: string;
+    contentMarkdown: string;
+  }
+): Promise<LegalDocumentDTO> {
+  const res = await fetch(`/api/admin/legal/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save legal document.');
+  return data.document;
+}
+
+export async function resetAdminLegalDocument(
+  token: string,
+  id: LegalDocumentId
+): Promise<LegalDocumentDTO> {
+  const res = await fetch(`/api/admin/legal/${encodeURIComponent(id)}/reset`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to reset legal document.');
+  return data.document;
+}

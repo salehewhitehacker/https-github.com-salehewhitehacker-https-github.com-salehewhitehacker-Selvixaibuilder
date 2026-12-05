@@ -16,7 +16,6 @@ import {
   EyeOff,
   Loader2,
   Lock,
-  X,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from '../../lib/firebase.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
@@ -36,6 +35,7 @@ interface AuthPageProps {
   supportEmail: string;
   studioDomain: string;
   onBack: () => void;
+  onOpenLegal: (doc: 'privacy' | 'terms') => void;
   onAuthenticated: (user: VerifiedPublicUserDTO, provider: AuthProviderId) => void;
 }
 
@@ -80,6 +80,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   supportEmail,
   studioDomain,
   onBack,
+  onOpenLegal,
   onAuthenticated,
 }) => {
   const { t } = useLanguage();
@@ -94,7 +95,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [busyProvider, setBusyProvider] = useState<AuthProviderId | null>(null);
   const [resetSent, setResetSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
 
   const handleGoogle = async () => {
     if (busyProvider) return;
@@ -545,7 +545,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               By signing up you agree to our{' '}
               <button
                 type="button"
-                onClick={() => setLegalDoc('terms')}
+                onClick={() => onOpenLegal('terms')}
                 className="underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
               >
                 Terms of Service
@@ -553,7 +553,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               and{' '}
               <button
                 type="button"
-                onClick={() => setLegalDoc('privacy')}
+                onClick={() => onOpenLegal('privacy')}
                 className="underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
               >
                 Privacy Policy
@@ -571,70 +571,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         </div>
       </main>
 
-      {/* Inline Legal Summary Modal */}
-      {legalDoc && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
-          onClick={() => setLegalDoc(null)}
-        >
-          <div
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1222] p-6 space-y-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                {legalDoc === 'terms'
-                  ? 'Selvix AI Studio — Terms of Service'
-                  : 'Selvix AI Studio — Privacy Policy'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setLegalDoc(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
-                aria-label="Close legal dialog"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300 space-y-2.5 leading-relaxed">
-              {legalDoc === 'terms' ? (
-                <>
-                  <p>
-                    Selvix AI Studio lets you generate, edit, preview, export, and publish web applications. You retain ownership of the source code you generate and export from your workspace.
-                  </p>
-                  <p>
-                    Free accounts include starter credits and carry the Selvix badge on published previews. Upgrading to a paid tier removes the badge where configured.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p>
-                    Your authentication tokens, project configurations, and secrets are protected on the server with PostgreSQL Row-Level Security and encrypted credential storage.
-                  </p>
-                  <p>
-                    <span>
-                      We only store the profile, project metadata, and usage data needed to operate your workspace. Questions? Contact
-                    </span>{' '}
-                    <span data-no-translate="true" className="font-mono font-semibold text-[#0B57D0] dark:text-[#60A5FA]">
-                      {supportEmail}
-                    </span>
-                    .
-                  </p>
-                </>
-              )}
-            </div>
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => setLegalDoc(null)}
-                className="px-4 py-2 rounded-lg bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

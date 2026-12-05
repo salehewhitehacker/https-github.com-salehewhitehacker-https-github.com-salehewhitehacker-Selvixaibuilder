@@ -6,6 +6,8 @@ import type {
   AdminSessionInfo,
   AppRoute,
   DomainConfigDTO,
+  LegalDocumentId,
+  LegalDocumentsBundleDTO,
   PlanConfigDTO,
   PlanTier,
   PlatformTemplateSummary,
@@ -14,6 +16,7 @@ import type {
   TemplateDefinition,
 } from './shared/types/models.ts';
 import { getEnvDomainDefaults } from './shared/config/domainConfig.ts';
+import { DEFAULT_LEGAL_DOCUMENTS } from './shared/config/legalDefaults.ts';
 import { setClientDomainConfig } from './client/services/domainRuntime.ts';
 import { useTheme } from './client/hooks/useTheme.ts';
 import { useProjects } from './client/hooks/useProjects.ts';
@@ -21,6 +24,7 @@ import { checkServerHealth } from './client/services/apiClient.ts';
 import {
   fetchAdminMe,
   fetchPublicCatalog,
+  fetchPublicLegalDocuments,
   syncWorkspaceUser,
 } from './client/services/adminApi.ts';
 import {
@@ -53,6 +57,7 @@ import { AdminLoginPage } from './client/pages/AdminLoginPage.tsx';
 import { AdminDashboardPage } from './client/pages/AdminDashboardPage.tsx';
 import { LandingPage } from './client/pages/LandingPage.tsx';
 import { AuthPage, type AuthProviderId } from './client/pages/AuthPage.tsx';
+import { LegalPage } from './client/pages/LegalPage.tsx';
 
 const PENDING_INVITE_STORAGE_KEY = 'selvix_pending_invite_code';
 const PUBLIC_AUTH_STORAGE_KEY = 'selvix_public_auth_v1';
@@ -96,6 +101,8 @@ function resolveInitialRoute(): AppRoute {
   if (path === '/deployments') return 'deployments';
   if (path === '/analytics') return 'analytics';
   if (path === '/help') return 'help';
+  if (path === '/privacy') return 'privacy';
+  if (path === '/terms') return 'terms';
   const inviteMatch = path.match(/^\/invite\/([A-Za-z0-9_-]{3,32})$/);
   if (inviteMatch?.[1]) {
     try {
@@ -154,10 +161,13 @@ export default function App() {
     attachments?: PromptAttachment[];
   } | null>(null);
 
-  // Live catalog from Cloud SQL PostgreSQL (templates & pricing plans)
+  // Live catalog from Cloud SQL PostgreSQL (templates, pricing plans & legal documents)
   const [templatesCatalog, setTemplatesCatalog] = useState<PlatformTemplateSummary[] | null>(null);
   const [plansCatalog, setPlansCatalog] = useState<PlanConfigDTO[]>([]);
   const [domainConfig, setDomainConfig] = useState<DomainConfigDTO>(() => getEnvDomainDefaults());
+  const [legalDocuments, setLegalDocuments] = useState<LegalDocumentsBundleDTO>(
+    DEFAULT_LEGAL_DOCUMENTS
+  );
   const [referralOffer, setReferralOffer] = useState<ReferralSettingsDTO>({
     enabled: true,
     referrerRewardCredits: 100,
@@ -169,6 +179,10 @@ export default function App() {
   const [savedAuthState, setSavedAuthState] = useState<SavedPublicAuthState>(readSavedPublicAuth);
   const isAuthenticated = savedAuthState.signedIn;
   const [publicAuthScreen, setPublicAuthScreen] = useState<'landing' | 'signup' | 'login'>('landing');
+  const [legalReturnTarget, setLegalReturnTarget] = useState<{
+    route: AppRoute;
+    publicScreen: 'landing' | 'signup' | 'login';
+  }>({ route: 'dashboard', publicScreen: 'landing' });
   const [pendingLandingTemplate, setPendingLandingTemplate] = useState<TemplateDefinition | null>(
     null
   );
@@ -194,6 +208,9 @@ export default function App() {
           setDomainConfig(catalog.domains);
           setClientDomainConfig(catalog.domains);
         }
+        if (catalog.legalDocuments) {
+          setLegalDocuments(catalog.legalDocuments);
+        }
       })
       .catch(() => {});
     fetchReferralOfferInfo()
@@ -208,6 +225,20 @@ export default function App() {
 
     refreshCatalog();
   }, [refreshCatalog]);
+
+  // Refresh latest legal documents from Cloud SQL whenever opening /privacy or /terms
+  useEffect(() => {
+    if (route !== 'privacy' && route !== 'terms') return;
+    fetchPublicLegalDocuments()
+      .then((res) => {
+        if (res.documents) setLegalDocuments(res.documents);
+        if (res.domains) {
+          setDomainConfig(res.domains);
+          setClientDomainConfig(res.domains);
+        }
+      })
+      .catch(() => {});
+  }, [route]);
 
   // Real live heartbeat telemetry
   useEffect(() => {
@@ -328,6 +359,10 @@ export default function App() {
         ? '/admin'
         : nextRoute === 'deployments'
         ? '/deployments'
+        : nextRoute === 'privacy'
+        ? '/privacy'
+        : nextRoute === 'terms'
+        ? '/terms'
         : '/';
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
@@ -379,9 +414,45 @@ export default function App() {
   const templatesAvailableForUser =
     Boolean(userProfile.templatesEnabled) && (templatesCatalog?.length ?? 0) > 0;
 
+  const openLegalPage = useCallback(
+    (doc: LegalDocumentId, explicitPublicScreen?: 'landing' | 'signup' | 'login') => {
+      setLegalReturnTarget((prev) => ({
+        route: route === 'privacy' || route === 'terms' ? prev.route : route,
+        publicScreen: explicitPublicScreen ?? publicAuthScreen,
+      }));
+      setRoute(doc);
+      syncUrlForRoute(doc);
+    },
+    [publicAuthScreen, route, syncUrlForRoute]
+  );
+
+  const handleCloseLegalPage = useCallback(() => {
+    const returnRoute =
+      legalReturnTarget.route === 'privacy' || legalReturnTarget.route === 'terms'
+        ? 'dashboard'
+        : legalReturnTarget.route;
+    if (!isAuthenticated) {
+      setPublicAuthScreen(legalReturnTarget.publicScreen);
+      setRoute('dashboard');
+      syncUrlForRoute('dashboard');
+      return;
+    }
+    if (returnRoute === 'admin' && (!adminToken || !adminSession)) {
+      setRoute('dashboard');
+      syncUrlForRoute('dashboard');
+      return;
+    }
+    setRoute(returnRoute);
+    syncUrlForRoute(returnRoute);
+  }, [adminSession, adminToken, isAuthenticated, legalReturnTarget, syncUrlForRoute]);
+
   const handleNavigate = useCallback(
     (nextRoute: AppRoute, filter?: ProjectListFilter) => {
       if (filter) setProjectFilter(filter);
+      if (nextRoute === 'privacy' || nextRoute === 'terms') {
+        openLegalPage(nextRoute);
+        return;
+      }
       if (nextRoute === 'templates' && !templatesAvailableForUser) {
         setRoute('dashboard');
         syncUrlForRoute('dashboard');
@@ -395,7 +466,7 @@ export default function App() {
       setRoute(nextRoute);
       syncUrlForRoute(nextRoute);
     },
-    [adminToken, adminSession, syncUrlForRoute, templatesAvailableForUser]
+    [adminToken, adminSession, openLegalPage, syncUrlForRoute, templatesAvailableForUser]
   );
 
   const handleStartFromPrompt = useCallback(
@@ -531,6 +602,29 @@ export default function App() {
         }}
         onBackToApp={() => handleNavigate('dashboard')}
         onCatalogUpdated={refreshCatalog}
+        onPreviewLegal={(doc) => openLegalPage(doc)}
+      />
+    );
+  }
+
+  // Dedicated Full-Page Legal Documentation (/privacy & /terms)
+  if (route === 'privacy' || route === 'terms') {
+    return (
+      <LegalPage
+        docType={route}
+        legalDocuments={legalDocuments}
+        domainConfig={domainConfig}
+        isAuthenticated={isAuthenticated}
+        onSwitchDoc={(nextDoc) => {
+          setRoute(nextDoc);
+          syncUrlForRoute(nextDoc);
+        }}
+        onBack={handleCloseLegalPage}
+        onOpenAuth={(mode) => {
+          setPublicAuthScreen(mode);
+          setRoute('dashboard');
+          syncUrlForRoute('dashboard');
+        }}
       />
     );
   }
@@ -546,6 +640,7 @@ export default function App() {
           supportEmail={domainConfig.supportEmail}
           studioDomain={domainConfig.studioDomain}
           onBack={() => setPublicAuthScreen('landing')}
+          onOpenLegal={(doc) => openLegalPage(doc, publicAuthScreen)}
           onAuthenticated={handlePublicAuthenticated}
         />
       );
@@ -557,6 +652,7 @@ export default function App() {
         templatesCatalog={templatesCatalog}
         plansCatalog={plansCatalog}
         onOpenAuth={(mode) => setPublicAuthScreen(mode)}
+        onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         onStartWithPrompt={(prompt, mode) => {
           setPendingPrompt({ prompt, mode });
           setPendingLandingTemplate(null);

@@ -61,6 +61,12 @@ import {
 } from '../services/deployment/domainManagementService.ts';
 import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
 import { createGeminiClientWithKey } from '../services/ai/geminiClient.ts';
+import {
+  getRawLegalDocuments,
+  isValidLegalDocumentId,
+  resetAdminLegalDocument,
+  saveAdminLegalDocument,
+} from '../services/admin/legalDocumentsService.ts';
 
 export const adminRouter = Router();
 
@@ -2549,5 +2555,109 @@ adminRouter.post('/domains/check', async (req: AdminRequest, res) => {
     res.status(500).json({ error: 'Failed to inspect domain DNS and SSL status.' });
   }
 });
+
+/**
+ * GET /api/admin/legal
+ * Returns editable Privacy Policy and Terms of Service documents for Admin Panel.
+ */
+adminRouter.get('/legal', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const documents = await getRawLegalDocuments(actor.uid, actor.role);
+    res.json({ documents });
+  } catch (err) {
+    console.error('[Admin Legal Fetch Error]', err);
+    res.status(500).json({ error: 'Failed to load legal documents.' });
+  }
+});
+
+/**
+ * PUT /api/admin/legal/:id
+ * Admin / Super Admin updates Privacy Policy or Terms of Service live.
+ */
+adminRouter.put(
+  '/legal/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const docId = req.params.id;
+      if (!isValidLegalDocumentId(docId)) {
+        res.status(400).json({ error: 'Invalid legal document ID. Expected "privacy" or "terms".' });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const updated = await saveAdminLegalDocument({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        id: docId,
+        title: typeof body.title === 'string' ? body.title : '',
+        subtitle: typeof body.subtitle === 'string' ? body.subtitle : '',
+        lastUpdatedLabel:
+          typeof body.lastUpdatedLabel === 'string' ? body.lastUpdatedLabel : 'December 2026',
+        contentMarkdown: typeof body.contentMarkdown === 'string' ? body.contentMarkdown : '',
+      });
+
+      await recordAuditLog(
+        actor,
+        'LEGAL_DOCUMENT_UPDATED',
+        'legal_document',
+        docId,
+        {
+          title: updated.title,
+          lastUpdatedLabel: updated.lastUpdatedLabel,
+          contentLength: updated.contentMarkdown.length,
+        },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, document: updated });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save legal document.';
+      const isValidation =
+        msg.toLowerCase().includes('must be') || msg.toLowerCase().includes('required');
+      res.status(isValidation ? 400 : 500).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/legal/:id/reset
+ * Restores a legal document back to the default Selvix template.
+ */
+adminRouter.post(
+  '/legal/:id/reset',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const docId = req.params.id;
+      if (!isValidLegalDocumentId(docId)) {
+        res.status(400).json({ error: 'Invalid legal document ID.' });
+        return;
+      }
+      const restored = await resetAdminLegalDocument({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        id: docId,
+      });
+
+      await recordAuditLog(
+        actor,
+        'LEGAL_DOCUMENT_RESET',
+        'legal_document',
+        docId,
+        { title: restored.title },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, document: restored });
+    } catch (err) {
+      console.error('[Admin Legal Reset Error]', err);
+      res.status(500).json({ error: 'Failed to reset legal document.' });
+    }
+  }
+);
 
 

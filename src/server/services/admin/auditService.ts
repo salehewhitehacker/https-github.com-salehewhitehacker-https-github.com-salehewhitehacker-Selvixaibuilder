@@ -32,7 +32,8 @@ export async function recordAuditLog(
     | 'payment'
     | 'deploy_engine'
     | 'project'
-    | 'watermark',
+    | 'watermark'
+    | 'legal_document',
   targetId: string,
   details: Record<string, unknown>,
   ipAddress?: string | null

@@ -253,6 +253,8 @@ export type AppRoute =
   | 'settings'
   | 'help'
   | 'profile'
+  | 'privacy'
+  | 'terms'
   | 'admin-login'
   | 'admin';
 
@@ -769,6 +771,23 @@ export interface AdminDomainManagementDTO {
   dnsInstructions: DnsInstructionRecord[];
   appHostTarget: string;
   vpsHostTarget: string;
+}
+
+export type LegalDocumentId = 'privacy' | 'terms';
+
+export interface LegalDocumentDTO {
+  id: LegalDocumentId;
+  title: string;
+  subtitle: string;
+  lastUpdatedLabel: string;
+  contentMarkdown: string;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface LegalDocumentsBundleDTO {
+  privacy: LegalDocumentDTO;
+  terms: LegalDocumentDTO;
 }
 
 

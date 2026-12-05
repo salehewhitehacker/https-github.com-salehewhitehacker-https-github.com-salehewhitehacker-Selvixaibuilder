@@ -7,6 +7,7 @@ import {
   getPublicCatalog,
 } from '../services/admin/platformCatalogService.ts';
 import { createGeminiClientWithKey } from '../services/ai/geminiClient.ts';
+import { getPublicLegalDocuments } from '../services/admin/legalDocumentsService.ts';
 import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
 
 export const publicCatalogRouter = Router();
@@ -45,6 +46,19 @@ publicCatalogRouter.get('/domains', async (_req, res) => {
   } catch (err) {
     console.error('[Public Domains Error]', err);
     res.status(500).json({ error: 'Failed to load domain configuration.' });
+  }
+});
+
+publicCatalogRouter.get('/legal', async (_req, res) => {
+  try {
+    const [documents, domains] = await Promise.all([
+      getPublicLegalDocuments(),
+      getEffectiveDomainConfig(),
+    ]);
+    res.json({ documents, domains });
+  } catch (err) {
+    console.error('[Public Legal Error]', err);
+    res.status(500).json({ error: 'Failed to load legal documents.' });
   }
 });
 

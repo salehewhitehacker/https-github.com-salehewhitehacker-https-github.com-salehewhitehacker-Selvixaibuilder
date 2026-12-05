@@ -14,6 +14,7 @@ import {
   Cpu,
   CreditCard,
   Eye,
+  FileText,
   Gift,
   Globe,
   Image as ImageIcon,
@@ -26,6 +27,8 @@ import {
   Plus,
   RefreshCw,
   Rocket,
+  RotateCcw,
+  Scale,
   Search,
   Server,
   ShieldAlert,
@@ -59,6 +62,9 @@ import type {
   DomainHealthCheckDTO,
   GatewayCapabilityConfig,
   IntegrationConfigSummary,
+  LegalDocumentDTO,
+  LegalDocumentId,
+  LegalDocumentsBundleDTO,
   PaymentGatewayId,
   PaymentTransactionDTO,
   PlanConfigDTO,
@@ -70,12 +76,17 @@ import type {
 } from '../../shared/types/models.ts';
 import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
 import {
+  DEFAULT_LEGAL_DOCUMENTS,
+  interpolateLegalDocument,
+} from '../../shared/config/legalDefaults.ts';
+import {
   DEFAULT_GATEWAY_RULES,
   GATEWAY_METADATA,
   parseSupportedCountriesList,
 } from '../../shared/config/paymentConfig.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { SelvixWatermarkBadge } from '../components/SelvixWatermarkBadge.tsx';
+import { parseLegalMarkdown, renderInlineLegalText } from './LegalPage.tsx';
 import {
   applyAdminWatermarkBulk,
   changeAdminPassword,
@@ -91,6 +102,7 @@ import {
   fetchAdminDeployments,
   fetchAdminDomains,
   fetchAdminIntegrations,
+  fetchAdminLegalDocuments,
   fetchAdminMe,
   fetchAdminOverview,
   fetchAdminPlans,
@@ -101,6 +113,7 @@ import {
   fetchAdminUsers,
   logoutAdmin,
   moderateAdminDeployment,
+  resetAdminLegalDocument,
   restoreDefaultAdminTemplates,
   setupTwoFactor,
   testAdminAIConfig,
@@ -109,6 +122,7 @@ import {
   updateAdminAIConfig,
   updateAdminDomains,
   updateAdminIntegrations,
+  updateAdminLegalDocument,
   updateAdminPlan,
   updateAdminProjectWatermark,
   updateAdminReferralSettings,
@@ -137,6 +151,7 @@ type AdminTab =
   | 'api-vault'
   | 'ai'
   | 'integrations'
+  | 'legal'
   | 'security';
 
 interface AdminDashboardPageProps {
@@ -145,6 +160,7 @@ interface AdminDashboardPageProps {
   onUnauthorized: () => void;
   onBackToApp: () => void;
   onCatalogUpdated: () => void;
+  onPreviewLegal?: (doc: LegalDocumentId) => void;
 }
 
 const ROLE_LABELS: Record<PlatformRole, string> = {
@@ -200,6 +216,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onUnauthorized,
   onBackToApp,
   onCatalogUpdated,
+  onPreviewLegal,
 }) => {
   const defaultDomains = useMemo(() => getEnvDomainDefaults(), []);
   const [adminUser, setAdminUser] = useState<AdminSessionInfo>(initialUser);
@@ -420,6 +437,33 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [treasuryStatus, setTreasuryStatus] = useState<'All' | 'completed' | 'pending' | 'failed'>('All');
   const [treasurySearch, setTreasurySearch] = useState('');
 
+  // Privacy Policy & Terms of Service Editor state
+  const [legalDocs, setLegalDocs] = useState<LegalDocumentsBundleDTO>(DEFAULT_LEGAL_DOCUMENTS);
+  const [activeLegalDocId, setActiveLegalDocId] = useState<LegalDocumentId>('privacy');
+  const [legalForms, setLegalForms] = useState<
+    Record<
+      LegalDocumentId,
+      { title: string; subtitle: string; lastUpdatedLabel: string; contentMarkdown: string }
+    >
+  >({
+    privacy: {
+      title: DEFAULT_LEGAL_DOCUMENTS.privacy.title,
+      subtitle: DEFAULT_LEGAL_DOCUMENTS.privacy.subtitle,
+      lastUpdatedLabel: DEFAULT_LEGAL_DOCUMENTS.privacy.lastUpdatedLabel,
+      contentMarkdown: DEFAULT_LEGAL_DOCUMENTS.privacy.contentMarkdown,
+    },
+    terms: {
+      title: DEFAULT_LEGAL_DOCUMENTS.terms.title,
+      subtitle: DEFAULT_LEGAL_DOCUMENTS.terms.subtitle,
+      lastUpdatedLabel: DEFAULT_LEGAL_DOCUMENTS.terms.lastUpdatedLabel,
+      contentMarkdown: DEFAULT_LEGAL_DOCUMENTS.terms.contentMarkdown,
+    },
+  });
+  const [savingLegalDoc, setSavingLegalDoc] = useState(false);
+  const [resettingLegalDoc, setResettingLegalDoc] = useState(false);
+  const [confirmResetLegal, setConfirmResetLegal] = useState(false);
+  const [legalShowLivePreview, setLegalShowLivePreview] = useState(true);
+
   const notify = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
     if (type === 'ok') {
@@ -435,22 +479,37 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       const meRes = await fetchAdminMe(token);
       setAdminUser(meRes.user);
 
-      const [ov, usr, tpls, plns, aiCfg, logs, admAnalytics, refData, deps, prjs, intCfg, domCfg, txs] =
-        await Promise.all([
-          fetchAdminOverview(token),
-          fetchAdminUsers(token),
-          fetchAdminTemplates(token),
-          fetchAdminPlans(token),
-          fetchAdminAIConfig(token),
-          fetchAdminAuditLogs(token),
-          fetchAdminAnalytics(token, analyticsRange),
-          fetchAdminReferrals(token),
-          fetchAdminDeployments(token).catch(() => [] as AdminDeploymentRecord[]),
-          fetchAdminProjects(token).catch(() => [] as AdminProjectRecord[]),
-          fetchAdminIntegrations(token).catch(() => null),
-          fetchAdminDomains(token).catch(() => null),
-          fetchAdminTransactions(token).catch(() => [] as PaymentTransactionDTO[]),
-        ]);
+      const [
+        ov,
+        usr,
+        tpls,
+        plns,
+        aiCfg,
+        logs,
+        admAnalytics,
+        refData,
+        deps,
+        prjs,
+        intCfg,
+        domCfg,
+        txs,
+        legalBundle,
+      ] = await Promise.all([
+        fetchAdminOverview(token),
+        fetchAdminUsers(token),
+        fetchAdminTemplates(token),
+        fetchAdminPlans(token),
+        fetchAdminAIConfig(token),
+        fetchAdminAuditLogs(token),
+        fetchAdminAnalytics(token, analyticsRange),
+        fetchAdminReferrals(token),
+        fetchAdminDeployments(token).catch(() => [] as AdminDeploymentRecord[]),
+        fetchAdminProjects(token).catch(() => [] as AdminProjectRecord[]),
+        fetchAdminIntegrations(token).catch(() => null),
+        fetchAdminDomains(token).catch(() => null),
+        fetchAdminTransactions(token).catch(() => [] as PaymentTransactionDTO[]),
+        fetchAdminLegalDocuments(token).catch(() => DEFAULT_LEGAL_DOCUMENTS),
+      ]);
 
       setOverview(ov);
       setUsersList(usr);
@@ -530,6 +589,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         }));
       }
       setTransactionsList(txs);
+      if (legalBundle) {
+        setLegalDocs(legalBundle);
+        setLegalForms({
+          privacy: {
+            title: legalBundle.privacy.title,
+            subtitle: legalBundle.privacy.subtitle,
+            lastUpdatedLabel: legalBundle.privacy.lastUpdatedLabel,
+            contentMarkdown: legalBundle.privacy.contentMarkdown,
+          },
+          terms: {
+            title: legalBundle.terms.title,
+            subtitle: legalBundle.terms.subtitle,
+            lastUpdatedLabel: legalBundle.terms.lastUpdatedLabel,
+            contentMarkdown: legalBundle.terms.contentMarkdown,
+          },
+        });
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Session expired.';
       if (msg.toLowerCase().includes('unauthorized') || msg.toLowerCase().includes('forbidden')) {
@@ -1220,6 +1296,69 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const handleSaveLegalDoc = async () => {
+    const form = legalForms[activeLegalDocId];
+    if (!form.title.trim() || !form.contentMarkdown.trim()) {
+      notify('err', 'Title and document content cannot be empty.');
+      return;
+    }
+    setSavingLegalDoc(true);
+    try {
+      const saved: LegalDocumentDTO = await updateAdminLegalDocument(token, activeLegalDocId, {
+        title: form.title.trim(),
+        subtitle: form.subtitle.trim(),
+        lastUpdatedLabel: form.lastUpdatedLabel.trim() || 'December 2026',
+        contentMarkdown: form.contentMarkdown,
+      });
+      setLegalDocs((prev) => ({ ...prev, [activeLegalDocId]: saved }));
+      setLegalForms((prev) => ({
+        ...prev,
+        [activeLegalDocId]: {
+          title: saved.title,
+          subtitle: saved.subtitle,
+          lastUpdatedLabel: saved.lastUpdatedLabel,
+          contentMarkdown: saved.contentMarkdown,
+        },
+      }));
+      onCatalogUpdated();
+      notify(
+        'ok',
+        `${activeLegalDocId === 'privacy' ? 'Privacy Policy' : 'Terms of Service'} saved and published live.`
+      );
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to save legal document.');
+    } finally {
+      setSavingLegalDoc(false);
+    }
+  };
+
+  const handleResetLegalDoc = async () => {
+    setResettingLegalDoc(true);
+    try {
+      const restored = await resetAdminLegalDocument(token, activeLegalDocId);
+      setLegalDocs((prev) => ({ ...prev, [activeLegalDocId]: restored }));
+      setLegalForms((prev) => ({
+        ...prev,
+        [activeLegalDocId]: {
+          title: restored.title,
+          subtitle: restored.subtitle,
+          lastUpdatedLabel: restored.lastUpdatedLabel,
+          contentMarkdown: restored.contentMarkdown,
+        },
+      }));
+      setConfirmResetLegal(false);
+      onCatalogUpdated();
+      notify(
+        'ok',
+        `${activeLegalDocId === 'privacy' ? 'Privacy Policy' : 'Terms of Service'} restored to default template.`
+      );
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to reset legal document.');
+    } finally {
+      setResettingLegalDoc(false);
+    }
+  };
+
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
@@ -1234,6 +1373,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'api-vault', label: 'All APIs & Vault', icon: KeyRound },
     { id: 'ai', label: 'Multi-Agent AI & Keys', icon: Cpu },
     { id: 'integrations', label: 'Gateways & Cloud', icon: Plug },
+    { id: 'legal', label: 'Privacy & Terms', icon: Scale },
     { id: 'security', label: 'Security & Audit Logs', icon: ShieldCheck },
   ];
 
@@ -5931,6 +6071,357 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* LEGAL & POLICIES EDITOR TAB */}
+              {activeTab === 'legal' && (() => {
+                const activeForm = legalForms[activeLegalDocId];
+                const savedMeta = legalDocs[activeLegalDocId];
+                const previewDoc = interpolateLegalDocument(
+                  {
+                    id: activeLegalDocId,
+                    title: activeForm.title,
+                    subtitle: activeForm.subtitle,
+                    lastUpdatedLabel: activeForm.lastUpdatedLabel,
+                    contentMarkdown: activeForm.contentMarkdown,
+                    updatedBy: savedMeta.updatedBy,
+                    updatedAt: savedMeta.updatedAt,
+                  },
+                  {
+                    studioDomain: activeStudioDomain,
+                    publishDomain: activePublishDomain,
+                    supportEmail:
+                      domainMgmt?.config.supportEmail ||
+                      intForm.supportEmail ||
+                      defaultDomains.supportEmail,
+                  }
+                );
+                const previewSections = parseLegalMarkdown(previewDoc.contentMarkdown);
+
+                return (
+                  <div className="max-w-7xl space-y-6">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div>
+                        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                          Privacy Policy &amp; Terms of Service Editor
+                        </h1>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Edit full legal documentation shown on /privacy and /terms across landing, signup, and workspace help pages.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setLegalShowLivePreview((v) => !v)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{legalShowLivePreview ? 'Hide Live Preview' : 'Show Live Preview'}</span>
+                        </button>
+
+                        {onPreviewLegal && (
+                          <button
+                            type="button"
+                            onClick={() => onPreviewLegal(activeLegalDocId)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#0B57D0]/30 bg-[#0B57D0]/10 text-[#0B57D0] dark:text-[#60A5FA] text-xs font-semibold hover:bg-[#0B57D0]/15"
+                          >
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                            <span>Open Full Page</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Document Switcher & Metadata */}
+                    <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-4">
+                      <div className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#060B16] border border-slate-200/80 dark:border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveLegalDocId('privacy');
+                            setConfirmResetLegal(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                            activeLegalDocId === 'privacy'
+                              ? 'bg-[#0B57D0] text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                          }`}
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Privacy Policy (/privacy)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveLegalDocId('terms');
+                            setConfirmResetLegal(false);
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                            activeLegalDocId === 'terms'
+                              ? 'bg-[#0B57D0] text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                          }`}
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          <span>Terms of Service (/terms)</span>
+                        </button>
+                      </div>
+
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Last saved by <span className="font-semibold text-slate-700 dark:text-slate-200">{savedMeta.updatedBy}</span>
+                        {savedMeta.updatedAt
+                          ? ` · ${new Date(savedMeta.updatedAt).toLocaleString()}`
+                          : ' · Default template'}
+                      </div>
+                    </div>
+
+                    {/* Editor & Live Preview Grid */}
+                    <div
+                      className={`grid gap-6 ${
+                        legalShowLivePreview ? 'lg:grid-cols-12' : 'grid-cols-1'
+                      }`}
+                    >
+                      <div
+                        className={`${
+                          legalShowLivePreview ? 'lg:col-span-6' : ''
+                        } rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-4`}
+                      >
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Document Title
+                            </label>
+                            <input
+                              type="text"
+                              value={activeForm.title}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setLegalForms((prev) => ({
+                                  ...prev,
+                                  [activeLegalDocId]: {
+                                    ...prev[activeLegalDocId],
+                                    title: e.target.value,
+                                  },
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Effective / Last Updated Label
+                            </label>
+                            <input
+                              type="text"
+                              value={activeForm.lastUpdatedLabel}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setLegalForms((prev) => ({
+                                  ...prev,
+                                  [activeLegalDocId]: {
+                                    ...prev[activeLegalDocId],
+                                    lastUpdatedLabel: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="e.g. December 2026"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Introductory Subtitle
+                          </label>
+                          <input
+                            type="text"
+                            value={activeForm.subtitle}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setLegalForms((prev) => ({
+                                ...prev,
+                                [activeLegalDocId]: {
+                                  ...prev[activeLegalDocId],
+                                  subtitle: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Full Document Content (Markdown Sections)
+                            </label>
+                            <span className="text-[11px] font-mono text-slate-400">
+                              {activeForm.contentMarkdown.length.toLocaleString()} chars
+                            </span>
+                          </div>
+                          <textarea
+                            rows={20}
+                            value={activeForm.contentMarkdown}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setLegalForms((prev) => ({
+                                ...prev,
+                                [activeLegalDocId]: {
+                                  ...prev[activeLegalDocId],
+                                  contentMarkdown: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full px-3.5 py-3 text-xs font-mono leading-relaxed rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0B57D0]/30"
+                          />
+                          <div className="rounded-xl bg-slate-50 dark:bg-[#060B16] border border-slate-200/80 dark:border-white/10 p-3 text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
+                            <div>
+                              Formatting: <code className="font-mono text-slate-700 dark:text-slate-200">## Heading</code>,{' '}
+                              <code className="font-mono text-slate-700 dark:text-slate-200">### Subheading</code>,{' '}
+                              <code className="font-mono text-slate-700 dark:text-slate-200">- Bullet</code>,{' '}
+                              <code className="font-mono text-slate-700 dark:text-slate-200">**Bold**</code>
+                            </div>
+                            <div>
+                              Dynamic tokens:{' '}
+                              <code className="font-mono text-[#0B57D0] dark:text-[#60A5FA]">{'{{STUDIO_DOMAIN}}'}</code>,{' '}
+                              <code className="font-mono text-[#0B57D0] dark:text-[#60A5FA]">{'{{PUBLISH_DOMAIN}}'}</code>,{' '}
+                              <code className="font-mono text-[#0B57D0] dark:text-[#60A5FA]">{'{{SUPPORT_EMAIL}}'}</code>
+                            </div>
+                          </div>
+                        </div>
+
+                        {canEditCatalog ? (
+                          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-white/10">
+                            <div className="flex items-center gap-2">
+                              {!confirmResetLegal ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmResetLegal(true)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>Reset to Default</span>
+                                </button>
+                              ) : (
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={resettingLegalDoc}
+                                    onClick={handleResetLegalDoc}
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold disabled:opacity-60"
+                                  >
+                                    {resettingLegalDoc ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>Confirm Reset</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmResetLegal(false)}
+                                    className="px-2.5 py-2 rounded-xl text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={savingLegalDoc}
+                              onClick={handleSaveLegalDoc}
+                              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-60 transition-colors"
+                            >
+                              {savingLegalDoc ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>Save &amp; Publish {activeLegalDocId === 'privacy' ? 'Privacy Policy' : 'Terms'}</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="text-xs text-amber-600 dark:text-amber-400">
+                            Read-only access: Super Admin or Admin role is required to publish legal policy edits.
+                          </div>
+                        )}
+                      </div>
+
+                      {legalShowLivePreview && (
+                        <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-white/10 bg-[#FAF9F6] dark:bg-[#070B14] p-5 sm:p-6 max-h-[760px] overflow-y-auto space-y-5">
+                          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-white/10">
+                            <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                              <FileText className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
+                              <span>Live Full-Page Preview</span>
+                            </div>
+                            <span className="text-[11px] font-mono text-slate-400">
+                              /{activeLegalDocId}
+                            </span>
+                          </div>
+
+                          <div className="space-y-2">
+                            <h2 className="font-display text-2xl font-bold text-slate-950 dark:text-white">
+                              {previewDoc.title}
+                            </h2>
+                            {previewDoc.subtitle && (
+                              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                                {previewDoc.subtitle}
+                              </p>
+                            )}
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Last updated: <strong className="text-slate-700 dark:text-slate-200">{previewDoc.lastUpdatedLabel}</strong>
+                            </div>
+                          </div>
+
+                          <div className="space-y-6 pt-2">
+                            {previewSections.map((sec) => (
+                              <div
+                                key={sec.id}
+                                className="space-y-2.5 pb-5 border-b border-slate-200/70 dark:border-white/10 last:border-b-0 last:pb-0"
+                              >
+                                <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
+                                  {sec.heading}
+                                </h3>
+                                <div className="space-y-2.5 text-xs sm:text-[13px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                                  {sec.blocks.map((block, bIdx) => {
+                                    if (block.type === 'subheading') {
+                                      return (
+                                        <div
+                                          key={bIdx}
+                                          className="font-semibold text-slate-900 dark:text-white pt-1"
+                                        >
+                                          {block.text}
+                                        </div>
+                                      );
+                                    }
+                                    if (block.type === 'list') {
+                                      return (
+                                        <ul key={bIdx} className="space-y-1.5 pl-1">
+                                          {block.items.map((item, iIdx) => (
+                                            <li key={iIdx} className="flex items-start gap-2.5">
+                                              <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#0B57D0] dark:bg-[#60A5FA] shrink-0" />
+                                              <span>{renderInlineLegalText(item)}</span>
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      );
+                                    }
+                                    return <p key={bIdx}>{renderInlineLegalText(block.text)}</p>;
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </>
           )}
         </main>

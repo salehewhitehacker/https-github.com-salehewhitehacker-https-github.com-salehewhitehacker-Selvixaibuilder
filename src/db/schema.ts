@@ -667,6 +667,32 @@ export const referrals = pgTable(
   ]
 );
 
+export const legalDocuments = pgTable(
+  'legal_documents',
+  {
+    id: text('id').primaryKey(), // 'privacy' | 'terms'
+    title: text('title').notNull(),
+    subtitle: text('subtitle').notNull().default(''),
+    lastUpdatedLabel: text('last_updated_label').notNull().default('December 2026'),
+    contentMarkdown: text('content_markdown').notNull(),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('legal_documents_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap'])`,
+    }),
+    pgPolicy('legal_documents_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
 export const usersRelations = relations(users, ({ one }) => ({
   roleRecord: one(userRoles, {
     fields: [users.id],

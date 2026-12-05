@@ -18,6 +18,7 @@ import type {
   DomainConfigDTO,
   GatewayCapabilityConfig,
   IntegrationConfigSummary,
+  LegalDocumentsBundleDTO,
   PaymentGatewayId,
   PlanConfigDTO,
   PlatformTemplateSummary,
@@ -26,6 +27,7 @@ import type {
   WatermarkOverride,
 } from '../../../shared/types/models.ts';
 import { decryptSecret, maskApiKey } from './cryptoSecurity.ts';
+import { getPublicLegalDocuments } from './legalDocumentsService.ts';
 import { getEffectiveDomainConfig } from '../deployment/domainManagementService.ts';
 import {
   getAdminHostingSummary,
@@ -476,10 +478,14 @@ export async function getPublicCatalog(ownerUid?: string): Promise<{
   templatesEnabledForUser: boolean;
   plans: PlanConfigDTO[];
   domains: DomainConfigDTO;
+  legalDocuments: LegalDocumentsBundleDTO;
 }> {
   await ensurePlatformCatalogSeeded();
   const starterById = new Map(STARTER_TEMPLATES.map((t) => [t.id, t]));
-  const domains = await getEffectiveDomainConfig();
+  const [domains, legalDocs] = await Promise.all([
+    getEffectiveDomainConfig(),
+    getPublicLegalDocuments(),
+  ]);
   return withRlsContext(ownerUid || 'public', ownerUid ? 'system_auth' : 'public', async (tx) => {
     const [tplRows, planRows, userRows] = await Promise.all([
       tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name)),
@@ -545,7 +551,7 @@ export async function getPublicCatalog(ownerUid?: string): Promise<{
         return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
       });
 
-    return { templates, templatesEnabledForUser, plans, domains };
+    return { templates, templatesEnabledForUser, plans, domains, legalDocuments: legalDocs };
   });
 }
 
