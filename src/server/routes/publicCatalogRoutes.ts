@@ -64,7 +64,7 @@ publicCatalogRouter.post('/translate', translateRateLimiter, async (req, res) =>
         rawTexts
           .filter((t): t is string => typeof t === 'string')
           .map((t) => t.trim())
-          .filter((t) => t.length >= 2 && t.length <= 300)
+          .filter((t) => t.length >= 2 && t.length <= 650)
       )
     ).slice(0, 50);
 

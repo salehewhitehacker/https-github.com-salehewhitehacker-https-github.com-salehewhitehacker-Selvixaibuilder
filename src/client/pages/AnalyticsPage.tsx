@@ -47,6 +47,8 @@ import type {
 } from '../../shared/types/models.ts';
 import { fetchWorkspaceAnalytics } from '../services/platformApi.ts';
 import { trackPageView } from '../services/analyticsTracker.ts';
+import { LanguageSelector } from '../components/LanguageSelector.tsx';
+import { useLanguage } from '../i18n/LanguageContext.tsx';
 
 interface AnalyticsPageProps {
   userProfile: UserProfile;
@@ -162,13 +164,13 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   onOpenMobileMenu,
   onOpenInvite,
 }) => {
+  const { t } = useLanguage();
   const [range, setRange] = useState<AnalyticsDateRange>('30d');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
   const [chartCadence, setChartCadence] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [searchQuery, setSearchQuery] = useState('');
-  const [lang, setLang] = useState<'EN' | 'SW'>('EN');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const [liveData, setLiveData] = useState<AnalyticsOverviewDTO | null>(null);
@@ -240,45 +242,9 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const totalSourceVisitors = effectiveData.sources.reduce((s, x) => s + x.visitors, 0);
   const desktopPct = effectiveData.devices.find((d) => d.name === 'Desktop')?.percentage ?? 0;
 
-  const copy = useMemo(
-    () =>
-      lang === 'SW'
-        ? {
-            welcome: `Karibu tena, ${firstName}!`,
-            subtitle: 'Hivi ndivyo mfumo na miradi yako inavyofanya kazi leo.',
-            totalVisits: 'Jumla ya Matembezi',
-            uniqueVisitors: 'Wageni Wapya',
-            pageViews: 'Mitazamo ya Kurasa',
-            avgDuration: 'Muda wa Wastani',
-            bounceRate: 'Kiwango cha Kuondoka',
-            trafficOverview: 'Mwenendo wa Matembezi',
-            trafficSources: 'Vyanzo vya Trafiki',
-            topPages: 'Kurasa Bora',
-            devices: 'Vifaa',
-            countries: 'Nchi',
-            liveVisitors: 'Wageni Waliopo Sasa',
-          }
-        : {
-            welcome: `Welcome back, ${firstName}!`,
-            subtitle: "Here's how your platform is performing today.",
-            totalVisits: 'Total Visits',
-            uniqueVisitors: 'Unique Visitors',
-            pageViews: 'Page Views',
-            avgDuration: 'Avg. Duration',
-            bounceRate: 'Bounce Rate',
-            trafficOverview: 'Traffic Overview',
-            trafficSources: 'Traffic Sources',
-            topPages: 'Top Pages',
-            devices: 'Devices',
-            countries: 'Countries',
-            liveVisitors: 'Live Visitors',
-          },
-    [lang, firstName]
-  );
-
   const kpiCards = [
     {
-      label: copy.totalVisits,
+      label: 'Total Visits',
       value: effectiveData.totalVisits.toLocaleString(),
       delta: effectiveData.deltas.visitsPct,
       icon: Users,
@@ -287,7 +253,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       spark: KPI_SPARKS[0],
     },
     {
-      label: copy.uniqueVisitors,
+      label: 'Unique Visitors',
       value: effectiveData.uniqueVisitors.toLocaleString(),
       delta: effectiveData.deltas.uniquePct,
       icon: UserCheck,
@@ -296,7 +262,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       spark: KPI_SPARKS[1],
     },
     {
-      label: copy.pageViews,
+      label: 'Page Views',
       value: effectiveData.pageViews.toLocaleString(),
       delta: effectiveData.deltas.pageViewsPct,
       icon: Eye,
@@ -305,7 +271,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       spark: KPI_SPARKS[2],
     },
     {
-      label: copy.avgDuration,
+      label: 'Avg. Duration',
       value: formatDuration(effectiveData.avgDurationSec),
       delta: effectiveData.deltas.durationPct,
       icon: Clock,
@@ -314,7 +280,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       spark: KPI_SPARKS[3],
     },
     {
-      label: copy.bounceRate,
+      label: 'Bounce Rate',
       value: `${effectiveData.bounceRatePct}%`,
       delta: effectiveData.deltas.bouncePct,
       icon: MousePointerClick,
@@ -385,16 +351,8 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             </select>
           </div>
 
-          {/* Language Selector */}
-          <button
-            type="button"
-            onClick={() => setLang((l) => (l === 'EN' ? 'SW' : 'EN'))}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#155EEF]"
-            title="Switch language"
-          >
-            <Globe className="w-3.5 h-3.5 text-[#155EEF]" />
-            <span>{lang}</span>
-          </button>
+          {/* Global 77-Language Selector */}
+          <LanguageSelector variant="compact" />
 
           {/* Notifications Popover */}
           <div className="relative">
@@ -462,11 +420,11 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-gradient-to-r from-white via-[#F4F8FF] to-[#E6F0FF] dark:from-[#0B1221] dark:via-[#0E182D] dark:to-[#0A1429] p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
               <div className="space-y-3 min-w-0">
                 <div>
-                  <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-slate-900 dark:text-white">
-                    {copy.welcome}
+                  <h1 data-no-translate="true" className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-slate-900 dark:text-white">
+                    {t('Welcome back')}, {firstName}!
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
-                    {copy.subtitle}
+                    Here&apos;s how your platform is performing today.
                   </p>
                 </div>
 
@@ -706,7 +664,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                   <div className="flex items-center gap-2">
                     <Activity className="w-4 h-4 text-[#155EEF]" />
                     <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                      {copy.trafficOverview}
+                      Traffic Overview
                     </h2>
                   </div>
 
@@ -769,7 +727,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                   <div className="flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-[#155EEF]" />
                     <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                      {copy.trafficSources}
+                      Traffic Sources
                     </h2>
                   </div>
                   <span className="text-[11px] font-mono text-slate-400 tabular-nums">
@@ -835,7 +793,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <FolderKanban className="w-4 h-4 text-[#FF9500]" />
-                    <h3 className="font-display text-sm font-bold">{copy.topPages}</h3>
+                    <h3 className="font-display text-sm font-bold">Top Pages</h3>
                   </div>
                   <span className="text-[11px] font-semibold text-[#155EEF]">Views %</span>
                 </div>
@@ -873,7 +831,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Laptop className="w-4 h-4 text-[#155EEF]" />
-                    <h3 className="font-display text-sm font-bold">{copy.devices}</h3>
+                    <h3 className="font-display text-sm font-bold">Devices</h3>
                   </div>
                   <span className="text-[11px] text-slate-400">Share</span>
                 </div>
@@ -923,7 +881,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Globe className="w-4 h-4 text-[#155EEF]" />
-                    <h3 className="font-display text-sm font-bold">{copy.countries}</h3>
+                    <h3 className="font-display text-sm font-bold">Countries</h3>
                   </div>
                   <span className="text-[11px] text-slate-400">Traffic %</span>
                 </div>
@@ -1017,7 +975,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <h3 className="font-display text-sm font-bold">{copy.liveVisitors}</h3>
+                  <h3 className="font-display text-sm font-bold">Live Visitors</h3>
                 </div>
                 <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                   Online Now

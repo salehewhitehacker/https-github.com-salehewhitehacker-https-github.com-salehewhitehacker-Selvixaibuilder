@@ -1,7 +1,7 @@
 export type PhraseDict = Record<string, string>;
 
 /**
- * Full-site Swahili (Kiswahili) dictionary + major global/regional dictionaries
+ * Complete Swahili (Kiswahili) full-site dictionary + major global/regional dictionaries
  * + Core navigation, hero, auth, sidebar, footer & action translations for all 77 languages.
  */
 const SW_DICTIONARY: PhraseDict = {
@@ -14,6 +14,7 @@ const SW_DICTIONARY: PhraseDict = {
   'Log in': 'Ingia',
   'Get started': 'Anza sasa',
   'Open menu': 'Fungua menyu',
+  'Open navigation menu': 'Fungua menyu ya urambazaji',
   'Close menu': 'Funga menyu',
   'Navigation menu': 'Menyu ya urambazaji',
   'Resources': 'Rasilimali',
@@ -35,11 +36,20 @@ const SW_DICTIONARY: PhraseDict = {
   'Try an example prompt': 'Jaribu mfano huu',
   'Build': 'Jenga',
   'Plan': 'Panga',
+  'Start building with prompt': 'Anza kujenga kwa maelezo haya',
   'Explore what Selvix can build': 'Gundua kile Selvix inaweza kujenga',
   'A landing page for my logistics startup...': 'Ukurasa wa mwanzo kwa kampuni yangu ya usafirishaji...',
   'An online store with M-Pesa and USD checkout...': 'Duka la mtandaoni lenye malipo ya M-Pesa na USD...',
   'A clinic management portal with appointments...': 'Mfumo wa usimamizi wa kliniki na miadi ya wagonjwa...',
   'A fintech dashboard tracking multi-currency payouts...': 'Dashibodi ya fedha inayofuatilia malipo ya sarafu nyingi...',
+  'Build an online store with product catalog, cart, and M-Pesa checkout':
+    'Jenga duka la mtandaoni lenye orodha ya bidhaa, kikapu, na malipo ya M-Pesa',
+  'Create a SaaS analytics dashboard with revenue charts and team roles':
+    'Tengeneza dashibodi ya takwimu za SaaS yenye chati za mapato na majukumu ya timu',
+  'Build a modern school portal with student fees and attendance tracking':
+    'Jenga mfumo wa kisasa wa shule wenye ada za wanafunzi na mahudhurio',
+  'Design an agency portfolio site with case studies and booking form':
+    'Tengeneza tovuti ya shirika yenye miradi ya mfano na fomu ya miadi',
 
   // Solutions Showcase
   'One platform.': 'Jukwaa moja.',
@@ -57,6 +67,7 @@ const SW_DICTIONARY: PhraseDict = {
   'Obsidian Dark': 'Giza la Obsidian',
   'Crisp Light': 'Mwanga Safi',
   'Tap switch to preview': 'Gusa swichi kuona hakikisho',
+  'Toggle demo card theme': 'Badilisha mwonekano wa kadi ya mfano',
   'Automatic WCAG contrast pairing built in.': 'Mpangilio wa rangi unaoonekana vizuri umewekwa moja kwa moja.',
   'Use template': 'Tumia kiolezo',
 
@@ -66,6 +77,8 @@ const SW_DICTIONARY: PhraseDict = {
   'Accept M-Pesa, Mixx by Yas, Airtel Money, Stripe, and PayPal with multi-currency pricing across East Africa and global markets.':
     'Pokea M-Pesa, Mixx by Yas, Airtel Money, Stripe, na PayPal kwa sarafu nyingi Afrika Mashariki na masoko ya kimataifa.',
   'Native hosting & custom domains': 'Hosting asili na vikoa maalum',
+  'Selvix handles preview deployments, domain routing, SSL checks, and full Vite + React ZIP exports. Your code always stays yours.':
+    'Selvix inasimamia machapisho ya hakikisho, uelekezaji wa vikoa, uhakiki wa SSL, na upakuaji wa Vite + React ZIP. Msimbo wako unabaki kuwa wako.',
   'Safe and secure, as standard': 'Salama na yenye ulinzi wa hali ya juu',
   'Built on PostgreSQL Row-Level Security, encrypted server-side secrets, strict domain verification, and immutable audit trails.':
     'Imejengwa juu ya usalama wa PostgreSQL RLS, siri zilizosimbwa seva, uhakiki mkali wa vikoa, na kumbukumbu salama.',
@@ -94,19 +107,69 @@ const SW_DICTIONARY: PhraseDict = {
   'Production Outcome': 'Matokeo Halisi',
   'How product teams ship client demos and payment portals 4x faster with Selvix AI Studio':
     'Jinsi timu za bidhaa zinavyozindua tovuti na mifumo ya malipo kwa kasi mara 4 zaidi na Selvix AI Studio',
+  'less time from brief to demo': 'muda mfupi zaidi kutoka wazo hadi hakikisho',
+  'interactive apps built per week': 'programu shirikishi zinazojengwa kila wiki',
+  'average first working build': 'wastani wa toleo la kwanza linalofanya kazi',
+  'Instead of wiring boilerplate layouts and payment forms from scratch before every client pitch, the team describes the workflow in Selvix AI Studio, iterates live with Click-to-Edit, and exports or publishes straight from the dashboard.':
+    'Badala ya kuunda miundo ya msingi na fomu za malipo kutoka mwanzo kila mara, timu hueleza mfumo katika Selvix AI Studio, hurekebisha moja kwa moja kwa Click-to-Edit, na kuchapisha au kupakua moja kwa moja kutoka dashibodi.',
+  'Replaced three disconnected SaaS subscriptions with a unified inventory and mobile money portal built in Selvix AI Studio.':
+    'Walibadilisha mifumo mitatu tofauti kwa mfumo mmoja wa hesabu za bidhaa na malipo ya simu uliojengwa katika Selvix AI Studio.',
+  'Manual WhatsApp orders and spreadsheet stock tracking across 4 branches.':
+    'Oda za mikono kupitia WhatsApp na ufuatiliaji wa bidhaa kwenye majedwali katika matawi 4.',
+  'Launched a custom React storefront + admin ledger in under 48 hours, saving $640/month.':
+    'Walizindua duka la React na daftari la usimamizi chini ya saa 48, wakiokoa $640 kwa mwezi.',
+  'Built internal client onboarding portals and live deployment previews for 14 regional SMEs.':
+    'Walijenga mifumo ya usajili wa wateja na hakikisho mubashara kwa biashara 14 za kikanda.',
+  'Waiting 3 weeks per client for custom landing pages and payment forms.':
+    'Kusubiri wiki 3 kwa kila mteja kutengenezewa kurasa za mwanzo na fomu za malipo.',
+  'Ships 3–4 tailored client prototypes every week with clean ZIP & custom domain handoff.':
+    'Wanazindua mifano 3–4 ya wateja kila wiki pamoja na ZIP safi na vikoa maalum.',
+  'Digitized patient check-in, doctor schedules, and billing summaries without hiring an external agency.':
+    'Waligeuza usajili wa wagonjwa, ratiba za madaktari, na bili kuwa za kidijitali bila kuajiri wakala wa nje.',
+  'Paper intake registers and delayed end-of-day reconciliation.':
+    'Daftari za karatasi za wagonjwa na kuchelewa kufunga mahesabu ya siku.',
+  'Cut patient check-in time by 58% across 2 outpatient clinics.':
+    'Walipunguza muda wa kusajili wagonjwa kwa 58% katika kliniki 2 za wagonjwa wa nje.',
   'For building and beyond': 'Kwa kujenga na zaidi',
   'Connect databases, payment rails, AI models, and custom domains inside one cohesive workspace.':
     'Unganisha hifadhidata, mifumo ya malipo, mifano ya AI, na vikoa maalum ndani ya sehemu moja ya kazi.',
   'Your entire app stack, connected': 'Mfumo wako wote wa programu, umeunganishwa',
   'Deploy to preview routes immediately and bind your own domain whenever you launch.':
     'Chapisha kwenye hakikisho mara moja na uunganishe kikoa chako utakapokuwa tayari kuzindua.',
+  'Multi-Agent': 'Mawakala Wengi',
+  'Frontend': 'Kiolesura cha Mbele',
+  'Global Cards': 'Kadi za Kimataifa',
+  'Version Control': 'Udhibiti wa Matoleo',
+  'Email Delivery': 'Utumaji Barua pepe',
+  'Native Deploy': 'Uchapishaji Asili',
+  'DNS & TLS': 'DNS na TLS',
 
-  // Pricing Preview & Bottom CTA & Footer
+  // Landing Pricing Cards & Bottom CTA & Footer & Modals
   'Flexible plans from TZS 2,000 to Enterprise': 'Vifurushi nafuu kuanzia TZS 2,000 hadi Biashara Kubwa',
   'Start free or top up locally with M-Pesa, Mixx by Yas, Airtel Money, Stripe, and PayPal.':
     'Anza bure au ongeza salio kwa M-Pesa, Mixx by Yas, Airtel Money, Stripe, na PayPal.',
   'Popular': 'Maarufu',
   '/ month': '/ mwezi',
+  'Free': 'Bure',
+  'Pay-As-You-Go': 'Lipa Unavyotumia',
+  'Pro': 'Pro',
+  'Business': 'Biashara',
+  'White-Label': 'White-Label',
+  'Enterprise': 'Biashara Kubwa',
+  'Explore AI building & preview live sites': 'Gundua ujenzi wa AI na uhakiki tovuti mubashara',
+  'Editable starter templates & Monaco editor': 'Violezo vya kuanzia vinavyohaririwa na kihariri cha msimbo',
+  'Full Vite + React ZIP export': 'Upakuaji kamili wa Vite + React ZIP',
+  'Start fast with M-Pesa, Mixx by Yas, or Airtel Money': 'Anza haraka kupitia M-Pesa, Mixx by Yas, au Airtel Money',
+  'Instant +25 AI credits from TZS 2,000': 'Salio +25 la AI papo hapo kuanzia TZS 2,000',
+  'M-Pesa, Mixx by Yas, Airtel Money & HaloPesa': 'M-Pesa, Mixx by Yas, Airtel Money na HaloPesa',
+  'Free Auto-Fix & One-Click Undo rollback': 'Urekebishaji bure wa hitilafu na kurudisha mabadiliko kwa kubofya 1',
+  'For builders shipping production web apps': 'Kwa wajenzi wanaozindua programu halisi za wavuti',
+  'Removes Selvix badge on published apps': 'Huondoa alama ya Selvix kwenye programu zilizochapishwa',
+  'Unused monthly credits roll over': 'Salio la mwezi lisilotumika husogezwa mwezi ujao',
+  'For teams, agencies, and custom workspaces': 'Kwa timu, mashirika, na maeneo maalum ya kazi',
+  'Unlimited team seats & granular RBAC': 'Wanachama wasio na kikomo na ruhusa za majukumu',
+  'Shared brand templates & audit logs': 'Violezo vya pamoja vya chapa na kumbukumbu za ukaguzi',
+  'Enterprise SSO & custom domains ready': 'Enterprise SSO na vikoa maalum viko tayari',
   'Ready to bring your idea to life?': 'Uko tayari kuleta wazo lako maishani?',
   'Describe the website or app you want to launch...': 'Eleza tovuti au programu unayotaka kuzindua...',
   'Free starter credits included on signup': 'Salio la bure la kuanzia linatolewa unapojisajili',
@@ -128,6 +191,22 @@ const SW_DICTIONARY: PhraseDict = {
   'Terms of Service': 'Masharti ya Huduma',
   'All rights reserved.': 'Haki zote zimehifadhiwa.',
   'Close': 'Funga',
+  'Close templates gallery': 'Funga maktaba ya violezo',
+  'Close legal dialog': 'Funga dirisha la sheria',
+  'Selvix AI Studio Starter Templates': 'Violezo vya Kuanzia vya Selvix AI Studio',
+  'Pick any starter template to sign up and customize immediately.':
+    'Chagua kiolezo chochote ili kujisajili na kukibadilisha mara moja.',
+  'Selvix AI Studio — Terms of Service': 'Selvix AI Studio — Masharti ya Huduma',
+  'Selvix AI Studio — Privacy Policy': 'Selvix AI Studio — Sera ya Faragha',
+  'Selvix AI Studio empowers you to build, edit, preview, export, and publish web applications. You retain ownership of all source code generated in your workspace.':
+    'Selvix AI Studio inakuwezesha kujenga, kuhariri, kuhakiki, kupakua, na kuchapisha programu za wavuti. Unabaki na umiliki wa msimbo wote unaotengenezwa kwenye eneo lako la kazi.',
+  'Free accounts include starter credits and display the Selvix watermark badge on published previews. Paid plans unlock higher monthly credits and white-label deployments.':
+    'Akaunti za bure zinajumuisha salio la kuanzia na huonyesha alama ya Selvix kwenye hakikisho. Vifurushi vya kulipia hufungua salio kubwa na machapisho bila alama.',
+  'User authentication tokens, project configurations, and secrets are protected using PostgreSQL Row-Level Security and encrypted credential storage.':
+    'Tokeni za kuingia, mipangilio ya miradi, na siri zinalindwa kwa usalama wa PostgreSQL RLS na hifadhi iliyosimbwa.',
+  'For privacy inquiries, contact': 'Kwa maswali ya faragha, wasiliana kupitia',
+
+  // Language Selector UI
   'Language': 'Lugha',
   'Select language': 'Chagua lugha',
   'Search 77 languages...': 'Tafuta kati ya lugha 77...',
@@ -148,16 +227,59 @@ const SW_DICTIONARY: PhraseDict = {
   'Last used': 'Iliyotumika mwisho',
   'Email': 'Barua pepe',
   'Email address': 'Anwani ya barua pepe',
+  'Email Address': 'Anwani ya Barua Pepe',
   'Full name': 'Jina kamili',
+  'Full Name': 'Jina Kamili',
+  'e.g. Asha Mwangi': 'mf. Asha Mwangi',
   'Password': 'Nenosiri',
+  'Create password (min 6 chars)': 'Tengeneza nenosiri (angalau herufi 6)',
+  'Enter your password': 'Weka nenosiri lako',
+  'Hide password': 'Ficha nenosiri',
+  'Show password': 'Onyesha nenosiri',
   'Continue': 'Endelea',
+  'Change': 'Badilisha',
   'OR': 'AU',
   'Already have an account?': 'Tayari una akaunti?',
   "Don't have an account?": 'Huna akaunti bado?',
+  'New to Selvix AI Studio?': 'Mgeni katika Selvix AI Studio?',
+  'Create account': 'Fungua akaunti',
+  'Create Account': 'Fungua Akaunti',
   'Sign up': 'Jisajili',
   'Forgot password?': 'Umesahau nenosiri?',
   'Use another email': 'Tumia barua pepe nyingine',
   'Ready to build after sign-in': 'Tayari kujenga baada ya kuingia',
+  'By signing up you agree to our': 'Kwa kujisajili unakubaliana na',
+  'and': 'na',
+  'SSO & RBAC are available on Business and Enterprise plans':
+    'SSO na RBAC zinapatikana kwenye vifurushi vya Biashara na Enterprise.',
+  'SSO & RBAC are available on': 'SSO na RBAC zinapatikana kwenye vifurushi vya',
+  'Business and Enterprise': 'Biashara na Enterprise',
+  'plans': 'vifurushi',
+  'Selvix AI Studio lets you generate, edit, preview, export, and publish web applications. You retain ownership of the source code you generate and export from your workspace.':
+    'Selvix AI Studio inakuwezesha kuunda, kuhariri, kuhakiki, kupakua, na kuchapisha programu za wavuti. Unabaki na umiliki wa msimbo unaozalisha na kupakua.',
+  'Free accounts include starter credits and carry the Selvix badge on published previews. Upgrading to a paid tier removes the badge where configured.':
+    'Akaunti za bure zinajumuisha salio la kuanzia na zina alama ya Selvix kwenye hakikisho. Kupanda kwenda kifurushi cha kulipia huondoa alama hiyo.',
+  'Your authentication tokens, project configurations, and secrets are protected on the server with PostgreSQL Row-Level Security and encrypted credential storage.':
+    'Tokeni zako za kuingia, mipangilio ya miradi, na siri zinalindwa kwenye seva kwa usalama wa PostgreSQL RLS na hifadhi iliyosimbwa.',
+  'We only store the profile, project metadata, and usage data needed to operate your workspace. Questions? Contact':
+    'Tunahifadhi tu wasifu, taarifa za miradi, na matumizi yanayohitajika kuendesha eneo lako la kazi. Una swali? Wasiliana kupitia',
+  'Sign-in window was closed before completing.': 'Dirisha la kuingia lilifungwa kabla ya kukamilika.',
+  'Pop-up was blocked by your browser. Please allow pop-ups and try again.':
+    'Dirisha ibukizi lilizuiwa na kivinjari chako. Tafadhali ruhusu madirisha ibukizi kisha jaribu tena.',
+  'An account with this email already exists. Switch to Log in below.':
+    'Akaunti yenye barua pepe hii tayari ipo. Badili kwenda Ingia hapo chini.',
+  'Invalid email or password. Please check your credentials and try again.':
+    'Barua pepe au nenosiri si sahihi. Tafadhali hakikisha taarifa zako na ujaribu tena.',
+  'Password should be at least 6 characters long.': 'Nenosiri linapaswa kuwa angalau herufi 6.',
+  'Please enter a valid email address.': 'Tafadhali weka anwani sahihi ya barua pepe.',
+  'Please enter a valid email address to continue.': 'Tafadhali weka anwani sahihi ya barua pepe ili kuendelea.',
+  'Password must be at least 6 characters.': 'Nenosiri lazima liwe na angalau herufi 6.',
+  'Please enter your full name.': 'Tafadhali weka jina lako kamili.',
+  'Too many attempts. Please wait a moment before trying again.':
+    'Majaribio mengi mno. Tafadhali subiri kidogo kabla ya kujaribu tena.',
+  'Enter your email address first to receive a password reset link.':
+    'Weka anwani yako ya barua pepe kwanza ili kupokea kiungo cha kuweka nenosiri jipya.',
+  'Authentication failed. Please try again.': 'Uthibitishaji umeshindwa. Tafadhali jaribu tena.',
 
   // Logged-in Sidebar & Navigation
   'Home': 'Nyumbani',
@@ -166,6 +288,9 @@ const SW_DICTIONARY: PhraseDict = {
   'Projects': 'Miradi',
   'Recent': 'Za hivi karibuni',
   'All projects': 'Miradi yote',
+  'All Projects': 'Miradi Yote',
+  'Recent Projects': 'Miradi ya Hivi Karibuni',
+  'Starred Projects': 'Miradi Yenye Nyota',
   'Starred': 'Zenye nyota',
   'AI Builder': 'Kijenzi cha AI',
   'Deployments': 'Machapisho',
@@ -176,41 +301,198 @@ const SW_DICTIONARY: PhraseDict = {
   'Help & Support': 'Msaada na Usaidizi',
   'Admin Panel': 'Jopo la Msimamizi',
   'Share Invite': 'Alika Marafiki',
+  'Invite friends to Selvix': 'Alika marafiki kujiunga na Selvix',
   'Upgrade to Pro': 'Panda kwenda Pro',
   'Log out': 'Ondoka',
+  'Expand sidebar': 'Panua menyu',
+  'Collapse sidebar': 'Kunja menyu',
+  'Switch to light mode': 'Badili kwenda mwanga',
+  'Switch to dark mode': 'Badili kwenda giza',
+  'Toggle theme': 'Badili mwonekano',
+  'Open Appearance settings': 'Fungua mipangilio ya mwonekano',
+  'Appearance & theme': 'Mwonekano na mandhari',
 
   // Dashboard / Home
   'Describe It. Build It. Launch It.': 'Eleza. Jenga. Zindua.',
   'New': 'Mpya',
   'Introducing Selvix AI Studio': 'Tunakuletea Selvix AI Studio',
+  'What should we build,': 'Tujenge nini,',
   'My projects': 'Miradi yangu',
   'Browse all': 'Tazama yote',
   'Continue →': 'Endelea →',
   'No projects created yet. Describe your app idea above and Selvix AI will build it into your project history.':
     'Bado hujaanza mradi wowote. Eleza wazo lako hapo juu na Selvix AI italijenga kwenye historia yako.',
+  'No templates published right now. Ask Selvix AI above to build any custom app from scratch.':
+    'Hakuna violezo vilivyochapishwa kwa sasa. Muombe Selvix AI hapo juu akujengee programu yoyote kutoka mwanzo.',
   'Describe your app or write instructions for your attached designs & files...':
     'Eleza programu yako au andika maelekezo kwa picha na faili ulizoambatanisha...',
+  'Drop images, screenshots, PDF/DOCX/TXT, or code files here...':
+    'Dondosha picha, picha za skrini, faili za PDF/DOCX/TXT au msimbo hapa...',
+  'Customize theme & dashboard background': 'Badilisha mandhari na usuli wa dashibodi',
+  'Toggle architecture planning mode': 'Washa/zima hali ya upangaji wa muundo',
+  'Build mode active': 'Hali ya ujenzi imewashwa',
+  'Build mode': 'Hali ya ujenzi',
+  'Build with Selvix AI': 'Jenga kwa Selvix AI',
+  'Ask Selvix to create a fintech dashboard with NGN & USD...':
+    'Muombe Selvix atengeneze dashibodi ya fedha yenye NGN na USD...',
+  'Ask Selvix to build an e-commerce store with live cart...':
+    'Muombe Selvix ajenge duka la mtandaoni lenye kikapu mubashara...',
+  'Ask Selvix to create a school management portal...':
+    'Muombe Selvix atengeneze mfumo wa usimamizi wa shule...',
+  'Ask Selvix to build a modern corporate website...':
+    'Muombe Selvix ajenge tovuti ya kisasa ya kampuni...',
+  'Create a fintech SaaS landing page for Africa':
+    'Tengeneza ukurasa wa mwanzo wa SaaS ya fedha kwa Afrika',
+  'Build an e-commerce storefront with cart and checkout':
+    'Jenga duka la mtandaoni lenye kikapu na malipo',
+  'Create a school portal with student attendance & fees':
+    'Tengeneza mfumo wa shule wenye mahudhurio na ada za wanafunzi',
+  'chats': 'mazungumzo',
+  'files': 'faili',
 
-  // Settings, Plans, Projects, Deployments, Usage, Profile, Help
+  // Settings Page
   'Workspace Settings': 'Mipangilio ya Eneo la Kazi',
+  'Back to Dashboard': 'Rudi Dashibodi',
   'Display Language': 'Lugha ya Tovuti',
   'Choose the language used across Selvix AI Studio menus, buttons, and pages.':
     'Chagua lugha inayotumika kwenye menyu, vitufe, na kurasa zote za Selvix AI Studio.',
   'Interface & Editor Preferences': 'Mapendeleo ya Kiolesura na Kihariri',
   'Auto-refresh Sandboxed Preview': 'Onyesha upya hakikisho kiotomatiki',
+  'Automatically re-bundle when files are saved or updated by AI.':
+    'Kusanya upya msimbo kiotomatiki faili zinapohifadhiwa au kusasishwa na AI.',
   'Monaco Editor Font Size': 'Ukubwa wa Herufi za Msimbo',
+  'Adjust code legibility in the workspace editor.': 'Rekebisha ukubwa wa herufi za msimbo kwenye kihariri.',
   'Enabled': 'Imewashwa',
   'Manual Only': 'Kwa Mkono Tu',
+  'Data Persistence (MVP Architecture)': 'Uhifadhi wa Data (Muundo wa MVP)',
   'Reset Local Workspace Data': 'Futa Data ya Eneo la Kazi',
-  'Choose your plan': 'Chagua kifurushi chako',
+  'Reset Local Workspace': 'Weka Upya Eneo la Kazi',
+  'Reset Workspace': 'Weka Upya',
+
+  // Plans & Checkout Page
+  'Plans & Smart Billing': 'Vifurushi na Malipo Mahiri',
+  'Flexible AI Builder Plans for Local & Global Teams':
+    'Vifurushi Rahisi vya Kijenzi cha AI kwa Timu za Ndani na Kimataifa',
+  'Monthly': 'Kila Mwezi',
+  'Annual -20%': 'Kila Mwaka -20%',
+  'Most Popular': 'Maarufu Zaidi',
+  'Flexible Top-Up': 'Ongeza Salio Kwa Uhuru',
   'Current Plan': 'Kifurushi cha Sasa',
+  'Select Free': 'Chagua Bure',
   'Your Country': 'Nchi Yako',
   'Payment Method': 'Njia ya Malipo',
-  'Mobile Money': 'Pesa kwa Simu',
   'Card Payment': 'Malipo kwa Kadi',
+  'Card / Online Payment': 'Malipo kwa Kadi / Mtandaoni',
+  'WhatsApp Order': 'Agiza kwa WhatsApp',
+  'Manual merchant verification': 'Uhakiki wa muuzaji kwa mkono',
+  'Mobile Money Network': 'Mtandao wa Pesa kwa Simu',
+  'Payment Provider': 'Mtoa Huduma ya Malipo',
+  'Mobile Money Phone Number': 'Namba ya Simu ya Malipo',
+  'Select Configured Card Gateway': 'Chagua Mfumo wa Malipo wa Kadi',
+  'Back to Plans': 'Rudi kwenye Vifurushi',
+  'Order via WhatsApp': 'Agiza kupitia WhatsApp',
+  'Continue via WhatsApp': 'Endelea kupitia WhatsApp',
+  'Open Secure Payment Checkout': 'Fungua Ukurasa Salama wa Malipo',
+  'Payment Verified & Activated': 'Malipo Yamethibitishwa na Kuanzishwa',
+  'Payment Pending Confirmation': 'Malipo Yanasubiri Uthibitisho',
+  'Free Bug Auto-Fix': 'Urekebishaji Hitilafu Bure',
+  'Error repairs cost 0 credits — only new builds consume credits.':
+    'Kurekebisha hitilafu ni bure (salio 0) — ujenzi mpya pekee hutumia salio.',
+  'Team Roles & Permissions': 'Majukumu na Ruhusa za Timu',
+  'Assign Owner, Admin, Can Edit, or Can View access on every project.':
+    'Weka ruhusa za Mmiliki, Msimamizi, Hariri, au Tazama kwa kila mradi.',
+  'Country-Aware Checkout': 'Malipo Kulingana na Nchi',
+  'Buy Extra AI Credit Top-Ups': 'Nunua Salio la Ziada la AI',
+  'Monthly Credit Volume': 'Kiwango cha Salio la Mwezi',
+  'Team Credit Pool': 'Salio la Pamoja la Timu',
+  'Switch to Free': 'Hamia Kifurushi cha Bure',
+
+  // Projects, Deployments, Usage, Analytics, Templates, Help, Profile
   'New Project': 'Mradi Mpya',
+  'Create Project': 'Anza Mradi',
+  'Search projects...': 'Tafuta miradi...',
+  'No matching projects found': 'Hakuna miradi inayolingana iliyopatikana',
+  'Create a new project or adjust your search filter.': 'Anza mradi mpya au badilisha utafutaji wako.',
+  'Continue Chat': 'Endelea Kuzungumza',
+  'Rename': 'Badilisha Jina',
+  'Export ZIP': 'Pakua ZIP',
+  'Delete Project': 'Futa Mradi',
   'Deploy Website': 'Chapisha Tovuti',
+  'Deploy Preview': 'Chapisha Hakikisho',
   'Redeploy': 'Chapisha Tena',
+  'Deploying...': 'Inachapisha...',
+  'Selvix Deployments': 'Machapisho ya Selvix',
+  'Open Code': 'Fungua Msimbo',
+  'Preview Mode': 'Hali ya Hakikisho',
+  'Preview Ready': 'Hakikisho Tayari',
+  'Preview Deployment Mode': 'Hali ya Uchapishaji wa Hakikisho',
+  'Overview': 'Muhtasari',
+  'Build Logs': 'Kumbukumbu za Ujenzi',
+  'Build Config & Sandbox': 'Mipangilio ya Ujenzi',
+  'Domains & Settings': 'Vikoa na Mipangilio',
+  'Deployment Status': 'Hali ya Uchapishaji',
+  'Detected Framework': 'Mfumo Uliotambuliwa',
+  'Latest Bundle': 'Kifurushi cha Mwisho',
+  'Hosting Mode': 'Hali ya Hosting',
+  'Open Preview': 'Fungua Hakikisho',
+  'Custom Domain': 'Kikoa Maalum',
+  'Configure': 'Sanidi',
+  'Copy Logs': 'Nakili Kumbukumbu',
+  'Rollback': 'Rejesha Toleo',
+  'Save Build Config': 'Hifadhi Mipangilio',
+  'Save Domain Settings': 'Hifadhi Mipangilio ya Kikoa',
+  'Delete Deployment': 'Futa Chapisho',
+  'Usage & AI Credits': 'Matumizi na Salio la AI',
+  'Plans & Buy Credits': 'Vifurushi na Nunua Salio',
+  'AI Requests Logged': 'Maombi ya AI Yaliyorekodiwa',
+  'Total Tokens Consumed': 'Jumla ya Tokeni Zilizotumika',
+  'Credits Remaining': 'Salio Lililobaki',
+  'Server AI Engine': 'Injini ya AI ya Seva',
+  'Configured': 'Imesanidiwa',
+  'Not Configured': 'Haijasanidiwa',
+  'Checking...': 'Inakagua...',
+  'Generation Ledger': 'Daftari la Ujenzi wa AI',
+  'No AI generations recorded yet': 'Bado hakuna ujenzi wa AI uliorekodiwa',
+  'Submit a prompt from the Dashboard or AI Builder workspace to track token usage here.':
+    'Tuma maelezo kutoka Nyumbani au Kijenzi cha AI ili kufuatilia matumizi ya tokeni hapa.',
+  'Timestamp': 'Muda',
+  'Project': 'Mradi',
+  'Mode': 'Hali',
+  'Model': 'Muundo',
+  'Status': 'Hali',
+  'Tokens': 'Tokeni',
+  'Credits': 'Salio',
+  'Success': 'Imefanikiwa',
+  'Failed': 'Imeshindikana',
+  'All Workspace Traffic': 'Matembezi Yote ya Eneo la Kazi',
+  'Last 7 Days': 'Siku 7 Zilizopita',
+  'Last 30 Days': 'Siku 30 Zilizopita',
+  'Last 90 Days': 'Siku 90 Zilizopita',
+  'Custom Range': 'Muda Maalum',
+  "Here's how your platform is performing today.":
+    'Hivi ndivyo mfumo na miradi yako inavyofanya kazi leo.',
+  'Total Visits': 'Jumla ya Matembezi',
+  'Unique Visitors': 'Wageni Wapya',
+  'Page Views': 'Mitazamo ya Kurasa',
+  'Avg. Duration': 'Muda wa Wastani',
+  'Bounce Rate': 'Kiwango cha Kuondoka',
+  'Traffic Overview': 'Mwenendo wa Matembezi',
+  'Traffic Sources': 'Vyanzo vya Trafiki',
+  'Top Pages': 'Kurasa Bora',
+  'Devices': 'Vifaa',
+  'Countries': 'Nchi',
+  'Live Visitors': 'Wageni Waliopo Sasa',
+  'Online Now': 'Mtandaoni Sasa',
+  'Editable React + TypeScript scaffolds': 'Violezo vya React + TypeScript vinavyohaririwa',
+  'Use Template': 'Tumia Kiolezo',
+  'Help & Support — Selvix Technology': 'Msaada na Usaidizi — Selvix Technology',
+  'How can we help you build faster?': 'Tunawezaje kukusaidia kujenga kwa haraka zaidi?',
+  'Builder Profile': 'Wasifu wa Mjenzi',
+  'Workspace Name': 'Jina la Eneo la Kazi',
+  'Primary Market / Region': 'Soko Kuu / Eneo',
+  'Role': 'Jukumu',
+  'Save Profile': 'Hifadhi Wasifu',
+  'Profile updated': 'Wasifu umesasishwa',
   'Delete': 'Futa',
   'Save': 'Hifadhi',
   'Cancel': 'Ghairi',
@@ -256,6 +538,9 @@ const FR_DICTIONARY: PhraseDict = {
   'Continue with Apple': 'Continuer avec Apple',
   'Continue': 'Continuer',
   'Already have an account?': 'Vous avez déjà un compte ?',
+  'New to Selvix AI Studio?': 'Nouveau sur Selvix AI Studio ?',
+  'Create account': 'Créer un compte',
+  'Create Account': 'Créer un compte',
   'Back to Selvix AI Studio': 'Retour à Selvix AI Studio',
   'Home': 'Accueil',
   'Analytics': 'Analytique',
@@ -277,6 +562,7 @@ const FR_DICTIONARY: PhraseDict = {
   'Upgrade to Pro': 'Passer à Pro',
   'Log out': 'Déconnexion',
   'Language': 'Langue',
+  'Display Language': 'Langue d’affichage',
   'Select language': 'Choisir la langue',
   'Search 77 languages...': 'Rechercher parmi 77 langues...',
   'Close': 'Fermer',
@@ -313,6 +599,7 @@ const AR_DICTIONARY: PhraseDict = {
   'See customer stories': 'شاهد قصص العملاء',
   'Proof in production': 'نتائج حقيقية في الإنتاج',
   'Read the story': 'اقرأ القصة',
+  'Hide details': 'إخفاء التفاصيل',
   'Ready to bring your idea to life?': 'هل أنت مستعد لتحويل فكرتك إلى واقع؟',
   'Build now': 'ابنِ الآن',
   'Privacy Policy': 'سياسة الخصوصية',
@@ -339,6 +626,7 @@ const AR_DICTIONARY: PhraseDict = {
   'Usage & Credits': 'الاستخدام والرصيد',
   'Plans & Pricing': 'الخطط والأسعار',
   'Settings': 'الإعدادات',
+  'Display Language': 'لغة العرض',
   'Appearance': 'المظهر',
   'Help & Support': 'المساعدة والدعم',
   'Admin Panel': 'لوحة الإدارة',
@@ -620,7 +908,7 @@ const HI_DICTIONARY: PhraseDict = {
 
 /**
  * Compact core phrase sets (14 essential keys) for all remaining languages so EVERY one of the 77
- * languages gives instant visible UI feedback offline even before any server translation batch runs.
+ * languages gives instant visible UI feedback offline before dynamic browser/server translation completes.
  * Tuple order:
  * [0]=Solutions, [1]=Pricing, [2]=Security, [3]=Log in, [4]=Get started,
  * [5]=Build something remarkable, [6]=One platform., [7]=Endless possibilities.,
@@ -782,9 +1070,9 @@ export function lookupLocalTranslation(sourceText: string, targetLang: string): 
   const runtimeDict = getRuntimeTranslationMap(targetLang);
 
   const exact = staticDict?.[trimmed] ?? runtimeDict[trimmed];
-  if (exact) return exact;
+  if (exact !== undefined) return exact;
 
-  // Dynamic patterns (e.g. copyright line, project counts)
+  // Dynamic patterns (e.g. copyright line, project counts, chats/files, dynamic domain previews)
   const copyrightMatch = trimmed.match(/^(©\s*\d{4}\s+Selvix AI Studio\.)\s+All rights reserved\.$/);
   if (copyrightMatch) {
     const tail = lookupLocalTranslation('All rights reserved.', targetLang);
@@ -797,9 +1085,52 @@ export function lookupLocalTranslation(sourceText: string, targetLang: string): 
     if (prefix) return `${prefix} (${myProjectsMatch[1]})`;
   }
 
-  const expandMatch = trimmed.match(/^(Expand|Collapse)\s+(.+)$/);
-  if (expandMatch && targetLang === 'sw') {
-    return `${expandMatch[1] === 'Expand' ? 'Panua' : 'Kunja'} ${expandMatch[2]}`;
+  if (targetLang === 'sw') {
+    const allCountMatch = trimmed.match(/^All\s*\((\d+)\)$/);
+    if (allCountMatch) return `Zote (${allCountMatch[1]})`;
+
+    const starredCountMatch = trimmed.match(/^Starred\s*\((\d+)\)$/);
+    if (starredCountMatch) return `Zenye nyota (${starredCountMatch[1]})`;
+
+    const historyCountMatch = trimmed.match(/^History\s*\((\d+)\)$/);
+    if (historyCountMatch) return `Historia (${historyCountMatch[1]})`;
+
+    const chatsFilesMatch = trimmed.match(/^(\d+)\s+chats\s*·\s*(\d+)\s+files$/);
+    if (chatsFilesMatch) {
+      return `${chatsFilesMatch[1]} mazungumzo · faili ${chatsFilesMatch[2]}`;
+    }
+
+    const filesMatch = trimmed.match(/^(\d+)\s+files$/);
+    if (filesMatch) return `faili ${filesMatch[1]}`;
+
+    const msgsMatch = trimmed.match(/^(\d+)\s+msgs$/);
+    if (msgsMatch) return `ujumbe ${msgsMatch[1]}`;
+
+    const earnCreditsMatch = trimmed.match(/^Earn\s+(\d+)\s+free credits$/);
+    if (earnCreditsMatch) return `Pata salio ${earnCreditsMatch[1]} bure`;
+
+    const publicPreviewMatch = trimmed.match(/^Public projects & (\*\.[^\s]+) preview$/);
+    if (publicPreviewMatch) return `Miradi ya umma na hakikisho la ${publicPreviewMatch[1]}`;
+
+    const customSubdomainMatch = trimmed.match(/^Custom (\*\.[^\s]+) subdomains$/);
+    if (customSubdomainMatch) return `Vikoa vidogo maalum vya ${customSubdomainMatch[1]}`;
+
+    const instantPreviewMatch = trimmed.match(/^Instant preview on (\*\.[^\s]+)$/);
+    if (instantPreviewMatch) return `Hakikisho la papo hapo kwenye ${instantPreviewMatch[1]}`;
+
+    const expandMatch = trimmed.match(/^(Expand|Collapse)\s+(.+)$/);
+    if (expandMatch) {
+      return `${expandMatch[1] === 'Expand' ? 'Panua' : 'Kunja'} ${expandMatch[2]}`;
+    }
+
+    const planBadgeMatch = trimmed.match(/^Plan:\s*(.+)$/);
+    if (planBadgeMatch) return `Kifurushi: ${planBadgeMatch[1]}`;
+
+    const bestForMatch = trimmed.match(/^Best for:\s*(.+)$/);
+    if (bestForMatch) return `Bora kwa: ${bestForMatch[1]}`;
+
+    const resetSentMatch = trimmed.match(/^Password reset instructions sent to (.+)\.$/);
+    if (resetSentMatch) return `Maelekezo ya kuweka nenosiri jipya yametumwa kwa ${resetSentMatch[1]}.`;
   }
 
   return null;

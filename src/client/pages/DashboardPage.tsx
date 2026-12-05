@@ -260,8 +260,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 className="font-display font-bold tracking-tight text-[#0A1628] dark:text-white leading-[1.12]"
                 style={{ fontSize: 'clamp(1.75rem, 3.6vw, 2.6rem)', textWrap: 'balance' }}
               >
-                What should we build,{' '}
-                <span className="text-[#0B57D0] dark:text-[#2589FF]">{firstName}?</span>
+                <span>What should we build,</span>{' '}
+                <span data-no-translate="true" className="text-[#0B57D0] dark:text-[#2589FF]">
+                  {firstName}?
+                </span>
               </h1>
 
               {/* Signature Glowing Prompt Composer with Live Typing Placeholder & Multimodal Attachments */}
@@ -294,6 +296,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     <div className="relative">
                       <textarea
                         value={prompt}
+                        data-no-translate-attrs="true"
                         onFocus={() => setIsFocused(true)}
                         onBlur={() => setIsFocused(false)}
                         onChange={(e) => setPrompt(e.target.value)}
@@ -301,9 +304,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         rows={2}
                         placeholder={
                           isDraggingOver
-                            ? 'Drop images, screenshots, PDF/DOCX/TXT, or code files here...'
+                            ? t('Drop images, screenshots, PDF/DOCX/TXT, or code files here...')
                             : isFocused
-                            ? 'Describe your app or write instructions for your attached designs & files...'
+                            ? t('Describe your app or write instructions for your attached designs & files...')
                             : ''
                         }
                         className="w-full resize-none bg-transparent text-sm sm:text-[15px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none leading-relaxed relative z-10"
@@ -311,6 +314,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       {prompt.length === 0 && !isFocused && !isDraggingOver && (
                         <div
                           aria-hidden="true"
+                          data-no-translate="true"
                           className="pointer-events-none absolute inset-0 text-sm sm:text-[15px] text-slate-400 dark:text-slate-400 leading-relaxed"
                         >
                           <span>{typedPlaceholder}</span>
@@ -373,16 +377,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
               {/* Quick Prompt Chips */}
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                {PROMPT_EXAMPLES.map((example) => (
-                  <button
-                    key={example}
-                    type="button"
-                    onClick={() => setPrompt(example)}
-                    className="text-[11px] px-3 py-1 rounded-full border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] hover:border-orange-500/60 text-slate-600 dark:text-slate-300 transition-colors shadow-2xs"
-                  >
-                    {example}
-                  </button>
-                ))}
+                {PROMPT_EXAMPLES.map((example) => {
+                  const localized = t(example);
+                  return (
+                    <button
+                      key={example}
+                      type="button"
+                      data-no-translate="true"
+                      onClick={() => setPrompt(localized)}
+                      className="text-[11px] px-3 py-1 rounded-full border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] hover:border-orange-500/60 text-slate-600 dark:text-slate-300 transition-colors shadow-2xs"
+                    >
+                      {localized}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

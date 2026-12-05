@@ -9,7 +9,6 @@ import {
   Cloud,
   Code2,
   Cpu,
-  Globe,
   Layers,
   Lock,
   Menu,
@@ -109,7 +108,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [heroFocused, setHeroFocused] = useState(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
-  const [expandedMenuGroup, setExpandedMenuGroup] = useState<'solutions' | 'resources' | null>('solutions');
+  const [expandedMenuGroup, setExpandedMenuGroup] = useState<'solutions' | 'resources' | null>(null);
   const [miniCardDark, setMiniCardDark] = useState(true);
   const [expandedStoryId, setExpandedStoryId] = useState<string | null>(null);
   const [featuredStoryOpen, setFeaturedStoryOpen] = useState(false);
@@ -338,7 +337,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <motion.button
               type="button"
               whileTap={{ scale: 0.92 }}
-              onClick={() => setMenuOpen(true)}
+              onClick={() => {
+                setExpandedMenuGroup(null);
+                setMenuOpen(true);
+              }}
               className="w-9 h-9 rounded-full border border-slate-300/90 dark:border-white/15 bg-white/90 dark:bg-white/[0.06] text-slate-800 dark:text-white flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/[0.12] transition-colors shrink-0 cursor-pointer"
               aria-label="Open menu"
               aria-expanded={menuOpen}
@@ -644,6 +646,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <textarea
               rows={3}
               value={heroPrompt}
+              data-no-translate-attrs="true"
               onFocus={() => setHeroFocused(true)}
               onBlur={() => setHeroFocused(false)}
               onChange={(e) => setHeroPrompt(e.target.value)}
@@ -681,19 +684,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400">
                       Try an example prompt
                     </div>
-                    {QUICK_STARTER_PROMPTS.map((sample) => (
-                      <button
-                        key={sample}
-                        type="button"
-                        onClick={() => {
-                          setHeroPrompt(sample);
-                          setStarterMenuOpen(false);
-                        }}
-                        className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
-                      >
-                        {sample}
-                      </button>
-                    ))}
+                    {QUICK_STARTER_PROMPTS.map((sample) => {
+                      const localized = t(sample);
+                      return (
+                        <button
+                          key={sample}
+                          type="button"
+                          data-no-translate="true"
+                          onClick={() => {
+                            setHeroPrompt(localized);
+                            setStarterMenuOpen(false);
+                          }}
+                          className="w-full text-left px-2.5 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                        >
+                          {localized}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1068,11 +1075,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Native hosting &amp; custom domains
             </h3>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Selvix handles preview deployments, domain routing on{' '}
-              <span className="font-mono text-slate-800 dark:text-slate-200">
-                *.{domainConfig.publishDomain}
+              <span>
+                Selvix handles preview deployments, domain routing, SSL checks, and full Vite + React ZIP exports. Your code always stays yours.
+              </span>{' '}
+              <span data-no-translate="true" className="font-mono text-slate-800 dark:text-slate-200">
+                (*.{domainConfig.publishDomain})
               </span>
-              , SSL checks, and full Vite + React ZIP exports. Your code always stays yours.
             </p>
           </div>
 
@@ -1232,7 +1240,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           />
 
           <div className="relative z-10 flex items-center justify-between gap-3">
-            <span className="font-display font-bold text-base sm:text-lg tracking-tight">
+            <span data-no-translate="true" className="font-display font-bold text-base sm:text-lg tracking-tight">
               PayBridge Regional Studio
             </span>
             <button
@@ -1250,13 +1258,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </h3>
             <div className="grid sm:grid-cols-3 gap-3 text-xs text-slate-200 pt-1">
               <div className="tabular-nums">
-                <span className="font-bold text-white">50%+</span> less time from brief to demo
+                <span className="font-bold text-white">50%+</span>{' '}
+                <span>less time from brief to demo</span>
               </div>
               <div className="tabular-nums">
-                <span className="font-bold text-white">3–4</span> interactive apps built per week
+                <span className="font-bold text-white">3–4</span>{' '}
+                <span>interactive apps built per week</span>
               </div>
               <div className="tabular-nums">
-                <span className="font-bold text-white">6 min</span> average first working build
+                <span className="font-bold text-white">6 min</span>{' '}
+                <span>average first working build</span>
               </div>
             </div>
 
@@ -1281,7 +1292,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="space-y-1.5">
-                    <div className="font-display text-sm font-bold text-slate-950 dark:text-white">
+                    <div data-no-translate="true" className="font-display text-sm font-bold text-slate-950 dark:text-white">
                       {story.company}
                     </div>
                     <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -1484,7 +1495,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 Selvix AI Studio
               </span>
             </div>
-            <div className="text-xs text-slate-400 font-mono">
+            <div data-no-translate="true" className="text-xs text-slate-400 font-mono">
               {domainConfig.studioDomain} · {domainConfig.supportEmail}
             </div>
           </div>
@@ -1578,7 +1589,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     Terms of Service
                   </button>
                 </li>
-                <li className="font-mono text-[11px] text-slate-400 break-all">
+                <li data-no-translate="true" className="font-mono text-[11px] text-slate-400 break-all">
                   {domainConfig.supportEmail}
                 </li>
               </ul>
@@ -1702,8 +1713,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     User authentication tokens, project configurations, and secrets are protected using PostgreSQL Row-Level Security and encrypted credential storage.
                   </p>
                   <p>
-                    For privacy inquiries, contact{' '}
-                    <span className="font-mono font-semibold text-[#0B57D0] dark:text-[#60A5FA]">
+                    <span>For privacy inquiries, contact</span>{' '}
+                    <span data-no-translate="true" className="font-mono font-semibold text-[#0B57D0] dark:text-[#60A5FA]">
                       {domainConfig.supportEmail}
                     </span>
                     .

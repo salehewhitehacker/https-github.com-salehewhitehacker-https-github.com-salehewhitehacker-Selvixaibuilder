@@ -21,6 +21,7 @@ import {
 import { auth, googleAuthProvider } from '../../lib/firebase.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
+import { useLanguage } from '../i18n/LanguageContext.tsx';
 import {
   verifyFirebaseUserSession,
   type VerifiedPublicUserDTO,
@@ -81,6 +82,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onBack,
   onAuthenticated,
 }) => {
+  const { t } = useLanguage();
   const [mode, setMode] = useState<'signup' | 'login'>(initialMode);
   const [step, setStep] = useState<'email' | 'password'>('email');
 
@@ -257,7 +259,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         </button>
 
         <div className="flex items-center gap-3">
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium hidden sm:inline">
+          <span data-no-translate="true" className="text-xs text-slate-500 dark:text-slate-400 font-medium hidden sm:inline">
             {studioDomain}
           </span>
           <LanguageSelector variant="compact" />
@@ -297,14 +299,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           {error && (
             <div className="rounded-xl border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 px-3.5 py-2.5 flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
+              <span>{t(error)}</span>
             </div>
           )}
 
           {resetSent && (
             <div className="rounded-xl border border-emerald-300 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2.5 flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{resetSent}</span>
+              <span>{t(resetSent)}</span>
             </div>
           )}
 
@@ -481,7 +483,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'signup' ? 'Create password (min 6 chars)' : 'Enter your password'}
+                    placeholder={
+                      mode === 'signup'
+                        ? t('Create password (min 6 chars)')
+                        : t('Enter your password')
+                    }
                     autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                     className="w-full h-11 pl-3.5 pr-10 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B57D0]"
                   />
@@ -489,7 +495,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-label={showPassword ? t('Hide password') : t('Show password')}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -558,11 +564,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 flex items-center justify-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
               <Lock className="w-3.5 h-3.5 shrink-0" />
               <span>
-                SSO &amp; RBAC are available on{' '}
-                <strong className="font-semibold text-slate-700 dark:text-slate-200">
-                  Business and Enterprise
-                </strong>{' '}
-                plans
+                {t('SSO & RBAC are available on Business and Enterprise plans')}
               </span>
             </div>
           </div>
@@ -610,8 +612,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     Your authentication tokens, project configurations, and secrets are protected on the server with PostgreSQL Row-Level Security and encrypted credential storage.
                   </p>
                   <p>
-                    We only store the profile, project metadata, and usage data needed to operate your workspace. Questions? Contact{' '}
-                    <span className="font-mono font-semibold text-[#0B57D0] dark:text-[#60A5FA]">
+                    <span>
+                      We only store the profile, project metadata, and usage data needed to operate your workspace. Questions? Contact
+                    </span>{' '}
+                    <span data-no-translate="true" className="font-mono font-semibold text-[#0B57D0] dark:text-[#60A5FA]">
                       {supportEmail}
                     </span>
                     .
