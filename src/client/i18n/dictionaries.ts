@@ -206,6 +206,29 @@ const SW_DICTIONARY: PhraseDict = {
     'Tokeni za kuingia, mipangilio ya miradi, na siri zinalindwa kwa usalama wa PostgreSQL RLS na hifadhi iliyosimbwa.',
   'For privacy inquiries, contact': 'Kwa maswali ya faragha, wasiliana kupitia',
 
+  // Orbital Ecosystem & Auto-Swiping Trusted Stack Showcase
+  'Trusted across leading stacks & payment networks worldwide':
+    'Inaaminika katika mifumo ya kisasa na mitandao ya malipo duniani kote',
+  '4.9 Developer Experience': '4.9 Uzoefu wa Wasanidi',
+  'Instant Multi-Agent Studio': 'Studio ya Mawakala Wengi wa Papo Hapo',
+  'AI-powered tools to ship remarkably fast': 'Zana za AI zilizoundwa kuzindua miradi kwa kasi kubwa',
+  'From simple storefronts to complex SaaS portals, plan, build, and deploy everything inside one cohesive Selvix workspace.':
+    'Kuanzia maduka rahisi hadi mifumo mikubwa ya SaaS, panga, jenga, na uchapishe kila kitu ndani ya sehemu moja ya Selvix.',
+  'Get started free': 'Anza bure sasa',
+  'Explore capabilities': 'Gundua uwezo',
+  'launched': 'alizindua',
+  'connected': 'aliunganisha',
+  'deployed': 'alichapisha',
+  'verified': 'alihakiki',
+  'M-Pesa & Stripe Storefront': 'Duka la M-Pesa na Stripe',
+  'PostgreSQL RLS & API Routes': 'PostgreSQL RLS na Njia za API',
+  'Live Preview on Custom Domain': 'Hakikisho Mubashara kwenye Kikoa Maalum',
+  'Universal Web ZIP Export': 'Upakuaji wa Universal Web ZIP',
+  '2 min ago · Dar es Salaam': 'Dakika 2 zilizopita · Dar es Salaam',
+  '5 min ago · Nairobi': 'Dakika 5 zilizopita · Nairobi',
+  '8 min ago · Auto-Debugger': 'Dakika 8 zilizopita · Kirekebishaji Kiotomatiki',
+  '12 min ago · Production Ready': 'Dakika 12 zilizopita · Tayari kwa Matumizi',
+
   // Language Selector UI
   'Language': 'Lugha',
   'Select language': 'Chagua lugha',

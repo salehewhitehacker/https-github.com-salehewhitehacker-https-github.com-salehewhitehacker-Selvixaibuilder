@@ -92,6 +92,240 @@ const INTEGRATIONS_LIST = [
   { name: 'Custom SSL', tag: 'DNS & TLS' },
 ];
 
+const TRUSTED_SWIPE_COMPANIES: Array<{
+  id: string;
+  name: string;
+  glyph:
+    | 'google'
+    | 'airbnb'
+    | 'coinbase'
+    | 'notion'
+    | 'gumroad'
+    | 'paypal'
+    | 'upwork'
+    | 'shopify'
+    | 'stripe'
+    | 'zoom'
+    | 'github'
+    | 'mpesa';
+}> = [
+  { id: 'google', name: 'Google', glyph: 'google' },
+  { id: 'airbnb', name: 'airbnb', glyph: 'airbnb' },
+  { id: 'coinbase', name: 'coinbase', glyph: 'coinbase' },
+  { id: 'notion', name: 'Notion', glyph: 'notion' },
+  { id: 'gumroad', name: 'GUMROAD', glyph: 'gumroad' },
+  { id: 'paypal', name: 'PayPal', glyph: 'paypal' },
+  { id: 'upwork', name: 'upwork', glyph: 'upwork' },
+  { id: 'shopify', name: 'shopify', glyph: 'shopify' },
+  { id: 'stripe', name: 'stripe', glyph: 'stripe' },
+  { id: 'zoom', name: 'zoom', glyph: 'zoom' },
+  { id: 'github', name: 'GitHub', glyph: 'github' },
+  { id: 'mpesa', name: 'M-Pesa', glyph: 'mpesa' },
+];
+
+function renderTrustedCompanyGlyph(
+  glyph: (typeof TRUSTED_SWIPE_COMPANIES)[number]['glyph']
+): React.ReactNode {
+  switch (glyph) {
+    case 'airbnb':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <path d="M12 3.5c-2.6 4.7-5.5 9.2-5.5 12.1a5.5 5.5 0 0011 0c0-2.9-2.9-7.4-5.5-12.1z" strokeLinejoin="round" />
+          <circle cx="12" cy="14.2" r="1.7" />
+        </svg>
+      );
+    case 'notion':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" rx="3" />
+          <path d="M8.5 16V8l7 8V8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'shopify':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <path d="M6.5 8h11l1.2 12H5.3L6.5 8z" strokeLinejoin="round" />
+          <path d="M9.5 8V6.5a2.5 2.5 0 015 0V8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'paypal':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <path d="M7.5 19L9.8 5h4.8a3.2 3.2 0 010 6.4H10.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M10.5 15h3.6a2.8 2.8 0 000-5.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'github':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M9.5 16.5c.8-.5 1.5-.8 2.5-.8s1.7.3 2.5.8M9 11.2a2.8 2.8 0 016 0" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mpesa':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <rect x="6.5" y="3.5" width="11" height="17" rx="2.5" />
+          <path d="M10 17h4" strokeLinecap="round" />
+        </svg>
+      );
+    case 'stripe':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <rect x="3.5" y="6" width="17" height="12" rx="2.5" />
+          <path d="M3.5 10.5h17" />
+        </svg>
+      );
+    case 'coinbase':
+      return (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M14.5 9.6a3.5 3.5 0 100 4.8" strokeLinecap="round" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
+
+const ORBITAL_ACTIVITY_CARDS = [
+  {
+    id: 'amina',
+    actor: 'Amina Hassan',
+    initials: 'AH',
+    avatarGradient: 'linear-gradient(135deg, #2589FF 0%, #0B57D0 100%)',
+    verb: 'launched',
+    target: 'M-Pesa & Stripe Storefront',
+    meta: '2 min ago · Dar es Salaam',
+  },
+  {
+    id: 'daniel',
+    actor: 'Daniel Otieno',
+    initials: 'DO',
+    avatarGradient: 'linear-gradient(135deg, #EC4899 0%, #F97316 100%)',
+    verb: 'connected',
+    target: 'PostgreSQL RLS & API Routes',
+    meta: '5 min ago · Nairobi',
+  },
+  {
+    id: 'grace',
+    actor: 'Grace Kimaro',
+    initials: 'GK',
+    avatarGradient: 'linear-gradient(135deg, #0B1F4A 0%, #2589FF 100%)',
+    verb: 'deployed',
+    target: 'Live Preview on Custom Domain',
+    meta: '8 min ago · Auto-Debugger',
+  },
+  {
+    id: 'selvix',
+    actor: 'Selvix PayBridge',
+    initials: 'SP',
+    avatarGradient: 'linear-gradient(135deg, #F97316 0%, #EC4899 100%)',
+    verb: 'verified',
+    target: 'Universal Web ZIP Export',
+    meta: '12 min ago · Production Ready',
+  },
+];
+
+function renderEcosystemTileIcon(
+  kind: 'grid' | 'spark' | 'infinity' | 'coin' | 'layers' | 'ai' | 'cloud' | 'stack' | 'cube' | 'bolt'
+): React.ReactNode {
+  switch (kind) {
+    case 'grid':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <rect x="3" y="3" width="8" height="8" rx="2" fill="#2589FF" />
+          <rect x="13" y="3" width="8" height="8" rx="2" fill="#EC4899" />
+          <rect x="3" y="13" width="8" height="8" rx="2" fill="#F97316" />
+          <rect x="13" y="13" width="8" height="8" rx="2" fill="#10B981" />
+        </svg>
+      );
+    case 'spark':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <path
+            d="M12 2v20M4.9 4.9l14.2 14.2M2 12h20M4.9 19.1L19.1 4.9"
+            stroke="#0B57D0"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+          <circle cx="12" cy="12" r="3.2" fill="#F97316" />
+        </svg>
+      );
+    case 'infinity':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+          <path
+            d="M8.5 16c-2.5 0-4.5-1.8-4.5-4s2-4 4.5-4c2.8 0 4.2 8 7 8 2.5 0 4.5-1.8 4.5-4s-2-4-4.5-4c-2.8 0-4.2 8-7 8z"
+            stroke="#2589FF"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'coin':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" fill="#F59E0B" />
+          <path d="M9 12.5l2 2 4.2-4.6" stroke="#0B1F4A" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      );
+    case 'layers':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+          <path d="M12 3l9 5-9 5-9-5 9-5z" fill="#2589FF" />
+          <path d="M3 13l9 5 9-5" stroke="#EC4899" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M3 17l9 4 9-4" stroke="#F97316" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'ai':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" fill="#FFF7ED" />
+          <path
+            d="M12 4.5v15M5.5 8.2l13 7.6M18.5 8.2l-13 7.6"
+            stroke="#F97316"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'cloud':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+          <path
+            d="M7 17.5h10a3.5 3.5 0 00.4-6.98A5 5 0 007.8 8.7 4 4 0 007 17.5z"
+            fill="#0B57D0"
+          />
+          <path d="M7 19.8c3.2 1.6 6.8 1.6 10 0" stroke="#F97316" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'stack':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+          <rect x="4" y="5" width="16" height="3.2" rx="1.5" fill="#0B57D0" />
+          <rect x="4" y="10.4" width="11" height="3.2" rx="1.5" fill="#2589FF" />
+          <rect x="4" y="15.8" width="6.5" height="3.2" rx="1.5" fill="#EC4899" />
+        </svg>
+      );
+    case 'cube':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" fill="#2589FF" fillOpacity="0.18" stroke="#0B57D0" strokeWidth="1.8" />
+          <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" stroke="#EC4899" strokeWidth="1.8" />
+        </svg>
+      );
+    case 'bolt':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <circle cx="12" cy="7.5" r="2.6" fill="#EC4899" />
+          <circle cx="7.5" cy="15.5" r="2.6" fill="#F97316" />
+          <circle cx="16.5" cy="15.5" r="2.6" fill="#2589FF" />
+        </svg>
+      );
+  }
+}
+
 export const LandingPage: React.FC<LandingPageProps> = ({
   domainConfig,
   templatesCatalog,
@@ -115,6 +349,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [expandedStoryId, setExpandedStoryId] = useState<string | null>(null);
   const [featuredStoryOpen, setFeaturedStoryOpen] = useState(false);
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
+  const [activeStackIdx, setActiveStackIdx] = useState(0);
+  const [stackPaused, setStackPaused] = useState(false);
 
   // Animated placeholder
   const [typedPlaceholder, setTypedPlaceholder] = useState('');
@@ -127,6 +363,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const pricingRef = useRef<HTMLElement>(null);
   const securityRef = useRef<HTMLElement>(null);
   const storiesRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (stackPaused) return;
+    const timer = window.setInterval(() => {
+      setActiveStackIdx((prev) => (prev + 1) % ORBITAL_ACTIVITY_CARDS.length);
+    }, 3400);
+    return () => window.clearInterval(timer);
+  }, [stackPaused]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -330,7 +574,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onOpenAuth('signup')}
-              className="px-4 py-2 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 px-4 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-xs sm:text-[13px] font-semibold tracking-tight shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Get started
             </button>
@@ -367,37 +611,38 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             aria-label="Navigation menu"
           >
             {/* Top Bar Inside Menu */}
-            <div className="h-16 px-4 sm:px-8 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-4 shrink-0">
-              <div className="flex items-center gap-2.5">
-                <BrandLogo size={28} />
-                <span className="font-display text-base font-bold tracking-tight text-slate-950 dark:text-white">
-                  Selvix AI Studio
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <LanguageSelector variant="compact" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenAuth('signup');
-                  }}
-                  className="px-4 py-2 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
-                >
-                  Get started
-                </button>
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.9 }}
-                  initial={{ rotate: -45, opacity: 0 }}
-                  animate={{ rotate: 0, opacity: 1 }}
-                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                  onClick={() => setMenuOpen(false)}
-                  className="w-9 h-9 rounded-full border border-slate-300 dark:border-white/15 bg-white dark:bg-white/[0.06] text-slate-800 dark:text-white flex items-center justify-center cursor-pointer"
-                  aria-label="Close menu"
-                >
-                  <X className="w-4 h-4" />
-                </motion.button>
+            <div className="h-16 px-4 sm:px-8 border-b border-slate-200/80 dark:border-white/10 shrink-0">
+              <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+                  <BrandLogo size={28} className="shrink-0" />
+                  <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap">
+                    Selvix AI Studio
+                  </span>
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenAuth('signup');
+                    }}
+                    className="h-9 px-4 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-xs sm:text-[13px] font-semibold tracking-tight shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Get started
+                  </button>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.9 }}
+                    initial={{ rotate: -45, opacity: 0 }}
+                    animate={{ rotate: 0, opacity: 1 }}
+                    transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    onClick={() => setMenuOpen(false)}
+                    className="w-9 h-9 rounded-full border border-slate-300/90 dark:border-white/15 bg-white dark:bg-white/[0.06] text-slate-800 dark:text-white flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/[0.12] transition-colors shrink-0 cursor-pointer"
+                    aria-label="Close menu"
+                  >
+                    <X className="w-4 h-4" />
+                  </motion.button>
+                </div>
               </div>
             </div>
 
@@ -606,9 +851,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         )}
       </AnimatePresence>
 
-      {/* 1. HERO SECTION (Matching Reference Image 1 + Elevated Selvix Gradient) */}
+      {/* 1. HERO SECTION (Matching Reference Image 1 + Elevated Selvix Gradient + Concentric Orbital Backdrop) */}
       <section className="relative min-h-[calc(100vh-4rem)] flex flex-col items-center justify-center px-4 sm:px-8 pt-10 pb-20 overflow-hidden">
-        {/* Lush Selvix Horizon & Prism Backdrop */}
+        {/* Lush Selvix Horizon & Prism Backdrop + Subtle Concentric Orbital Rings */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
           <div
             className="absolute inset-x-0 bottom-[-14%] h-[78%] blur-[72px] opacity-90 dark:opacity-55"
@@ -624,6 +869,53 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 'radial-gradient(circle, rgba(37, 137, 255, 0.72) 0%, rgba(168, 85, 247, 0.45) 55%, transparent 82%)',
             }}
           />
+
+          {/* Concentric Orbital Rings Behind Hero */}
+          <div className="absolute inset-0 flex items-center justify-center">
+            <div className="relative w-[540px] h-[540px] sm:w-[780px] sm:h-[780px] lg:w-[1040px] lg:h-[1040px] flex items-center justify-center">
+              <div className="absolute inset-[18%] rounded-full border border-slate-900/[0.06] dark:border-white/[0.08] selvix-orbit-cw">
+                <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#2589FF]/60" />
+                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#F97316]/60" />
+              </div>
+              <div className="absolute inset-[6%] rounded-full border border-slate-900/[0.05] dark:border-white/[0.06] selvix-orbit-ccw">
+                <span className="absolute top-1/2 -left-1 -translate-y-1/2 w-2 h-2 rounded-full bg-[#EC4899]/55" />
+                <span className="absolute top-1/2 -right-1 -translate-y-1/2 w-2 h-2 rounded-full bg-[#0B57D0]/55" />
+              </div>
+              <div className="absolute -inset-[8%] rounded-full border border-slate-900/[0.035] dark:border-white/[0.045]" />
+            </div>
+          </div>
+
+          {/* Floating Perimeter Ecosystem Nodes (Framing Hero Prompt Without Overlap) */}
+          <div className="hidden lg:block max-w-6xl mx-auto relative h-full">
+            <motion.div
+              animate={{ y: [-6, 6, -6] }}
+              transition={{ duration: 6.2, repeat: Infinity, ease: 'easeInOut' }}
+              className="absolute top-[16%] left-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/85 dark:bg-[#0D1322]/85 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+            >
+              {renderEcosystemTileIcon('grid')}
+            </motion.div>
+            <motion.div
+              animate={{ y: [5, -6, 5] }}
+              transition={{ duration: 5.4, repeat: Infinity, ease: 'easeInOut' }}
+              className="absolute top-[48%] left-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/85 dark:bg-[#0D1322]/85 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+            >
+              {renderEcosystemTileIcon('infinity')}
+            </motion.div>
+            <motion.div
+              animate={{ y: [-5, 7, -5] }}
+              transition={{ duration: 6.8, repeat: Infinity, ease: 'easeInOut' }}
+              className="absolute top-[18%] right-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/85 dark:bg-[#0D1322]/85 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+            >
+              {renderEcosystemTileIcon('ai')}
+            </motion.div>
+            <motion.div
+              animate={{ y: [6, -5, 6] }}
+              transition={{ duration: 5.8, repeat: Infinity, ease: 'easeInOut' }}
+              className="absolute top-[49%] right-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/85 dark:bg-[#0D1322]/85 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+            >
+              {renderEcosystemTileIcon('cloud')}
+            </motion.div>
+          </div>
         </div>
 
         <div className="relative z-10 w-full max-w-2xl mx-auto text-center space-y-6">
@@ -767,6 +1059,253 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <span>Explore what Selvix can build</span>
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
+        </div>
+      </section>
+
+      {/* 1B. TOP AUTO-SWIPING TRUSTED STACK + CONCENTRIC ORBITAL LIVE WORKFLOW SECTION */}
+      <section className="relative border-y border-slate-200/70 dark:border-white/10 bg-[#FAF9F6] dark:bg-[#05070D] overflow-hidden">
+        {/* Top Auto-Swiping Company & Ecosystem Strip (Above the Orbital Showcase) */}
+        <div className="border-b border-slate-200/70 dark:border-white/10 bg-white/70 dark:bg-[#070B14]/80 backdrop-blur-md py-6 space-y-4">
+          <p className="text-center text-xs font-medium text-slate-500 dark:text-slate-400 px-4">
+            Trusted across leading stacks &amp; payment networks worldwide
+          </p>
+
+          <div
+            className="selvix-marquee-group relative overflow-hidden"
+            style={{
+              maskImage: 'linear-gradient(to right, transparent, black 8%, black 92%, transparent)',
+              WebkitMaskImage:
+                'linear-gradient(to right, transparent, black 8%, black 92%, transparent)',
+            }}
+          >
+            <div className="selvix-marquee-track items-center gap-10 sm:gap-14 px-4">
+              {[...TRUSTED_SWIPE_COMPANIES, ...TRUSTED_SWIPE_COMPANIES].map((brand, idx) => (
+                <div
+                  key={`${brand.id}-${idx}`}
+                  data-no-translate="true"
+                  className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors shrink-0 select-none"
+                >
+                  {renderTrustedCompanyGlyph(brand.glyph)}
+                  <span className="font-display text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                    {brand.name}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Concentric Orbital Ecosystem & Cascading Agent Activity Cards */}
+        <div className="relative py-20 sm:py-24 px-4 sm:px-8 overflow-hidden">
+          {/* Selvix Atmospheric Prism Glow + Concentric Circular Orbit Rings */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+            <div
+              className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[75%] blur-[90px] opacity-40 dark:opacity-25"
+              style={{
+                background:
+                  'radial-gradient(48% 58% at 50% 50%, rgba(37, 137, 255, 0.34) 0%, rgba(236, 72, 153, 0.24) 48%, rgba(249, 115, 22, 0.22) 78%, transparent 100%)',
+              }}
+            />
+
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="relative w-[420px] h-[420px] sm:w-[700px] sm:h-[700px] lg:w-[960px] lg:h-[960px]">
+                <div className="absolute inset-[26%] rounded-full border border-slate-900/[0.06] dark:border-white/[0.08] selvix-orbit-cw">
+                  <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#2589FF]/65" />
+                </div>
+                <div className="absolute inset-[14%] rounded-full border border-slate-900/[0.055] dark:border-white/[0.07] selvix-orbit-ccw">
+                  <span className="absolute top-1/2 -right-1 -translate-y-1/2 w-2 h-2 rounded-full bg-[#EC4899]/65" />
+                </div>
+                <div className="absolute inset-[2%] rounded-full border border-slate-900/[0.045] dark:border-white/[0.055] selvix-orbit-cw">
+                  <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#F97316]/65" />
+                </div>
+                <div className="absolute -inset-[10%] rounded-full border border-slate-900/[0.03] dark:border-white/[0.04]" />
+              </div>
+            </div>
+
+            {/* Symmetrical Floating Orbital Ecosystem Tiles (Left & Right Flanks) */}
+            <div className="hidden md:block max-w-6xl mx-auto relative h-full">
+              {/* Left Orbit Arc */}
+              <motion.div
+                animate={{ y: [-6, 6, -6] }}
+                transition={{ duration: 5.5, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[6%] left-[12%] lg:left-[18%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('grid')}
+              </motion.div>
+              <motion.div
+                animate={{ y: [5, -6, 5] }}
+                transition={{ duration: 6.1, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[30%] left-[4%] lg:left-[9%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('spark')}
+              </motion.div>
+              <motion.div
+                animate={{ y: [-5, 5, -5] }}
+                transition={{ duration: 4.9, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[47%] left-[15%] lg:left-[21%] w-11 h-11 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('infinity')}
+              </motion.div>
+              <motion.div
+                animate={{ y: [6, -5, 6] }}
+                transition={{ duration: 6.6, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute bottom-[18%] left-[5%] lg:left-[8%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('coin')}
+              </motion.div>
+              <motion.div
+                animate={{ y: [-4, 6, -4] }}
+                transition={{ duration: 5.2, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute bottom-[6%] left-[19%] lg:left-[23%] w-11 h-11 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('layers')}
+              </motion.div>
+
+              {/* Right Orbit Arc */}
+              <motion.div
+                animate={{ y: [6, -6, 6] }}
+                transition={{ duration: 5.8, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[7%] right-[12%] lg:right-[18%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('ai')}
+              </motion.div>
+              <motion.div
+                animate={{ y: [-6, 5, -6] }}
+                transition={{ duration: 6.4, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[30%] right-[4%] lg:right-[9%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('cloud')}
+              </motion.div>
+              <motion.div
+                animate={{ y: [5, -5, 5] }}
+                transition={{ duration: 5.1, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[47%] right-[15%] lg:right-[21%] w-11 h-11 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('stack')}
+              </motion.div>
+              <motion.div
+                animate={{ y: [-5, 6, -5] }}
+                transition={{ duration: 6.7, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute bottom-[18%] right-[5%] lg:right-[8%] w-12 h-12 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('bolt')}
+              </motion.div>
+              <motion.div
+                animate={{ y: [4, -6, 4] }}
+                transition={{ duration: 5.4, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute bottom-[6%] right-[19%] lg:right-[23%] w-11 h-11 rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-[#0D1322]/95 shadow-[0_12px_28px_-10px_rgba(11,31,74,0.16)] flex items-center justify-center"
+              >
+                {renderEcosystemTileIcon('cube')}
+              </motion.div>
+            </div>
+          </div>
+
+          {/* Center Content & Animated Cascading Workflow Stack */}
+          <div className="relative z-10 max-w-2xl mx-auto text-center space-y-6">
+            {/* Unboxed Rating & Studio Proof Line */}
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+              <span>4.9 Developer Experience</span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+              <span>Instant Multi-Agent Studio</span>
+            </div>
+
+            <div className="space-y-3">
+              <h2
+                className="font-display font-bold tracking-tight text-slate-950 dark:text-white leading-[1.08]"
+                style={{ fontSize: 'clamp(1.9rem, 3.8vw, 3rem)', textWrap: 'balance' }}
+              >
+                AI-powered tools to ship remarkably fast
+              </h2>
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
+                From simple storefronts to complex SaaS portals, plan, build, and deploy everything inside one cohesive Selvix workspace.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => onOpenAuth('signup')}
+                className="h-10 px-5 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-xs sm:text-sm font-semibold shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Get started free
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection(capabilitiesRef)}
+                className="h-10 px-5 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-xs sm:text-sm font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Explore capabilities
+              </button>
+            </div>
+
+            {/* Cascading 3-Card Animated Live Activity Stack */}
+            <div
+              className="pt-4 max-w-md mx-auto"
+              onMouseEnter={() => setStackPaused(true)}
+              onMouseLeave={() => setStackPaused(false)}
+            >
+              <div className="relative flex flex-col items-center">
+                {[0, 1, 2].map((offset) => {
+                  const card =
+                    ORBITAL_ACTIVITY_CARDS[
+                      (activeStackIdx + offset) % ORBITAL_ACTIVITY_CARDS.length
+                    ];
+                  const isFront = offset === 0;
+                  const widthClass =
+                    offset === 0 ? 'w-full z-30' : offset === 1 ? 'w-[92%] z-20 -mt-3' : 'w-[84%] z-10 -mt-3';
+                  const opacityStyle = offset === 0 ? 1 : offset === 1 ? 0.88 : 0.7;
+
+                  return (
+                    <motion.button
+                      key={`${card.id}-${offset}`}
+                      type="button"
+                      onClick={() =>
+                        setActiveStackIdx((prev) => (prev + 1) % ORBITAL_ACTIVITY_CARDS.length)
+                      }
+                      initial={{ opacity: 0, y: 14, scale: 0.96 }}
+                      animate={{ opacity: opacityStyle, y: 0, scale: 1 }}
+                      transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                      className={`${widthClass} text-left rounded-2xl border border-slate-200/90 dark:border-white/15 bg-white/95 dark:bg-[#0B1222]/95 backdrop-blur-md px-4 py-3.5 shadow-[0_14px_34px_-14px_rgba(11,31,74,0.2)] flex items-center gap-3.5 transition-colors hover:border-[#0B57D0]/45 cursor-pointer`}
+                    >
+                      <div
+                        data-no-translate="true"
+                        className="w-10 h-10 rounded-full text-white font-display font-bold text-xs flex items-center justify-center shrink-0 shadow-xs"
+                        style={{ background: card.avatarGradient }}
+                      >
+                        {card.initials}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 truncate">
+                          <span
+                            data-no-translate="true"
+                            className="font-semibold text-slate-950 dark:text-white"
+                          >
+                            {card.actor}
+                          </span>{' '}
+                          <span data-no-translate="true">{t(card.verb)}</span>{' '}
+                          <span
+                            data-no-translate="true"
+                            className="font-semibold text-[#0B57D0] dark:text-[#60A5FA]"
+                          >
+                            {t(card.target)}
+                          </span>
+                        </div>
+                        <div
+                          data-no-translate="true"
+                          className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate"
+                        >
+                          {t(card.meta)}
+                        </div>
+                      </div>
+                      {isFront && (
+                        <Check className="w-4 h-4 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
+                      )}
+                    </motion.button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

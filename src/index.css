@@ -43,3 +43,60 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.45);
 }
+
+@keyframes selvix-marquee-left {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes selvix-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes selvix-orbit-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.selvix-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: selvix-marquee-left 34s linear infinite;
+}
+
+.selvix-marquee-group:hover .selvix-marquee-track {
+  animation-play-state: paused;
+}
+
+.selvix-orbit-cw {
+  will-change: transform;
+  animation: selvix-orbit-spin 56s linear infinite;
+}
+
+.selvix-orbit-ccw {
+  will-change: transform;
+  animation: selvix-orbit-reverse 72s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selvix-marquee-track,
+  .selvix-orbit-cw,
+  .selvix-orbit-ccw {
+    animation: none !important;
+  }
+}
+
