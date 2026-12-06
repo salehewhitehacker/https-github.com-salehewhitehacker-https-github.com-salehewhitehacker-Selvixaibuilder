@@ -145,6 +145,8 @@ const OrbitalAvatar: React.FC<{
       <img
         src={avatarUrl}
         alt={actor}
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setImgError(true)}
         className="w-10 h-10 rounded-full object-cover shrink-0 border border-slate-200/80 dark:border-white/20 shadow-xs"
@@ -1620,6 +1622,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <img
                     src={featuredBg}
                     alt={featuredStory.company}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="absolute inset-0 w-full h-full object-cover opacity-50 transition-transform duration-700"
                   />
@@ -1751,6 +1755,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                   <img
                                     src={story.imageUrl}
                                     alt={story.company}
+                                    loading="lazy"
+                                    decoding="async"
                                     referrerPolicy="no-referrer"
                                     className="w-full h-full object-cover"
                                   />
@@ -2136,6 +2142,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <img
                         src={tpl.previewImage}
                         alt={tpl.name}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />

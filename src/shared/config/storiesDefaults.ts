@@ -12,7 +12,7 @@ export const DEFAULT_CUSTOMER_STORIES: CustomerStoryDTO[] = [
       'Every client pitch required 2–3 weeks of manual frontend setup, custom M-Pesa/Stripe form wiring, and separate hosting scripts.',
     outcomeText:
       'Launches branded, mobile-ready client prototypes and billing portals in under 6 minutes with universal ZIP and domain export.',
-    imageUrl: '/src/assets/images/story_paybridge_studio_1796486084825.jpg',
+    imageUrl: '/src/assets/images/tpl_saas_dashboard_1795507189815.jpg',
     metrics: [
       { value: '50%+', label: 'less time from brief to demo' },
       { value: '3–4', label: 'interactive apps built per week' },
@@ -31,7 +31,7 @@ export const DEFAULT_CUSTOMER_STORIES: CustomerStoryDTO[] = [
     beforeText: 'Manual WhatsApp orders and spreadsheet stock tracking across 4 branches.',
     outcomeText:
       'Launched a custom React storefront + admin ledger in under 48 hours, saving $640/month.',
-    imageUrl: '/src/assets/images/story_kilimanjaro_commerce_1796486084641.jpg',
+    imageUrl: '/src/assets/images/tpl_ecommerce_store_1795507188262.jpg',
     metrics: [
       { value: '$640/mo', label: 'SaaS spend saved' },
       { value: '48 hrs', label: 'brief to live launch' },
@@ -49,7 +49,7 @@ export const DEFAULT_CUSTOMER_STORIES: CustomerStoryDTO[] = [
     beforeText: 'Waiting 3 weeks per client for custom landing pages and payment forms.',
     outcomeText:
       'Ships 3–4 tailored client prototypes every week with clean ZIP & custom domain handoff.',
-    imageUrl: '/src/assets/images/story_dar_nairobi_ops_1796486084716.jpg',
+    imageUrl: '/src/assets/images/tpl_business_website_1795507187869.jpg',
     metrics: [
       { value: '14 SMEs', label: 'onboarded portals' },
       { value: '4x', label: 'faster client delivery' },
@@ -66,7 +66,7 @@ export const DEFAULT_CUSTOMER_STORIES: CustomerStoryDTO[] = [
       'Digitized patient check-in, doctor schedules, and billing summaries without hiring an external agency.',
     beforeText: 'Paper intake registers and delayed end-of-day reconciliation.',
     outcomeText: 'Cut patient check-in time by 58% across 2 outpatient clinics.',
-    imageUrl: '/src/assets/images/story_nuru_clinics_1796486084810.jpg',
+    imageUrl: '/src/assets/images/tpl_school_portal_1795507189502.jpg',
     metrics: [
       { value: '58%', label: 'faster patient check-in' },
       { value: '2', label: 'clinics live in week 1' },

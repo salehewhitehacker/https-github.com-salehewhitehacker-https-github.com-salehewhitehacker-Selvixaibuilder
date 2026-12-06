@@ -32,6 +32,11 @@ publicCatalogRouter.get('/catalog', async (req, res) => {
   try {
     const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : undefined;
     const catalog = await getPublicCatalog(uid || undefined);
+    if (!uid) {
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    } else {
+      res.setHeader('Cache-Control', 'private, no-store');
+    }
     res.json(catalog);
   } catch (err) {
     console.error('[Public Catalog Error]', err);
@@ -42,6 +47,7 @@ publicCatalogRouter.get('/catalog', async (req, res) => {
 publicCatalogRouter.get('/domains', async (_req, res) => {
   try {
     const domains = await getEffectiveDomainConfig();
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     res.json({ domains });
   } catch (err) {
     console.error('[Public Domains Error]', err);
@@ -55,6 +61,7 @@ publicCatalogRouter.get('/legal', async (_req, res) => {
       getPublicLegalDocuments(),
       getEffectiveDomainConfig(),
     ]);
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     res.json({ documents, domains });
   } catch (err) {
     console.error('[Public Legal Error]', err);

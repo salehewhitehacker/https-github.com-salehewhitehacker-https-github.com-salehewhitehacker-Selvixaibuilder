@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { Menu } from 'lucide-react';
 import { auth } from './lib/firebase.ts';
@@ -40,29 +40,85 @@ import {
   type VerifiedPublicUserDTO,
 } from './client/services/platformApi.ts';
 import { Sidebar, type ProjectListFilter } from './client/components/Sidebar.tsx';
-import { AppearanceModal } from './client/components/AppearancePanel.tsx';
-import { SearchModal } from './client/components/SearchModal.tsx';
-import { InviteBottomSheet } from './client/components/InviteBottomSheet.tsx';
-import { DashboardPage } from './client/pages/DashboardPage.tsx';
-import { BuilderWorkspacePage } from './client/pages/BuilderWorkspacePage.tsx';
-import { ProjectsPage } from './client/pages/ProjectsPage.tsx';
-import { AnalyticsPage } from './client/pages/AnalyticsPage.tsx';
-import { TemplatesPage } from './client/pages/TemplatesPage.tsx';
-import { UsagePage } from './client/pages/UsagePage.tsx';
-import { PlansPage } from './client/pages/PlansPage.tsx';
-import { SettingsPage } from './client/pages/SettingsPage.tsx';
-import { HelpSupportPage } from './client/pages/HelpSupportPage.tsx';
-import { ProfilePage } from './client/pages/ProfilePage.tsx';
-import { DeploymentsPage } from './client/pages/DeploymentsPage.tsx';
-import { IntegrationsPage } from './client/pages/IntegrationsPage.tsx';
-import { AdminLoginPage } from './client/pages/AdminLoginPage.tsx';
-import { AdminDashboardPage } from './client/pages/AdminDashboardPage.tsx';
 import { LandingPage } from './client/pages/LandingPage.tsx';
-import { AuthPage, type AuthProviderId } from './client/pages/AuthPage.tsx';
-import { LegalPage } from './client/pages/LegalPage.tsx';
+import type { AuthProviderId } from './client/pages/AuthPage.tsx';
+
+const AppearanceModal = lazy(() =>
+  import('./client/components/AppearancePanel.tsx').then((m) => ({ default: m.AppearanceModal }))
+);
+const SearchModal = lazy(() =>
+  import('./client/components/SearchModal.tsx').then((m) => ({ default: m.SearchModal }))
+);
+const InviteBottomSheet = lazy(() =>
+  import('./client/components/InviteBottomSheet.tsx').then((m) => ({ default: m.InviteBottomSheet }))
+);
+const DashboardPage = lazy(() =>
+  import('./client/pages/DashboardPage.tsx').then((m) => ({ default: m.DashboardPage }))
+);
+const BuilderWorkspacePage = lazy(() =>
+  import('./client/pages/BuilderWorkspacePage.tsx').then((m) => ({
+    default: m.BuilderWorkspacePage,
+  }))
+);
+const ProjectsPage = lazy(() =>
+  import('./client/pages/ProjectsPage.tsx').then((m) => ({ default: m.ProjectsPage }))
+);
+const AnalyticsPage = lazy(() =>
+  import('./client/pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage }))
+);
+const TemplatesPage = lazy(() =>
+  import('./client/pages/TemplatesPage.tsx').then((m) => ({ default: m.TemplatesPage }))
+);
+const UsagePage = lazy(() =>
+  import('./client/pages/UsagePage.tsx').then((m) => ({ default: m.UsagePage }))
+);
+const PlansPage = lazy(() =>
+  import('./client/pages/PlansPage.tsx').then((m) => ({ default: m.PlansPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./client/pages/SettingsPage.tsx').then((m) => ({ default: m.SettingsPage }))
+);
+const HelpSupportPage = lazy(() =>
+  import('./client/pages/HelpSupportPage.tsx').then((m) => ({ default: m.HelpSupportPage }))
+);
+const ProfilePage = lazy(() =>
+  import('./client/pages/ProfilePage.tsx').then((m) => ({ default: m.ProfilePage }))
+);
+const DeploymentsPage = lazy(() =>
+  import('./client/pages/DeploymentsPage.tsx').then((m) => ({ default: m.DeploymentsPage }))
+);
+const IntegrationsPage = lazy(() =>
+  import('./client/pages/IntegrationsPage.tsx').then((m) => ({ default: m.IntegrationsPage }))
+);
+const AdminLoginPage = lazy(() =>
+  import('./client/pages/AdminLoginPage.tsx').then((m) => ({ default: m.AdminLoginPage }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('./client/pages/AdminDashboardPage.tsx').then((m) => ({ default: m.AdminDashboardPage }))
+);
+const AuthPage = lazy(() =>
+  import('./client/pages/AuthPage.tsx').then((m) => ({ default: m.AuthPage }))
+);
+const LegalPage = lazy(() =>
+  import('./client/pages/LegalPage.tsx').then((m) => ({ default: m.LegalPage }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-screen w-full flex items-center justify-center bg-[#FAF9F6] dark:bg-[#05070D]">
+      <div className="w-7 h-7 rounded-full border-2 border-[#0B57D0]/25 border-t-[#0B57D0] animate-spin" />
+    </div>
+  );
+}
 
 const PENDING_INVITE_STORAGE_KEY = 'selvix_pending_invite_code';
 const PUBLIC_AUTH_STORAGE_KEY = 'selvix_public_auth_v1';
+
+const ADMIN_SECRET_PATH = (() => {
+  const raw = (import.meta.env.VITE_ADMIN_PATH || '/svx-dash-3Tn7W.html').trim();
+  const normalized = raw.startsWith('/') ? raw : `/${raw}`;
+  return normalized.replace(/\/+$/, '') || '/svx-dash-3Tn7W.html';
+})();
 
 interface SavedPublicAuthState {
   signedIn: boolean;
@@ -98,8 +154,7 @@ function savePublicAuthState(next: SavedPublicAuthState): void {
 function resolveInitialRoute(): AppRoute {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
-  if (path === '/admin/login') return 'admin-login';
-  if (path === '/admin') return 'admin';
+  if (path === ADMIN_SECRET_PATH) return 'admin-login';
   if (path === '/deployments') return 'deployments';
   if (path === '/integrations') return 'integrations';
   if (path === '/analytics') return 'analytics';
@@ -348,7 +403,7 @@ export default function App() {
       .catch(() => {});
   }, [isAuthenticated, userProfile.id, setUserProfile]);
 
-  // Keep browser URL synced with /admin and /admin/login and support back/forward
+  // Keep browser URL synced with routes and support back/forward
   useEffect(() => {
     const onPopState = () => {
       setRoute(resolveInitialRoute());
@@ -360,10 +415,8 @@ export default function App() {
   const syncUrlForRoute = useCallback((nextRoute: AppRoute) => {
     if (typeof window === 'undefined') return;
     const targetPath =
-      nextRoute === 'admin-login'
-        ? '/admin/login'
-        : nextRoute === 'admin'
-        ? '/admin'
+      nextRoute === 'admin-login' || nextRoute === 'admin'
+        ? ADMIN_SECRET_PATH
         : nextRoute === 'deployments'
         ? '/deployments'
         : nextRoute === 'integrations'
@@ -378,7 +431,7 @@ export default function App() {
     }
   }, []);
 
-  // Enforce backend session verification whenever entering /admin
+  // Enforce backend session verification whenever entering hidden Admin route
   useEffect(() => {
     if (route !== 'admin') return;
     if (!adminToken || !adminSession) {
@@ -582,59 +635,65 @@ export default function App() {
     syncUrlForRoute('dashboard');
   }, [savedAuthState.lastUsedProvider, syncUrlForRoute]);
 
-  // Full-screen dedicated Admin Authentication route (/admin/login)
+  // Full-screen dedicated hidden Admin Authentication route
   if (route === 'admin-login' || (route === 'admin' && (!adminToken || !adminSession))) {
     return (
-      <AdminLoginPage
-        onAuthenticated={(token, user) => {
-          setAdminToken(token);
-          setAdminSession(user);
-          setRoute('admin');
-          syncUrlForRoute('admin');
-        }}
-        onBackToApp={() => handleNavigate('dashboard')}
-      />
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <AdminLoginPage
+          onAuthenticated={(token, user) => {
+            setAdminToken(token);
+            setAdminSession(user);
+            setRoute('admin');
+            syncUrlForRoute('admin');
+          }}
+          onBackToApp={() => handleNavigate('dashboard')}
+        />
+      </Suspense>
     );
   }
 
-  // Protected Admin Dashboard route (/admin)
+  // Protected Admin Dashboard route
   if (route === 'admin' && adminToken && adminSession) {
     return (
-      <AdminDashboardPage
-        token={adminToken}
-        initialUser={adminSession}
-        onUnauthorized={() => {
-          setAdminToken(null);
-          setAdminSession(null);
-          setRoute('admin-login');
-          syncUrlForRoute('admin-login');
-        }}
-        onBackToApp={() => handleNavigate('dashboard')}
-        onCatalogUpdated={refreshCatalog}
-        onPreviewLegal={(doc) => openLegalPage(doc)}
-      />
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <AdminDashboardPage
+          token={adminToken}
+          initialUser={adminSession}
+          onUnauthorized={() => {
+            setAdminToken(null);
+            setAdminSession(null);
+            setRoute('admin-login');
+            syncUrlForRoute('admin-login');
+          }}
+          onBackToApp={() => handleNavigate('dashboard')}
+          onCatalogUpdated={refreshCatalog}
+          onPreviewLegal={(doc) => openLegalPage(doc)}
+        />
+      </Suspense>
     );
   }
 
   // Dedicated Full-Page Legal Documentation (/privacy & /terms)
   if (route === 'privacy' || route === 'terms') {
     return (
-      <LegalPage
-        docType={route}
-        legalDocuments={legalDocuments}
-        domainConfig={domainConfig}
-        isAuthenticated={isAuthenticated}
-        onSwitchDoc={(nextDoc) => {
-          setRoute(nextDoc);
-          syncUrlForRoute(nextDoc);
-        }}
-        onBack={handleCloseLegalPage}
-        onOpenAuth={(mode) => {
-          setPublicAuthScreen(mode);
-          setRoute('dashboard');
-          syncUrlForRoute('dashboard');
-        }}
-      />
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <LegalPage
+          docType={route}
+          legalDocuments={legalDocuments}
+          domainConfig={domainConfig}
+          isAuthenticated={isAuthenticated}
+          onSwitchDoc={(nextDoc) => {
+            setRoute(nextDoc);
+            syncUrlForRoute(nextDoc);
+          }}
+          onBack={handleCloseLegalPage}
+          onOpenAuth={(mode) => {
+            setPublicAuthScreen(mode);
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -642,16 +701,18 @@ export default function App() {
   if (!isAuthenticated) {
     if (publicAuthScreen === 'signup' || publicAuthScreen === 'login') {
       return (
-        <AuthPage
-          initialMode={publicAuthScreen}
-          lastUsedProvider={savedAuthState.lastUsedProvider}
-          pendingPromptPreview={pendingPrompt?.prompt ?? pendingLandingTemplate?.name ?? null}
-          supportEmail={domainConfig.supportEmail}
-          studioDomain={domainConfig.studioDomain}
-          onBack={() => setPublicAuthScreen('landing')}
-          onOpenLegal={(doc) => openLegalPage(doc, publicAuthScreen)}
-          onAuthenticated={handlePublicAuthenticated}
-        />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <AuthPage
+            initialMode={publicAuthScreen}
+            lastUsedProvider={savedAuthState.lastUsedProvider}
+            pendingPromptPreview={pendingPrompt?.prompt ?? pendingLandingTemplate?.name ?? null}
+            supportEmail={domainConfig.supportEmail}
+            studioDomain={domainConfig.studioDomain}
+            onBack={() => setPublicAuthScreen('landing')}
+            onOpenLegal={(doc) => openLegalPage(doc, publicAuthScreen)}
+            onAuthenticated={handlePublicAuthenticated}
+          />
+        </Suspense>
       );
     }
 
@@ -702,6 +763,13 @@ export default function App() {
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center">
+              <div className="w-6 h-6 rounded-full border-2 border-[#0B57D0]/25 border-t-[#0B57D0] animate-spin" />
+            </div>
+          }
+        >
         {route === 'dashboard' && (
           <div className="lg:hidden flex items-center justify-between px-4 h-12 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] shrink-0">
             <button
@@ -881,34 +949,43 @@ export default function App() {
             />
           </div>
         )}
+        </Suspense>
       </div>
 
-      <SearchModal
-        open={searchOpen}
-        projects={projects}
-        templatesCatalog={templatesCatalog}
-        templatesAvailable={templatesAvailableForUser}
-        onSelectProject={handleOpenProject}
-        onSelectTemplate={handleUseTemplate}
-        onClose={() => setSearchOpen(false)}
-      />
+      <Suspense fallback={null}>
+        {searchOpen && (
+          <SearchModal
+            open={searchOpen}
+            projects={projects}
+            templatesCatalog={templatesCatalog}
+            templatesAvailable={templatesAvailableForUser}
+            onSelectProject={handleOpenProject}
+            onSelectTemplate={handleUseTemplate}
+            onClose={() => setSearchOpen(false)}
+          />
+        )}
 
-      <InviteBottomSheet
-        open={inviteOpen}
-        userId={userProfile.id}
-        userEmail={userProfile.email}
-        onClose={() => setInviteOpen(false)}
-      />
+        {inviteOpen && (
+          <InviteBottomSheet
+            open={inviteOpen}
+            userId={userProfile.id}
+            userEmail={userProfile.email}
+            onClose={() => setInviteOpen(false)}
+          />
+        )}
 
-      <AppearanceModal
-        open={appearanceOpen}
-        onClose={() => setAppearanceOpen(false)}
-        themePreference={themePreference}
-        resolvedTheme={theme}
-        onSelectTheme={setTheme}
-        dashboardBackground={dashboardBackground}
-        onSelectDashboardBackground={setDashboardBackground}
-      />
+        {appearanceOpen && (
+          <AppearanceModal
+            open={appearanceOpen}
+            onClose={() => setAppearanceOpen(false)}
+            themePreference={themePreference}
+            resolvedTheme={theme}
+            onSelectTheme={setTheme}
+            dashboardBackground={dashboardBackground}
+            onSelectDashboardBackground={setDashboardBackground}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

@@ -39,6 +39,7 @@ import {
   getEffectiveGeminiRuntimeConfig,
   getSafeAIConfigSummary,
   getSafeIntegrationsSummary,
+  invalidatePublicCatalogCache,
   normalizeGatewayRules,
   normalizeSupportedGeminiModel,
   resolveEffectiveWatermark,
@@ -635,6 +636,7 @@ adminRouter.post(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({ ok: true, ...result });
     } catch (err) {
       console.error('[Admin Restore Default Templates Error]', err);
@@ -742,6 +744,7 @@ adminRouter.post(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.status(201).json({
         ok: true,
         template: {
@@ -838,6 +841,7 @@ adminRouter.patch(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({
         ok: true,
         template: {
@@ -891,6 +895,7 @@ adminRouter.delete(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({ ok: true, deletedId: id });
     } catch (err) {
       console.error('[Admin Delete Template Error]', err);
@@ -932,6 +937,7 @@ adminRouter.delete(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({ ok: true, deletedCount: deletedRows.length });
     } catch (err) {
       console.error('[Admin Bulk/Clear Templates Error]', err);
@@ -1052,6 +1058,7 @@ adminRouter.patch(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({
         ok: true,
         plan: {
@@ -2531,6 +2538,7 @@ adminRouter.put(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({ ok: true, ...updated });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save domain configuration.';
@@ -2627,6 +2635,7 @@ adminRouter.put(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({ ok: true, document: updated });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save legal document.';
@@ -2667,6 +2676,7 @@ adminRouter.post(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({ ok: true, document: restored });
     } catch (err) {
       console.error('[Admin Legal Reset Error]', err);
@@ -2726,6 +2736,7 @@ adminRouter.post(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({ ok: true, story });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save customer story.';
@@ -2770,6 +2781,7 @@ adminRouter.put(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({ ok: true, story });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to update customer story.';
@@ -2806,6 +2818,7 @@ adminRouter.delete(
         actor.ipAddress
       );
 
+      invalidatePublicCatalogCache();
       res.json({ ok: true });
     } catch (err) {
       console.error('[Admin Story Delete Error]', err);
@@ -2835,6 +2848,7 @@ adminRouter.post(
         { count: stories.length },
         actor.ipAddress
       );
+      invalidatePublicCatalogCache();
       res.json({ ok: true, stories });
     } catch (err) {
       console.error('[Admin Stories Restore Error]', err);

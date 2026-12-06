@@ -475,14 +475,27 @@ export async function restoreDefaultTemplates(
   });
 }
 
-export async function getPublicCatalog(ownerUid?: string): Promise<{
+interface PublicCatalogPayload {
   templates: PlatformTemplateSummary[];
   templatesEnabledForUser: boolean;
   plans: PlanConfigDTO[];
   domains: DomainConfigDTO;
   legalDocuments: LegalDocumentsBundleDTO;
   customerStories: CustomerStoryDTO[];
-}> {
+}
+
+const PUBLIC_CATALOG_CACHE_TTL_MS = 30_000;
+let anonymousCatalogCache: { expiresAt: number; payload: PublicCatalogPayload } | null = null;
+
+export function invalidatePublicCatalogCache(): void {
+  anonymousCatalogCache = null;
+}
+
+export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalogPayload> {
+  if (!ownerUid && anonymousCatalogCache && anonymousCatalogCache.expiresAt > Date.now()) {
+    return anonymousCatalogCache.payload;
+  }
+
   await ensurePlatformCatalogSeeded();
   const starterById = new Map(STARTER_TEMPLATES.map((t) => [t.id, t]));
   const [domains, legalDocs, stories] = await Promise.all([
@@ -490,80 +503,93 @@ export async function getPublicCatalog(ownerUid?: string): Promise<{
     getPublicLegalDocuments(),
     getPublicCustomerStories(),
   ]);
-  return withRlsContext(ownerUid || 'public', ownerUid ? 'system_auth' : 'public', async (tx) => {
-    const [tplRows, planRows, userRows] = await Promise.all([
-      tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name)),
-      tx.select().from(planConfigs),
-      ownerUid
-        ? tx
-            .select({ templatesEnabled: users.templatesEnabled })
-            .from(users)
-            .where(eq(users.uid, ownerUid))
-            .limit(1)
-        : Promise.resolve([]),
-    ]);
+  const payload = await withRlsContext(
+    ownerUid || 'public',
+    ownerUid ? 'system_auth' : 'public',
+    async (tx) => {
+      const [tplRows, planRows, userRows] = await Promise.all([
+        tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name)),
+        tx.select().from(planConfigs),
+        ownerUid
+          ? tx
+              .select({ templatesEnabled: users.templatesEnabled })
+              .from(users)
+              .where(eq(users.uid, ownerUid))
+              .limit(1)
+          : Promise.resolve([]),
+      ]);
 
-    const templatesEnabledForUser = Boolean(userRows[0]?.templatesEnabled);
-    const activeRows = tplRows.filter((row) => row.isActive === true);
+      const templatesEnabledForUser = Boolean(userRows[0]?.templatesEnabled);
+      const activeRows = tplRows.filter((row) => row.isActive === true);
 
-    // Only expose templates if templates are enabled for that registered user AND marked active by Admin
-    const visibleRows = templatesEnabledForUser ? activeRows : [];
+      // Only expose templates if templates are enabled for that registered user AND marked active by Admin
+      const visibleRows = templatesEnabledForUser ? activeRows : [];
 
-    const templates: PlatformTemplateSummary[] = visibleRows.map((row) => {
-      const starter = starterById.get(row.id);
-      const files =
-        row.filesJson && Object.keys(row.filesJson).length > 0
-          ? row.filesJson
-          : starter?.files ??
-            buildCustomTemplateFiles({
-              name: row.name,
-              category: row.category,
-              tagline: row.tagline,
-              description: row.description,
-            });
-      return {
-        id: row.id,
-        name: row.name,
-        category: row.category,
-        tagline: row.tagline,
-        description: row.description,
-        targetUseCase: row.targetUseCase,
-        previewImage: row.previewImage,
-        files,
-        filesCount: Object.keys(files).length,
-        isActive: row.isActive,
-        updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
-      };
-    });
-
-    const order = ['Free', 'Pay-As-You-Go', 'Pro', 'Business', 'White-Label', 'Enterprise'];
-    const plans: PlanConfigDTO[] = planRows
-      .map((row) => ({
-        id: row.id,
-        name: row.name,
-        subtitle: row.subtitle,
-        monthlyPriceUsd: row.monthlyPriceUsd,
-        defaultMonthlyCredits: row.defaultMonthlyCredits,
-        features: Array.isArray(row.featuresJson) ? row.featuresJson : [],
-        tiers: Array.isArray(row.tiersJson) ? row.tiersJson : [],
-        highlighted: row.highlighted,
-        updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
-      }))
-      .sort((a, b) => {
-        const ia = order.indexOf(a.id);
-        const ib = order.indexOf(b.id);
-        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      const templates: PlatformTemplateSummary[] = visibleRows.map((row) => {
+        const starter = starterById.get(row.id);
+        const files =
+          row.filesJson && Object.keys(row.filesJson).length > 0
+            ? row.filesJson
+            : starter?.files ??
+              buildCustomTemplateFiles({
+                name: row.name,
+                category: row.category,
+                tagline: row.tagline,
+                description: row.description,
+              });
+        return {
+          id: row.id,
+          name: row.name,
+          category: row.category,
+          tagline: row.tagline,
+          description: row.description,
+          targetUseCase: row.targetUseCase,
+          previewImage: row.previewImage,
+          files,
+          filesCount: Object.keys(files).length,
+          isActive: row.isActive,
+          updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+        };
       });
 
-    return {
-      templates,
-      templatesEnabledForUser,
-      plans,
-      domains,
-      legalDocuments: legalDocs,
-      customerStories: stories,
+      const order = ['Free', 'Pay-As-You-Go', 'Pro', 'Business', 'White-Label', 'Enterprise'];
+      const plans: PlanConfigDTO[] = planRows
+        .map((row) => ({
+          id: row.id,
+          name: row.name,
+          subtitle: row.subtitle,
+          monthlyPriceUsd: row.monthlyPriceUsd,
+          defaultMonthlyCredits: row.defaultMonthlyCredits,
+          features: Array.isArray(row.featuresJson) ? row.featuresJson : [],
+          tiers: Array.isArray(row.tiersJson) ? row.tiersJson : [],
+          highlighted: row.highlighted,
+          updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+        }))
+        .sort((a, b) => {
+          const ia = order.indexOf(a.id);
+          const ib = order.indexOf(b.id);
+          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        });
+
+      return {
+        templates,
+        templatesEnabledForUser,
+        plans,
+        domains,
+        legalDocuments: legalDocs,
+        customerStories: stories,
+      };
+    }
+  );
+
+  if (!ownerUid) {
+    anonymousCatalogCache = {
+      expiresAt: Date.now() + PUBLIC_CATALOG_CACHE_TTL_MS,
+      payload,
     };
-  });
+  }
+
+  return payload;
 }
 
 export async function getSafeAIConfigSummary(

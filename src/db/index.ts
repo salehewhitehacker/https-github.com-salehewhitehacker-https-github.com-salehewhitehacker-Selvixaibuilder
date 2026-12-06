@@ -60,11 +60,26 @@ function attachClientErrorGuard(client: PoolClient) {
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const databaseUrl = process.env.DATABASE_URL?.trim();
+    const useSsl =
+      process.env.SQL_SSL === 'true' ||
+      Boolean(databaseUrl && !databaseUrl.includes('localhost') && !databaseUrl.includes('127.0.0.1'));
+
+    const poolConfig = databaseUrl
+      ? {
+          connectionString: databaseUrl,
+          ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+        }
+      : {
+          host: process.env.SQL_HOST,
+          user: process.env.SQL_USER,
+          password: process.env.SQL_PASSWORD,
+          database: process.env.SQL_DB_NAME,
+          ...(process.env.SQL_SSL === 'true' ? { ssl: { rejectUnauthorized: false } } : {}),
+        };
+
     global._postgresPool = new Pool({
-      host: process.env.SQL_HOST,
-      user: process.env.SQL_USER,
-      password: process.env.SQL_PASSWORD,
-      database: process.env.SQL_DB_NAME,
+      ...poolConfig,
       max: 10,
       min: 0,
       idleTimeoutMillis: 10000,

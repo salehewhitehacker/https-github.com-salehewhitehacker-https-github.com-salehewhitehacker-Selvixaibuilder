@@ -1,0 +1,767 @@
+-- ============================================================================
+-- SELVIX AI STUDIO — Supabase PostgreSQL Schema & Row Level Security (RLS)
+-- Paste and execute this entire script inside Supabase Dashboard -> SQL Editor.
+-- All statements are idempotent (safe to re-run without dropping existing data).
+-- ============================================================================
+
+-- 1. Users
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  uid TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL UNIQUE,
+  full_name TEXT NOT NULL,
+  workspace_name TEXT NOT NULL DEFAULT 'Selvix Workspace',
+  region TEXT NOT NULL DEFAULT 'Africa / Global',
+  plan_tier TEXT NOT NULL DEFAULT 'Free',
+  credits_balance INTEGER NOT NULL DEFAULT 30,
+  monthly_credits_limit INTEGER NOT NULL DEFAULT 30,
+  top_up_credits INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  watermark_override TEXT NOT NULL DEFAULT 'auto',
+  templates_enabled BOOLEAN NOT NULL DEFAULT false,
+  last_active_at TIMESTAMP DEFAULT NOW(),
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- 2. User Roles (RBAC)
+CREATE TABLE IF NOT EXISTS user_roles (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'user',
+  assigned_by_uid TEXT,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- 3. Admin Credentials
+CREATE TABLE IF NOT EXISTS admin_credentials (
+  id SERIAL PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  owner_uid TEXT NOT NULL,
+  owner_email TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  two_factor_enabled BOOLEAN NOT NULL DEFAULT false,
+  two_factor_secret TEXT,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- 4. Admin Sessions
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  id SERIAL PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  user_uid TEXT NOT NULL,
+  role TEXT NOT NULL,
+  auth_method TEXT NOT NULL,
+  ip_address TEXT,
+  expires_at TIMESTAMP NOT NULL,
+  revoked_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- 5. Platform Templates
+CREATE TABLE IF NOT EXISTS platform_templates (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  tagline TEXT NOT NULL,
+  description TEXT NOT NULL,
+  target_use_case TEXT NOT NULL,
+  preview_image TEXT NOT NULL,
+  files_json JSONB,
+  is_active BOOLEAN NOT NULL DEFAULT false,
+  updated_by TEXT,
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- 6. Plan Configs
+CREATE TABLE IF NOT EXISTS plan_configs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  subtitle TEXT NOT NULL,
+  monthly_price_usd INTEGER NOT NULL DEFAULT 0,
+  default_monthly_credits INTEGER NOT NULL DEFAULT 30,
+  features_json JSONB NOT NULL,
+  tiers_json JSONB NOT NULL,
+  highlighted BOOLEAN NOT NULL DEFAULT false,
+  updated_by TEXT,
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- 7. AI System Settings
+CREATE TABLE IF NOT EXISTS ai_system_settings (
+  id TEXT PRIMARY KEY,
+  active_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
+  fallback_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
+  free_tier_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
+  pro_tier_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
+  architect_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
+  coder_model TEXT NOT NULL DEFAULT 'deepseek/deepseek-chat-v3-0324',
+  debugger_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
+  multi_agent_enabled BOOLEAN NOT NULL DEFAULT true,
+  default_watermark_enabled BOOLEAN NOT NULL DEFAULT true,
+  api_key_override_encrypted TEXT,
+  openrouter_key_encrypted TEXT,
+  deepseek_key_encrypted TEXT,
+  groq_key_encrypted TEXT,
+  max_tokens_per_request INTEGER NOT NULL DEFAULT 32000,
+  daily_free_credits INTEGER NOT NULL DEFAULT 5,
+  maintenance_mode BOOLEAN NOT NULL DEFAULT false,
+  request10_migrated BOOLEAN NOT NULL DEFAULT false,
+  updated_by TEXT,
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- 8. Immutable Audit Logs
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id SERIAL PRIMARY KEY,
+  actor_uid TEXT NOT NULL,
+  actor_email TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  details JSONB NOT NULL,
+  ip_address TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 9. Analytics Events
+CREATE TABLE IF NOT EXISTS analytics_events (
+  id SERIAL PRIMARY KEY,
+  project_id TEXT NOT NULL DEFAULT 'platform',
+  owner_uid TEXT NOT NULL DEFAULT 'platform',
+  visitor_hash TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  event_type TEXT NOT NULL DEFAULT 'page_view',
+  page_path TEXT NOT NULL DEFAULT '/',
+  source TEXT NOT NULL DEFAULT 'Direct',
+  device_type TEXT NOT NULL DEFAULT 'Desktop',
+  country_code TEXT NOT NULL DEFAULT 'TZ',
+  country_name TEXT NOT NULL DEFAULT 'Tanzania',
+  duration_sec INTEGER NOT NULL DEFAULT 45,
+  bounced BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 10. Published Deployments
+CREATE TABLE IF NOT EXISTS published_deployments (
+  slug TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  owner_uid TEXT NOT NULL,
+  title TEXT NOT NULL,
+  bundled_code TEXT NOT NULL,
+  bundled_css TEXT NOT NULL DEFAULT '',
+  files_count INTEGER NOT NULL DEFAULT 0,
+  visits_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  is_featured BOOLEAN NOT NULL DEFAULT false,
+  deploy_engine TEXT NOT NULL DEFAULT 'selvix_local_dev',
+  active_run_id TEXT,
+  framework TEXT NOT NULL DEFAULT 'react-vite',
+  external_url TEXT,
+  custom_domain TEXT,
+  show_watermark BOOLEAN NOT NULL DEFAULT true,
+  source_files_json JSONB,
+  published_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 11. Deployment Configs
+CREATE TABLE IF NOT EXISTS deployment_configs (
+  project_id TEXT PRIMARY KEY,
+  owner_uid TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  framework TEXT NOT NULL DEFAULT 'auto',
+  detected_framework TEXT NOT NULL DEFAULT 'react-vite',
+  build_command TEXT NOT NULL DEFAULT 'vite build',
+  install_command TEXT NOT NULL DEFAULT 'npm ci',
+  output_directory TEXT NOT NULL DEFAULT 'dist',
+  root_directory TEXT NOT NULL DEFAULT '.',
+  node_version TEXT NOT NULL DEFAULT '22',
+  custom_domain TEXT,
+  custom_domain_verified BOOLEAN NOT NULL DEFAULT false,
+  auto_ssl_enabled BOOLEAN NOT NULL DEFAULT true,
+  environment_mode TEXT NOT NULL DEFAULT 'local_dev',
+  runtime_type TEXT NOT NULL DEFAULT 'static',
+  hosting_plan TEXT NOT NULL DEFAULT 'starter',
+  cpu_limit TEXT NOT NULL DEFAULT '1.0',
+  memory_limit_mb INTEGER NOT NULL DEFAULT 512,
+  timeout_sec INTEGER NOT NULL DEFAULT 60,
+  db_provisioned BOOLEAN NOT NULL DEFAULT false,
+  env_var_keys_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 12. Deployment Runs
+CREATE TABLE IF NOT EXISTS deployment_runs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  owner_uid TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  version_number INTEGER NOT NULL DEFAULT 1,
+  title TEXT NOT NULL,
+  environment TEXT NOT NULL DEFAULT 'local_dev',
+  status TEXT NOT NULL DEFAULT 'queued',
+  trigger_type TEXT NOT NULL DEFAULT 'manual',
+  framework TEXT NOT NULL DEFAULT 'react-vite',
+  build_command TEXT NOT NULL DEFAULT 'vite build',
+  output_directory TEXT NOT NULL DEFAULT 'dist',
+  files_count INTEGER NOT NULL DEFAULT 0,
+  bundle_size_bytes INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  deployment_credits_used INTEGER NOT NULL DEFAULT 0,
+  live_url TEXT,
+  future_domain_url TEXT NOT NULL,
+  custom_domain TEXT,
+  ssl_status TEXT NOT NULL DEFAULT 'not_configured',
+  logs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  validation_json JSONB,
+  bundled_code TEXT,
+  bundled_css TEXT,
+  artifact_checksum TEXT,
+  error_message TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMP
+);
+
+-- 13. User Projects Directory
+CREATE TABLE IF NOT EXISTS user_projects (
+  project_id TEXT PRIMARY KEY,
+  owner_uid TEXT NOT NULL,
+  owner_email TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  subdomain_slug TEXT NOT NULL DEFAULT '',
+  files_count INTEGER NOT NULL DEFAULT 0,
+  watermark_override TEXT NOT NULL DEFAULT 'auto',
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 14. Platform Integrations & Gateways
+CREATE TABLE IF NOT EXISTS platform_integrations (
+  id TEXT PRIMARY KEY,
+  azampay_enabled BOOLEAN NOT NULL DEFAULT false,
+  azampay_key_encrypted TEXT,
+  selcom_enabled BOOLEAN NOT NULL DEFAULT false,
+  selcom_key_encrypted TEXT,
+  flutterwave_enabled BOOLEAN NOT NULL DEFAULT false,
+  flutterwave_key_encrypted TEXT,
+  stripe_enabled BOOLEAN NOT NULL DEFAULT false,
+  stripe_key_encrypted TEXT,
+  paypal_enabled BOOLEAN NOT NULL DEFAULT false,
+  paypal_key_encrypted TEXT,
+  whatsapp_merchant_phone TEXT NOT NULL DEFAULT '+255755000000',
+  whatsapp_enabled BOOLEAN NOT NULL DEFAULT false,
+  payment_gateway_rules_json JSONB,
+  vercel_enabled BOOLEAN NOT NULL DEFAULT false,
+  vercel_token_encrypted TEXT,
+  netlify_enabled BOOLEAN NOT NULL DEFAULT false,
+  netlify_token_encrypted TEXT,
+  github_oauth_encrypted TEXT,
+  supabase_oauth_encrypted TEXT,
+  cpanel_host TEXT,
+  cpanel_username TEXT,
+  cpanel_token_encrypted TEXT,
+  resend_key_encrypted TEXT,
+  support_email TEXT NOT NULL DEFAULT 'support@selvixtech.online',
+  primary_domain TEXT NOT NULL DEFAULT 'builder.selvixtech.online',
+  wildcard_domain TEXT NOT NULL DEFAULT 'selvixtech.online',
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 15. Hosting Infrastructure
+CREATE TABLE IF NOT EXISTS hosting_infrastructure (
+  id TEXT PRIMARY KEY,
+  vps_hosting_enabled BOOLEAN NOT NULL DEFAULT false,
+  vps_host TEXT,
+  vps_agent_url TEXT,
+  vps_agent_secret_encrypted TEXT,
+  vps_docker_image TEXT NOT NULL DEFAULT 'node:22-alpine',
+  cloudflare_token_encrypted TEXT,
+  cloudflare_zone_id TEXT,
+  hosting_base_domain TEXT NOT NULL DEFAULT 'selvix.site',
+  nginx_auto_reload BOOLEAN NOT NULL DEFAULT true,
+  max_cpu_cores TEXT NOT NULL DEFAULT '1.0',
+  max_memory_mb INTEGER NOT NULL DEFAULT 512,
+  max_timeout_sec INTEGER NOT NULL DEFAULT 60,
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 16. Payment Transactions
+CREATE TABLE IF NOT EXISTS payment_transactions (
+  id SERIAL PRIMARY KEY,
+  user_uid TEXT NOT NULL,
+  user_email TEXT NOT NULL,
+  market TEXT NOT NULL DEFAULT 'local_tz',
+  provider TEXT NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'TZS',
+  amount INTEGER NOT NULL DEFAULT 0,
+  plan_tier TEXT NOT NULL,
+  credits_added INTEGER NOT NULL DEFAULT 0,
+  phone_number TEXT,
+  status TEXT NOT NULL DEFAULT 'completed',
+  reference TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 17. Referral Settings
+CREATE TABLE IF NOT EXISTS referral_settings (
+  id TEXT PRIMARY KEY,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  referrer_reward_credits INTEGER NOT NULL DEFAULT 100,
+  invitee_bonus_credits INTEGER NOT NULL DEFAULT 100,
+  require_first_ai_use BOOLEAN NOT NULL DEFAULT true,
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 18. Referral Codes
+CREATE TABLE IF NOT EXISTS referral_codes (
+  user_uid TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 19. Referrals Ledger
+CREATE TABLE IF NOT EXISTS referrals (
+  id SERIAL PRIMARY KEY,
+  referral_code TEXT NOT NULL,
+  referrer_uid TEXT NOT NULL,
+  referred_uid TEXT NOT NULL UNIQUE,
+  referred_email TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reward_credits INTEGER NOT NULL DEFAULT 0,
+  invitee_bonus_granted INTEGER NOT NULL DEFAULT 0,
+  fraud_flag TEXT,
+  ip_hash TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  qualified_at TIMESTAMP,
+  rewarded_at TIMESTAMP
+);
+
+-- 20. Legal Documents
+CREATE TABLE IF NOT EXISTS legal_documents (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  subtitle TEXT NOT NULL DEFAULT '',
+  last_updated_label TEXT NOT NULL DEFAULT 'December 2026',
+  content_markdown TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 21. Customer Stories
+CREATE TABLE IF NOT EXISTS customer_stories (
+  id TEXT PRIMARY KEY,
+  company TEXT NOT NULL,
+  headline TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL,
+  before_text TEXT NOT NULL DEFAULT '',
+  outcome_text TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
+  metrics_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_featured BOOLEAN NOT NULL DEFAULT false,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 22. Workspace Integrations Catalog
+CREATE TABLE IF NOT EXISTS workspace_integrations_catalog (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'Productivity',
+  auth_type TEXT NOT NULL DEFAULT 'api_key',
+  google_service TEXT,
+  description TEXT NOT NULL DEFAULT '',
+  logo_url TEXT NOT NULL DEFAULT '',
+  brand_color TEXT NOT NULL DEFAULT '#0B57D0',
+  api_key_label TEXT NOT NULL DEFAULT 'API Key',
+  api_key_placeholder TEXT NOT NULL DEFAULT 'Paste your API key...',
+  is_recommended BOOLEAN NOT NULL DEFAULT false,
+  is_featured BOOLEAN NOT NULL DEFAULT false,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 23. User Integration Connections
+CREATE TABLE IF NOT EXISTS user_integration_connections (
+  id TEXT PRIMARY KEY,
+  owner_uid TEXT NOT NULL,
+  integration_id TEXT NOT NULL,
+  custom_name TEXT,
+  custom_category TEXT,
+  custom_description TEXT,
+  custom_logo_url TEXT,
+  custom_endpoint_url TEXT,
+  auth_type TEXT NOT NULL DEFAULT 'api_key',
+  status TEXT NOT NULL DEFAULT 'connected',
+  account_label TEXT NOT NULL DEFAULT '',
+  secret_encrypted TEXT,
+  masked_secret TEXT NOT NULL DEFAULT '',
+  connected_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- ============================================================================
+-- Performance Indexes
+-- ============================================================================
+CREATE INDEX IF NOT EXISTS idx_analytics_events_project_created
+  ON analytics_events (project_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_deployment_runs_project_version
+  ON deployment_runs (project_id, version_number DESC);
+
+CREATE INDEX IF NOT EXISTS idx_user_projects_owner
+  ON user_projects (owner_uid);
+
+CREATE INDEX IF NOT EXISTS idx_user_integration_connections_owner
+  ON user_integration_connections (owner_uid, integration_id);
+
+CREATE INDEX IF NOT EXISTS idx_referrals_referrer
+  ON referrals (referrer_uid);
+
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_user
+  ON payment_transactions (user_uid, created_at DESC);
+
+-- ============================================================================
+-- Enable Row Level Security (RLS) on All Tables
+-- ============================================================================
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_credentials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform_templates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE plan_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_system_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE analytics_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE published_deployments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE deployment_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE deployment_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_projects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform_integrations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE hosting_infrastructure ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payment_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE referral_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE referral_codes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE referrals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE legal_documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_stories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_integrations_catalog ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_integration_connections ENABLE ROW LEVEL SECURITY;
+
+-- ============================================================================
+-- Row Level Security Policies
+-- ============================================================================
+
+-- users
+DROP POLICY IF EXISTS users_select_policy ON users;
+CREATE POLICY users_select_policy ON users
+  FOR SELECT TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap','system_analytics'])) OR (uid = current_setting('app.current_uid', true)));
+
+DROP POLICY IF EXISTS users_insert_policy ON users;
+CREATE POLICY users_insert_policy ON users
+  FOR INSERT TO public
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS users_update_policy ON users;
+CREATE POLICY users_update_policy ON users
+  FOR UPDATE TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap']));
+
+-- user_roles
+DROP POLICY IF EXISTS user_roles_select_policy ON user_roles;
+CREATE POLICY user_roles_select_policy ON user_roles
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS user_roles_insert_policy ON user_roles;
+CREATE POLICY user_roles_insert_policy ON user_roles
+  FOR INSERT TO public
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS user_roles_update_policy ON user_roles;
+CREATE POLICY user_roles_update_policy ON user_roles
+  FOR UPDATE TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS user_roles_delete_policy ON user_roles;
+CREATE POLICY user_roles_delete_policy ON user_roles
+  FOR DELETE TO public
+  USING (current_setting('app.current_role', true) = 'super_admin');
+
+-- admin_credentials
+DROP POLICY IF EXISTS admin_creds_all_policy ON admin_credentials;
+CREATE POLICY admin_creds_all_policy ON admin_credentials
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap']));
+
+-- admin_sessions
+DROP POLICY IF EXISTS admin_sessions_all_policy ON admin_sessions;
+CREATE POLICY admin_sessions_all_policy ON admin_sessions
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap']));
+
+-- platform_templates
+DROP POLICY IF EXISTS templates_select_policy ON platform_templates;
+CREATE POLICY templates_select_policy ON platform_templates
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS templates_write_policy ON platform_templates;
+CREATE POLICY templates_write_policy ON platform_templates
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- plan_configs
+DROP POLICY IF EXISTS plans_select_policy ON plan_configs;
+CREATE POLICY plans_select_policy ON plan_configs
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap','system_analytics']));
+
+DROP POLICY IF EXISTS plans_write_policy ON plan_configs;
+CREATE POLICY plans_write_policy ON plan_configs
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- ai_system_settings
+DROP POLICY IF EXISTS ai_settings_select_policy ON ai_system_settings;
+CREATE POLICY ai_settings_select_policy ON ai_system_settings
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_ai_runtime']));
+
+DROP POLICY IF EXISTS ai_settings_write_policy ON ai_system_settings;
+CREATE POLICY ai_settings_write_policy ON ai_system_settings
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));
+
+-- audit_logs
+DROP POLICY IF EXISTS audit_select_policy ON audit_logs;
+CREATE POLICY audit_select_policy ON audit_logs
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_analytics']));
+
+DROP POLICY IF EXISTS audit_insert_policy ON audit_logs;
+CREATE POLICY audit_insert_policy ON audit_logs
+  FOR INSERT TO public
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS audit_no_update_policy ON audit_logs;
+CREATE POLICY audit_no_update_policy ON audit_logs
+  FOR UPDATE TO public
+  USING (false);
+
+DROP POLICY IF EXISTS audit_no_delete_policy ON audit_logs;
+CREATE POLICY audit_no_delete_policy ON audit_logs
+  FOR DELETE TO public
+  USING (false);
+
+-- analytics_events
+DROP POLICY IF EXISTS analytics_insert_policy ON analytics_events;
+CREATE POLICY analytics_insert_policy ON analytics_events
+  FOR INSERT TO public
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','system_analytics']));
+
+DROP POLICY IF EXISTS analytics_select_policy ON analytics_events;
+CREATE POLICY analytics_select_policy ON analytics_events
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','system_analytics']));
+
+-- published_deployments
+DROP POLICY IF EXISTS deployments_select_policy ON published_deployments;
+CREATE POLICY deployments_select_policy ON published_deployments
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','system_analytics']));
+
+DROP POLICY IF EXISTS deployments_write_policy ON published_deployments;
+CREATE POLICY deployments_write_policy ON published_deployments
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics']));
+
+-- deployment_configs
+DROP POLICY IF EXISTS deployment_configs_select_policy ON deployment_configs;
+CREATE POLICY deployment_configs_select_policy ON deployment_configs
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','system_auth','system_analytics','public']));
+
+DROP POLICY IF EXISTS deployment_configs_write_policy ON deployment_configs;
+CREATE POLICY deployment_configs_write_policy ON deployment_configs
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics']));
+
+-- deployment_runs
+DROP POLICY IF EXISTS deployment_runs_select_policy ON deployment_runs;
+CREATE POLICY deployment_runs_select_policy ON deployment_runs
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','system_auth','system_analytics','public']));
+
+DROP POLICY IF EXISTS deployment_runs_write_policy ON deployment_runs;
+CREATE POLICY deployment_runs_write_policy ON deployment_runs
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics']));
+
+-- user_projects
+DROP POLICY IF EXISTS user_projects_select_policy ON user_projects;
+CREATE POLICY user_projects_select_policy ON user_projects
+  FOR SELECT TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_analytics','public'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+DROP POLICY IF EXISTS user_projects_insert_policy ON user_projects;
+CREATE POLICY user_projects_insert_policy ON user_projects
+  FOR INSERT TO public
+  WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics','public'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+DROP POLICY IF EXISTS user_projects_update_policy ON user_projects;
+CREATE POLICY user_projects_update_policy ON user_projects
+  FOR UPDATE TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_analytics'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+DROP POLICY IF EXISTS user_projects_delete_policy ON user_projects;
+CREATE POLICY user_projects_delete_policy ON user_projects
+  FOR DELETE TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- platform_integrations
+DROP POLICY IF EXISTS platform_integrations_select_policy ON platform_integrations;
+CREATE POLICY platform_integrations_select_policy ON platform_integrations
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','public','system_auth']));
+
+DROP POLICY IF EXISTS platform_integrations_write_policy ON platform_integrations;
+CREATE POLICY platform_integrations_write_policy ON platform_integrations
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));
+
+-- hosting_infrastructure
+DROP POLICY IF EXISTS hosting_infrastructure_select_policy ON hosting_infrastructure;
+CREATE POLICY hosting_infrastructure_select_policy ON hosting_infrastructure
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','public','system_auth']));
+
+DROP POLICY IF EXISTS hosting_infrastructure_write_policy ON hosting_infrastructure;
+CREATE POLICY hosting_infrastructure_write_policy ON hosting_infrastructure
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));
+
+-- payment_transactions
+DROP POLICY IF EXISTS payment_transactions_select_policy ON payment_transactions;
+CREATE POLICY payment_transactions_select_policy ON payment_transactions
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']));
+
+DROP POLICY IF EXISTS payment_transactions_write_policy ON payment_transactions;
+CREATE POLICY payment_transactions_write_policy ON payment_transactions
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- referral_settings
+DROP POLICY IF EXISTS referral_settings_select_policy ON referral_settings;
+CREATE POLICY referral_settings_select_policy ON referral_settings
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth']));
+
+DROP POLICY IF EXISTS referral_settings_write_policy ON referral_settings;
+CREATE POLICY referral_settings_write_policy ON referral_settings
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- referral_codes
+DROP POLICY IF EXISTS referral_codes_select_policy ON referral_codes;
+CREATE POLICY referral_codes_select_policy ON referral_codes
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth']));
+
+DROP POLICY IF EXISTS referral_codes_insert_policy ON referral_codes;
+CREATE POLICY referral_codes_insert_policy ON referral_codes
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- referrals
+DROP POLICY IF EXISTS referrals_select_policy ON referrals;
+CREATE POLICY referrals_select_policy ON referrals
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_analytics']));
+
+DROP POLICY IF EXISTS referrals_write_policy ON referrals;
+CREATE POLICY referrals_write_policy ON referrals
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- legal_documents
+DROP POLICY IF EXISTS legal_documents_select_policy ON legal_documents;
+CREATE POLICY legal_documents_select_policy ON legal_documents
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS legal_documents_write_policy ON legal_documents;
+CREATE POLICY legal_documents_write_policy ON legal_documents
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- customer_stories
+DROP POLICY IF EXISTS customer_stories_select_policy ON customer_stories;
+CREATE POLICY customer_stories_select_policy ON customer_stories
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS customer_stories_write_policy ON customer_stories;
+CREATE POLICY customer_stories_write_policy ON customer_stories
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- workspace_integrations_catalog
+DROP POLICY IF EXISTS workspace_integrations_catalog_select_policy ON workspace_integrations_catalog;
+CREATE POLICY workspace_integrations_catalog_select_policy ON workspace_integrations_catalog
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS workspace_integrations_catalog_write_policy ON workspace_integrations_catalog;
+CREATE POLICY workspace_integrations_catalog_write_policy ON workspace_integrations_catalog
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- user_integration_connections
+DROP POLICY IF EXISTS user_integration_connections_select_policy ON user_integration_connections;
+CREATE POLICY user_integration_connections_select_policy ON user_integration_connections
+  FOR SELECT TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+DROP POLICY IF EXISTS user_integration_connections_insert_policy ON user_integration_connections;
+CREATE POLICY user_integration_connections_insert_policy ON user_integration_connections
+  FOR INSERT TO public
+  WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+DROP POLICY IF EXISTS user_integration_connections_update_policy ON user_integration_connections;
+CREATE POLICY user_integration_connections_update_policy ON user_integration_connections
+  FOR UPDATE TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+DROP POLICY IF EXISTS user_integration_connections_delete_policy ON user_integration_connections;
+CREATE POLICY user_integration_connections_delete_policy ON user_integration_connections
+  FOR DELETE TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));

@@ -21,7 +21,6 @@ import {
   Rocket,
   Search,
   Settings,
-  ShieldCheck,
   Star,
   Sun,
   X,
@@ -347,17 +346,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="flex items-center gap-2.5">
               <HelpCircle className="w-4 h-4 shrink-0" />
               {!collapsed && <span>Help &amp; Support</span>}
-            </span>
-          </button>
-
-          <button
-            onClick={() => handleNav('admin')}
-            title={collapsed ? 'Admin Panel' : undefined}
-            className={navLinkClass(activeRoute === 'admin' || activeRoute === 'admin-login')}
-          >
-            <span className="flex items-center gap-2.5">
-              <ShieldCheck className="w-4 h-4 shrink-0 text-orange-500" />
-              {!collapsed && <span>Admin Panel</span>}
             </span>
           </button>
         </div>
