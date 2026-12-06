@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import { Pool, type PoolClient } from 'pg';
@@ -5,6 +7,8 @@ import * as schema from './schema.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
+  var _dbSchemaVerified: boolean | undefined;
+  var _dbSchemaPromise: Promise<void> | undefined;
 }
 
 const trackedPoolClients = new WeakSet<PoolClient>();
@@ -58,24 +62,129 @@ function attachClientErrorGuard(client: PoolClient) {
   });
 }
 
+function safeDecodeUriComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+interface ParsedPgPoolConfig {
+  host: string;
+  port: number;
+  user?: string;
+  password?: string;
+  database: string;
+  ssl?: { rejectUnauthorized: boolean };
+}
+
+function parsePostgresConnectionUrl(rawInput: string): ParsedPgPoolConfig | null {
+  let cleaned = rawInput.trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned) return null;
+
+  const schemeMatch = cleaned.match(/^(postgres(?:ql)?):\/\//i);
+  if (!schemeMatch) {
+    return null;
+  }
+
+  const afterScheme = cleaned.slice(schemeMatch[0].length);
+  const lastAtIdx = afterScheme.lastIndexOf('@');
+
+  let user: string | undefined;
+  let password: string | undefined;
+  let hostAndRest = afterScheme;
+
+  if (lastAtIdx !== -1) {
+    const authPart = afterScheme.slice(0, lastAtIdx);
+    hostAndRest = afterScheme.slice(lastAtIdx + 1);
+    const firstColonIdx = authPart.indexOf(':');
+    if (firstColonIdx !== -1) {
+      user = safeDecodeUriComponent(authPart.slice(0, firstColonIdx));
+      password = safeDecodeUriComponent(authPart.slice(firstColonIdx + 1));
+    } else {
+      user = safeDecodeUriComponent(authPart);
+    }
+  }
+
+  let parsedHostUrl: URL;
+  try {
+    parsedHostUrl = new URL(`postgresql://${hostAndRest}`);
+  } catch {
+    return null;
+  }
+
+  const host = parsedHostUrl.hostname.replace(/^\[|\]$/g, '');
+  if (!host) return null;
+
+  const parsedPort = parsedHostUrl.port ? Number(parsedHostUrl.port) : 5432;
+  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 5432;
+  const dbPath = parsedHostUrl.pathname.replace(/^\/+/, '');
+  const database = dbPath ? safeDecodeUriComponent(dbPath) : 'postgres';
+
+  const sslMode = parsedHostUrl.searchParams.get('sslmode')?.toLowerCase();
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1';
+  const useSsl =
+    sslMode === 'disable'
+      ? false
+      : process.env.SQL_SSL === 'true' || Boolean(sslMode) || !isLocalHost;
+
+  return {
+    host,
+    port,
+    ...(user !== undefined ? { user } : {}),
+    ...(password !== undefined ? { password } : {}),
+    database,
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+  };
+}
+
+function isPrivateOrLocalDbHost(host?: string): boolean {
+  if (!host) return true;
+  const h = host.trim().toLowerCase();
+  if (!h || h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.startsWith('/')) {
+    return true;
+  }
+  const parts = h.split('.');
+  if (parts.length === 4 && parts.every((p) => /^\d+$/.test(p))) {
+    const [a, b] = parts.map(Number);
+    if (a === 10 || a === 127) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  return false;
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
-    const databaseUrl = process.env.DATABASE_URL?.trim();
-    const useSsl =
-      process.env.SQL_SSL === 'true' ||
-      Boolean(databaseUrl && !databaseUrl.includes('localhost') && !databaseUrl.includes('127.0.0.1'));
+    const rawDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
+    const parsedUrlConfig = rawDatabaseUrl ? parsePostgresConnectionUrl(rawDatabaseUrl) : null;
 
-    const poolConfig = databaseUrl
-      ? {
-          connectionString: databaseUrl,
-          ssl: useSsl ? { rejectUnauthorized: false } : undefined,
-        }
+    if (rawDatabaseUrl && !parsedUrlConfig) {
+      console.warn(
+        '[PostgreSQL Config] Ignoring invalid DATABASE_URL; falling back to SQL_HOST settings.'
+      );
+    }
+
+    const sqlHost = process.env.SQL_HOST?.trim();
+    const sqlSslEnv = process.env.SQL_SSL?.trim().toLowerCase();
+    const enableHostSsl =
+      sqlSslEnv === 'require' || (sqlSslEnv === 'true' && !isPrivateOrLocalDbHost(sqlHost));
+
+    const poolConfig = parsedUrlConfig
+      ? parsedUrlConfig
       : {
-          host: process.env.SQL_HOST,
+          host: sqlHost,
           user: process.env.SQL_USER,
           password: process.env.SQL_PASSWORD,
           database: process.env.SQL_DB_NAME,
-          ...(process.env.SQL_SSL === 'true' ? { ssl: { rejectUnauthorized: false } } : {}),
+          ...(enableHostSsl ? { ssl: { rejectUnauthorized: false } } : {}),
         };
 
     global._postgresPool = new Pool({
@@ -118,6 +227,54 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function ensureDatabaseSchemaOnce(): Promise<void> {
+  if (global._dbSchemaVerified) return;
+  if (global._dbSchemaPromise) {
+    return global._dbSchemaPromise;
+  }
+
+  global._dbSchemaPromise = (async () => {
+    try {
+      const checkRes = await pool.query<{ cnt: number }>(
+        `SELECT count(*)::int AS cnt FROM information_schema.tables
+         WHERE table_schema = 'public'
+           AND table_name IN (
+             'users',
+             'referral_settings',
+             'customer_stories',
+             'workspace_integrations_catalog',
+             'user_integration_connections'
+           )`
+      );
+      const count = checkRes.rows[0]?.cnt ?? 0;
+      if (count >= 5) {
+        global._dbSchemaVerified = true;
+        return;
+      }
+
+      const schemaPath = path.resolve(process.cwd(), 'supabase', 'schema.sql');
+      if (!fs.existsSync(schemaPath)) {
+        return;
+      }
+      const schemaSql = fs.readFileSync(schemaPath, 'utf8');
+      if (schemaSql.trim()) {
+        await pool.query(schemaSql);
+        global._dbSchemaVerified = true;
+        console.log('[PostgreSQL] Applied supabase/schema.sql to database.');
+      }
+    } catch (err) {
+      console.warn(
+        '[PostgreSQL Schema Check]',
+        err instanceof Error ? err.message : 'Unable to verify database schema.'
+      );
+    } finally {
+      global._dbSchemaPromise = undefined;
+    }
+  })();
+
+  return global._dbSchemaPromise;
+}
+
 /**
  * Executes a callback inside a PostgreSQL transaction with session-local RLS claims
  * (`app.current_uid` and `app.current_role`) so Row Level Security policies enforce
@@ -128,6 +285,10 @@ export async function withRlsContext<T>(
   role: string,
   fn: (tx: DbTransaction) => Promise<T>
 ): Promise<T> {
+  if (!global._dbSchemaVerified) {
+    await ensureDatabaseSchemaOnce();
+  }
+
   const maxRetries = 2;
   let lastError: unknown;
 
