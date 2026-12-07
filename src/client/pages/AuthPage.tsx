@@ -1,12 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  createUserWithEmailAndPassword,
-  GithubAuthProvider,
   OAuthProvider,
-  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
-  updateProfile,
 } from 'firebase/auth';
 import {
   AlertCircle,
@@ -14,6 +10,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
   Lock,
 } from 'lucide-react';
@@ -22,9 +19,15 @@ import { BrandLogo } from '../components/BrandLogo.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
 import {
+  getGitHubOAuthUrl,
+  loginWithEmailPassword,
+  registerWithEmailPassword,
+  requestPasswordResetOtp,
   verifyFirebaseUserSession,
+  verifyPasswordResetOtp,
   type VerifiedPublicUserDTO,
 } from '../services/platformApi.ts';
+import { setPublicSessionToken } from '../services/sessionTokenStore.ts';
 
 export type AuthProviderId = 'google' | 'github' | 'apple' | 'email';
 
@@ -55,12 +58,16 @@ function mapFirebaseAuthError(err: unknown, providerLabel?: string): string {
     return 'Pop-up was blocked by your browser. Please allow pop-ups and try again.';
   }
   if (code === 'auth/operation-not-allowed') {
-    return `${providerLabel || 'This sign-in method'} is not enabled yet in Firebase Authentication. Please continue with Google right above.`;
+    return `${providerLabel || 'This sign-in method'} is not enabled yet. Please continue with Google right above.`;
   }
   if (code === 'auth/email-already-in-use') {
     return 'An account with this email already exists. Switch to Log in below.';
   }
-  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
     return 'Invalid email or password. Please check your credentials and try again.';
   }
   if (code === 'auth/weak-password') {
@@ -78,11 +85,27 @@ function mapFirebaseAuthError(err: unknown, providerLabel?: string): string {
   return msg || 'Authentication failed. Please try again.';
 }
 
+function isAllowedPopupOrigin(origin: string): boolean {
+  if (typeof window !== 'undefined' && origin === window.location.origin) return true;
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host.endsWith('.run.app') ||
+      host === 'selvixtech.online' ||
+      host.endsWith('.selvixtech.online') ||
+      host === 'localhost' ||
+      host === '127.0.0.1'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const AuthPage: React.FC<AuthPageProps> = ({
   initialMode = 'signup',
   lastUsedProvider,
   pendingPromptPreview,
-  supportEmail,
   studioDomain,
   onBack,
   onOpenLegal,
@@ -90,17 +113,76 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 }) => {
   const { t } = useLanguage();
   const [mode, setMode] = useState<'signup' | 'login'>(initialMode);
-  const [step, setStep] = useState<'email' | 'password'>('email');
+  const [step, setStep] = useState<'email' | 'password' | 'otp-reset'>('email');
 
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
+  const [otpCode, setOtpCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [otpCooldown, setOtpCooldown] = useState(0);
+
   const [busyProvider, setBusyProvider] = useState<AuthProviderId | null>(null);
   const [resetSent, setResetSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const githubPopupRef = useRef<Window | null>(null);
+  const onAuthenticatedRef = useRef(onAuthenticated);
+  onAuthenticatedRef.current = onAuthenticated;
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCooldown]);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (!isAllowedPopupOrigin(event.origin)) return;
+      const data = event.data as
+        | {
+            type?: string;
+            token?: string;
+            user?: VerifiedPublicUserDTO;
+            error?: string;
+          }
+        | undefined;
+      if (!data?.type) return;
+
+      if (data.type === 'SELVIX_GITHUB_AUTH_SUCCESS' && data.user && data.token) {
+        setPublicSessionToken(data.token);
+        setBusyProvider(null);
+        setError(null);
+        githubPopupRef.current = null;
+        onAuthenticatedRef.current(data.user, 'github');
+      } else if (data.type === 'SELVIX_GITHUB_AUTH_ERROR') {
+        setBusyProvider(null);
+        githubPopupRef.current = null;
+        setError(data.error || 'Imeshindwa kuingia kwa GitHub.');
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  useEffect(() => {
+    if (busyProvider !== 'github') return;
+    const poll = window.setInterval(() => {
+      if (githubPopupRef.current && githubPopupRef.current.closed) {
+        githubPopupRef.current = null;
+        setBusyProvider((cur) => (cur === 'github' ? null : cur));
+      }
+    }, 700);
+    return () => window.clearInterval(poll);
+  }, [busyProvider]);
+
+  // Google Sign-In kept strictly as original Firebase popup flow
   const handleGoogle = async () => {
     if (busyProvider) return;
     setError(null);
@@ -118,22 +200,28 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
   };
 
+  // Direct Third-Party GitHub OAuth Popup Flow (oauth-integration skill)
   const handleGitHub = async () => {
     if (busyProvider) return;
     setError(null);
     setResetSent(null);
     setBusyProvider('github');
     try {
-      const provider = new GithubAuthProvider();
-      provider.addScope('user:email');
-      const cred = await signInWithPopup(auth, provider);
-      const idToken = await cred.user.getIdToken();
-      const verified = await verifyFirebaseUserSession(idToken);
-      onAuthenticated(verified, 'github');
+      const { url } = await getGitHubOAuthUrl();
+      const authWindow = window.open(
+        url,
+        'selvix_github_oauth',
+        'width=620,height=720,menubar=no,toolbar=no,status=no'
+      );
+      if (!authWindow) {
+        setBusyProvider(null);
+        setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
+        return;
+      }
+      githubPopupRef.current = authWindow;
     } catch (err) {
-      setError(mapFirebaseAuthError(err, 'GitHub sign-in'));
-    } finally {
       setBusyProvider(null);
+      setError(err instanceof Error ? err.message : 'GitHub sign-in failed.');
     }
   };
 
@@ -192,21 +280,32 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
     setBusyProvider('email');
     try {
-      const cred =
-        mode === 'signup'
-          ? await createUserWithEmailAndPassword(auth, cleanedEmail, password)
-          : await signInWithEmailAndPassword(auth, cleanedEmail, password);
-
-      if (mode === 'signup' && fullName.trim()) {
-        await updateProfile(cred.user, { displayName: fullName.trim() }).catch(() => {});
+      if (mode === 'signup') {
+        const res = await registerWithEmailPassword({
+          email: cleanedEmail,
+          fullName: fullName.trim(),
+          password,
+        });
+        onAuthenticated(res.user, 'email');
+      } else {
+        try {
+          const res = await loginWithEmailPassword({
+            email: cleanedEmail,
+            password,
+          });
+          onAuthenticated(res.user, 'email');
+        } catch (loginErr) {
+          const code = (loginErr as { code?: string })?.code;
+          if (code === 'USE_FIREBASE_FALLBACK') {
+            const cred = await signInWithEmailAndPassword(auth, cleanedEmail, password);
+            const idToken = await cred.user.getIdToken(true);
+            const verified = await verifyFirebaseUserSession(idToken);
+            onAuthenticated(verified, 'email');
+          } else {
+            throw loginErr;
+          }
+        }
       }
-
-      const idToken = await cred.user.getIdToken(true);
-      const verified = await verifyFirebaseUserSession(
-        idToken,
-        mode === 'signup' ? fullName.trim() : undefined
-      );
-      onAuthenticated(verified, 'email');
     } catch (err) {
       setError(mapFirebaseAuthError(err, 'Email & Password sign-in'));
     } finally {
@@ -214,24 +313,64 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
   };
 
-  const handleForgotPassword = async () => {
+  const handleRequestPasswordOtp = async () => {
     const cleanedEmail = email.trim().toLowerCase();
     if (!cleanedEmail || !cleanedEmail.includes('@')) {
-      setError('Enter your email address first to receive a password reset link.');
+      setError('Please enter a valid email address.');
       return;
     }
+    if (busyProvider) return;
     setError(null);
     setResetSent(null);
+    setBusyProvider('email');
     try {
-      await sendPasswordResetEmail(auth, cleanedEmail);
-      setResetSent(`Password reset instructions sent to ${cleanedEmail}.`);
+      const res = await requestPasswordResetOtp(cleanedEmail);
+      setStep('otp-reset');
+      setOtpCooldown(45);
+      setResetSent(res.message);
     } catch (err) {
-      setError(mapFirebaseAuthError(err, 'Password reset'));
+      setError(err instanceof Error ? err.message : 'Imeshindwa kutuma namba ya OTP.');
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleVerifyOtpAndReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busyProvider) return;
+    setError(null);
+
+    const cleanedEmail = email.trim().toLowerCase();
+    const cleanedOtp = otpCode.replace(/\D/g, '');
+    if (cleanedOtp.length !== 6) {
+      setError('Weka namba ya OTP yenye tarakimu 6 uliyopokea kwenye barua pepe yako.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+
+    setBusyProvider('email');
+    try {
+      const res = await verifyPasswordResetOtp({
+        email: cleanedEmail,
+        otpCode: cleanedOtp,
+        newPassword,
+      });
+      onAuthenticated(res.user, 'email');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Imeshindwa kuthibitisha OTP.');
+    } finally {
+      setBusyProvider(null);
     }
   };
 
   const switchMode = (nextMode: 'signup' | 'login') => {
     setMode(nextMode);
+    if (step === 'otp-reset') {
+      setStep('password');
+    }
     setError(null);
     setResetSent(null);
   };
@@ -264,7 +403,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         </button>
 
         <div className="flex items-center gap-3">
-          <span data-no-translate="true" className="text-xs text-slate-500 dark:text-slate-400 font-medium hidden sm:inline">
+          <span
+            data-no-translate="true"
+            className="text-xs text-slate-500 dark:text-slate-400 font-medium hidden sm:inline"
+          >
             {studioDomain}
           </span>
           <LanguageSelector variant="compact" />
@@ -279,10 +421,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <BrandLogo size={52} className="drop-shadow-[0_6px_18px_rgba(11,87,208,0.22)]" />
             <div className="space-y-1">
               <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-slate-950 dark:text-white">
-                {mode === 'signup' ? 'Create your account' : 'Welcome back'}
+                {step === 'otp-reset'
+                  ? 'Reset password with OTP'
+                  : mode === 'signup'
+                  ? 'Create your account'
+                  : 'Welcome back'}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {mode === 'signup'
+                {step === 'otp-reset'
+                  ? 'Enter the 6-digit numeric OTP sent to your email and set a new password.'
+                  : mode === 'signup'
                   ? 'Start building full-stack apps and websites with Selvix AI Studio.'
                   : 'Sign in to continue to your Selvix AI Studio projects.'}
               </p>
@@ -316,7 +464,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           )}
 
           {/* OAuth Provider Stack */}
-          {HAS_SOCIAL_AUTH && (
+          {HAS_SOCIAL_AUTH && step !== 'otp-reset' && (
             <>
               <div className="space-y-2.5">
                 {GOOGLE_AUTH_ENABLED && (
@@ -428,7 +576,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </>
           )}
 
-          {/* Progressive Email / Password Form */}
+          {/* Progressive Email / Password / 6-Digit OTP Form */}
           {step === 'email' ? (
             <form onSubmit={handleEmailStepContinue} className="space-y-3">
               <div>
@@ -454,7 +602,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 Continue
               </button>
             </form>
-          ) : (
+          ) : step === 'password' ? (
             <form onSubmit={handleEmailPasswordSubmit} className="space-y-3">
               <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] text-xs">
                 <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
@@ -497,8 +645,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   {mode === 'login' && (
                     <button
                       type="button"
-                      onClick={handleForgotPassword}
-                      className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline cursor-pointer"
+                      disabled={busyProvider !== null}
+                      onClick={handleRequestPasswordOtp}
+                      className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline cursor-pointer disabled:opacity-50"
                     >
                       Forgot password?
                     </button>
@@ -537,6 +686,88 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               >
                 {busyProvider === 'email' && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>{mode === 'signup' ? 'Create Account' : 'Sign In'}</span>
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleVerifyOtpAndReset} className="space-y-3.5">
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] text-xs">
+                <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                  {email}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('password');
+                    setError(null);
+                    setResetSent(null);
+                  }}
+                  className="text-[#0B57D0] dark:text-[#60A5FA] font-semibold hover:underline shrink-0 ml-2 cursor-pointer"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-[#0B57D0]" />
+                    <span>6-Digit Email OTP</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={otpCooldown > 0 || busyProvider !== null}
+                    onClick={handleRequestPasswordOtp}
+                    className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline disabled:opacity-50 cursor-pointer"
+                  >
+                    {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="\d{6}"
+                  maxLength={6}
+                  required
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="123456"
+                  className="w-full h-12 px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-center font-mono text-xl font-bold tracking-[0.45em] text-slate-900 dark:text-white placeholder:text-slate-400 placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-[#0B57D0]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  New Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder={t('Create password (min 6 chars)')}
+                    autoComplete="new-password"
+                    className="w-full h-11 pl-3.5 pr-10 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B57D0]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    aria-label={showNewPassword ? t('Hide password') : t('Show password')}
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busyProvider !== null}
+                className="w-full h-11 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {busyProvider === 'email' && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Verify OTP &amp; Reset Password</span>
               </button>
             </form>
           )}
@@ -581,6 +812,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               and{' '}
               <button
                 type="button"
+                onClick={() => onOpenLegal('terms')}
+                className="hidden"
+              />
+              <button
+                type="button"
                 onClick={() => onOpenLegal('privacy')}
                 className="underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
               >
@@ -591,14 +827,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
             <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 flex items-center justify-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
               <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {t('SSO & RBAC are available on Business and Enterprise plans')}
-              </span>
+              <span>{t('SSO & RBAC are available on Business and Enterprise plans')}</span>
             </div>
           </div>
         </div>
       </main>
-
     </div>
   );
 };

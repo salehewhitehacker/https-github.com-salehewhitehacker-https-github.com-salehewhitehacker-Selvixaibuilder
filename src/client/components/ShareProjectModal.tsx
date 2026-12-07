@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  CheckCircle2,
+  Clock,
   Copy,
   Globe,
   Link2,
+  Loader2,
   Lock,
+  Mail,
   Shield,
   Trash2,
   UserPlus,
@@ -20,6 +24,12 @@ import type {
   ProjectVisibility,
   UserProfile,
 } from '../../shared/types/models.ts';
+import {
+  createProjectInvitationApi,
+  fetchProjectInvitationsApi,
+  revokeProjectInvitationApi,
+  updateProjectInvitationRoleApi,
+} from '../services/platformApi.ts';
 
 interface ShareProjectModalProps {
   open: boolean;
@@ -56,7 +66,37 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<CollaboratorRole>('editor');
   const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteSuccess, setInviteSuccess] = useState<{
+    message: string;
+    verifyUrl?: string;
+  } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedVerifyId, setCopiedVerifyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetchProjectInvitationsApi(project.id)
+      .then((serverInvites) => {
+        if (cancelled || serverInvites.length === 0) return;
+        const mapped: ProjectCollaborator[] = serverInvites.map((inv) => ({
+          id: inv.id,
+          name: inv.inviteeName || inv.inviteeEmail.split('@')[0],
+          email: inv.inviteeEmail,
+          role: inv.role,
+          status: inv.status,
+          verifiedAt: inv.verifiedAt ?? null,
+          addedAt: inv.createdAt,
+        }));
+        onUpdateSharing(project.id, { collaborators: mapped });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, project.id]);
 
   if (!open) return null;
 
@@ -65,8 +105,9 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
   const linkAccess: LinkAccessPermission = project.linkAccess ?? 'view';
   const subdomainUrl = `https://${project.subdomainSlug || 'selvix-app'}.selvix.app`;
 
-  const handleInvite = (e: React.FormEvent) => {
+  const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     const email = inviteEmail.trim().toLowerCase();
     if (!email || !email.includes('@')) {
       setInviteError('Enter a valid collaborator email address.');
@@ -88,34 +129,72 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
         .replace(/[._-]+/g, ' ')
         .replace(/\b\w/g, (ch) => ch.toUpperCase());
 
-    const nextMember: ProjectCollaborator = {
-      id: `collab-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      name: derivedName,
-      email,
-      role: inviteRole,
-      addedAt: new Date().toISOString(),
-    };
-
-    onUpdateSharing(project.id, {
-      collaborators: [...collaborators, nextMember],
-    });
-    setInviteEmail('');
-    setInviteName('');
+    setSubmitting(true);
     setInviteError(null);
+    setInviteSuccess(null);
+
+    try {
+      const res = await createProjectInvitationApi({
+        projectId: project.id,
+        projectName: project.name,
+        projectDescription: project.description,
+        subdomainSlug: project.subdomainSlug,
+        visibility,
+        linkAccess,
+        ownerName: ownerProfile.fullName,
+        ownerEmail: ownerProfile.email,
+        files: project.files,
+        inviteeEmail: email,
+        inviteeName: derivedName,
+        role: inviteRole,
+      });
+
+      const nextMember: ProjectCollaborator = {
+        id: res.invitation.id,
+        name: res.invitation.inviteeName || derivedName,
+        email: res.invitation.inviteeEmail,
+        role: res.invitation.role,
+        status: res.invitation.status,
+        verifyUrl: res.verifyUrl,
+        verifiedAt: res.invitation.verifiedAt ?? null,
+        addedAt: res.invitation.createdAt,
+      };
+
+      onUpdateSharing(project.id, {
+        collaborators: [...collaborators, nextMember],
+      });
+
+      setInviteEmail('');
+      setInviteName('');
+      setInviteSuccess({
+        message: res.emailSent
+          ? `Mwaliko wenye kiungo cha uthibitisho umetumwa kwenda ${email}. Akithibitisha, mradi utaonekana kwenye akaunti yake.`
+          : res.emailConfigured
+          ? `Mwaliko umehifadhiwa, lakini barua pepe ilishindwa kutumwa (${res.emailError || 'SMTP error'}). Nakili kiungo cha uthibitisho hapo chini umtumie moja kwa moja.`
+          : `Mwaliko umehifadhiwa na kiungo cha uthibitisho kimeundwa! Weka cPanel SMTP kwenye .env ili barua pepe zitumwe kiotomatiki, au nakili kiungo hiki umtumie:`,
+        verifyUrl: res.verifyUrl,
+      });
+    } catch (err) {
+      setInviteError(err instanceof Error ? err.message : 'Failed to invite collaborator.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleChangeMemberRole = (memberId: string, nextRole: CollaboratorRole) => {
+  const handleChangeMemberRole = async (memberId: string, nextRole: CollaboratorRole) => {
     onUpdateSharing(project.id, {
       collaborators: collaborators.map((m) =>
         m.id === memberId ? { ...m, role: nextRole } : m
       ),
     });
+    updateProjectInvitationRoleApi(project.id, memberId, nextRole).catch(() => {});
   };
 
-  const handleRemoveMember = (memberId: string) => {
+  const handleRemoveMember = async (memberId: string) => {
     onUpdateSharing(project.id, {
       collaborators: collaborators.filter((m) => m.id !== memberId),
     });
+    revokeProjectInvitationApi(project.id, memberId).catch(() => {});
   };
 
   const handleCopyShareLink = async () => {
@@ -125,6 +204,16 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
       setTimeout(() => setCopiedLink(false), 1800);
     } catch {
       setCopiedLink(false);
+    }
+  };
+
+  const handleCopyVerifyUrl = async (id: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedVerifyId(id);
+      setTimeout(() => setCopiedVerifyId(null), 1800);
+    } catch {
+      setCopiedVerifyId(null);
     }
   };
 
@@ -194,7 +283,7 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
                 Collaborators &amp; Access Control
               </h3>
               <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                Invite team members and grant Owner, Admin, Can edit, or Can view permissions for this application.
+                Invite team members by email. They receive a verification link, and once verified the project appears directly in their Selvix account.
               </p>
             </div>
             <button
@@ -217,8 +306,14 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
                 onSubmit={handleInvite}
                 className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-4"
               >
-                <div className="text-sm font-bold text-slate-900 dark:text-white">
-                  Invite Collaborator
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-bold text-slate-900 dark:text-white">
+                    Invite Collaborator
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[#0B57D0] dark:text-[#60A5FA] font-medium">
+                    <Mail className="w-3 h-3" />
+                    <span>Email verification link</span>
+                  </span>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
@@ -271,15 +366,50 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
 
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                    disabled={submitting}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-60"
                   >
-                    <UserPlus className="w-4 h-4" />
-                    <span>Add Member</span>
+                    {submitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <UserPlus className="w-4 h-4" />
+                    )}
+                    <span>{submitting ? 'Sending Invite...' : 'Add & Send Invite'}</span>
                   </button>
                 </div>
 
                 {inviteError && (
                   <p className="text-xs text-red-600 dark:text-red-400">{inviteError}</p>
+                )}
+
+                {inviteSuccess && (
+                  <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 p-3.5 space-y-2 text-xs text-emerald-800 dark:text-emerald-200">
+                    <p>{inviteSuccess.message}</p>
+                    {inviteSuccess.verifyUrl && (
+                      <div className="flex items-center justify-between gap-2 bg-white/80 dark:bg-[#070C18] border border-emerald-200 dark:border-white/10 rounded-lg px-2.5 py-1.5">
+                        <span className="font-mono text-[11px] truncate text-slate-700 dark:text-slate-300">
+                          {inviteSuccess.verifyUrl}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyVerifyUrl('latest', inviteSuccess.verifyUrl!)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#0B57D0] text-white text-[11px] font-semibold shrink-0"
+                        >
+                          {copiedVerifyId === 'latest' ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy Verify Link</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </form>
 
@@ -321,13 +451,13 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
 
                   {collaborators.length === 0 ? (
                     <div className="px-6 py-8 text-xs text-slate-500 dark:text-slate-400 text-center">
-                      No collaborators added yet. Use the form above to invite someone with Can edit, Admin, Owner, or Can view access.
+                      No collaborators added yet. Use the form above to send an email verification invite with Can edit, Admin, Owner, or Can view access.
                     </div>
                   ) : (
                     collaborators.map((member) => (
                       <div
                         key={member.id}
-                        className="px-6 py-3.5 flex items-center justify-between gap-3"
+                        className="px-6 py-3.5 flex flex-wrap items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="w-9 h-9 rounded-full bg-orange-500/15 text-orange-600 dark:text-orange-400 text-xs font-bold flex items-center justify-center shrink-0">
@@ -339,8 +469,21 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
                               .toUpperCase()}
                           </div>
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                              {member.name}
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                {member.name}
+                              </span>
+                              {member.status === 'verified' ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-semibold">
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                  Verified
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-semibold">
+                                  <Clock className="w-2.5 h-2.5" />
+                                  Pending verify
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                               {member.email}
@@ -349,6 +492,15 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
+                          {member.verifyUrl && member.status !== 'verified' && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyVerifyUrl(member.id, member.verifyUrl!)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#2589FF]"
+                            >
+                              {copiedVerifyId === member.id ? 'Copied!' : 'Copy Link'}
+                            </button>
+                          )}
                           <select
                             value={member.role}
                             onChange={(e) =>
@@ -455,7 +607,7 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
               <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
                   <Shield className="w-4 h-4 text-emerald-500" />
-                  <span>Permission Levels &amp; MVP Status</span>
+                  <span>Permission Levels &amp; Verification</span>
                 </div>
                 <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
                   {ROLE_OPTIONS.map((r) => (
@@ -465,7 +617,7 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
                   ))}
                 </ul>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-white/10 leading-relaxed">
-                  Permissions are persisted locally in your workspace. Real-time multi-user sync and email invites activate when cloud auth is connected.
+                  Invited members verify access via their email link, and the shared project appears inside their account automatically.
                 </p>
               </div>
             </div>

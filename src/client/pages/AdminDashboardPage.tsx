@@ -2564,7 +2564,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         Users, Emails, Roles &amp; AI Credits
                       </h1>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        View every user email, manage RBAC roles in user_roles, and add or subtract AI credits.
+                        View every user email, manage RBAC roles in selvix_user_roles, and add or subtract AI credits.
                       </p>
                     </div>
 

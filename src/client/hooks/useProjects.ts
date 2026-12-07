@@ -17,6 +17,7 @@ import {
   localProjectStorage,
   type WorkspaceSettings,
 } from '../services/projectStorage.ts';
+import { saveSharedProjectFilesApi } from '../services/platformApi.ts';
 
 export function slugifySubdomain(name: string): string {
   const cleaned = name
@@ -233,6 +234,7 @@ export function useProjects() {
       const createdVersionId = snapshotLabel
         ? customVersionId || `ver-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
         : undefined;
+      let updatedSharedFiles: Record<string, GeneratedFile> | null = null;
       setProjects((prev) =>
         prev.map((proj) => {
           if (proj.id !== projectId) return proj;
@@ -248,6 +250,10 @@ export function useProjects() {
                 updatedAt: now,
               };
             }
+          }
+
+          if (proj.isShared && mutations.length > 0 && proj.sharedRole !== 'viewer') {
+            updatedSharedFiles = nextFiles;
           }
 
           const nextVersions: ProjectVersion[] =
@@ -272,6 +278,9 @@ export function useProjects() {
           };
         })
       );
+      if (updatedSharedFiles) {
+        saveSharedProjectFilesApi(projectId, updatedSharedFiles).catch(() => {});
+      }
       return createdVersionId;
     },
     []
@@ -436,6 +445,40 @@ export function useProjects() {
     );
   }, []);
 
+  const mergeSharedProjects = useCallback((sharedList: Project[]) => {
+    setProjects((prev) => {
+      const owned = prev.filter((p) => !p.isShared);
+      const ownedIds = new Set(owned.map((p) => p.id));
+      const existingSharedMap = new Map(
+        prev.filter((p) => p.isShared).map((p) => [p.id, p])
+      );
+      const nextShared = sharedList
+        .filter((sp) => !ownedIds.has(sp.id))
+        .map((sp) => {
+          const prevCopy = existingSharedMap.get(sp.id);
+          return prevCopy
+            ? {
+                ...sp,
+                starred: prevCopy.starred,
+                messages:
+                  prevCopy.messages.length > sp.messages.length
+                    ? prevCopy.messages
+                    : sp.messages,
+              }
+            : sp;
+        });
+      return [...owned, ...nextShared];
+    });
+  }, []);
+
+  const upsertSharedProject = useCallback((sharedProj: Project) => {
+    setProjects((prev) => {
+      const others = prev.filter((p) => p.id !== sharedProj.id);
+      return [sharedProj, ...others];
+    });
+    setActiveProjectId(sharedProj.id);
+  }, []);
+
   const clearAllLocalData = useCallback(() => {
     localStorage.clear();
     const fresh = localProjectStorage.getProjects(userProfile.id);
@@ -467,6 +510,8 @@ export function useProjects() {
     deleteProject,
     updateProjectSharing,
     updateProjectSubdomain,
+    mergeSharedProjects,
+    upsertSharedProject,
     logAIUsage,
     clearAllLocalData,
   };

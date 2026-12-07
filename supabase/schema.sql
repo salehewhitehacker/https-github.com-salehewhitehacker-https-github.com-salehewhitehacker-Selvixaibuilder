@@ -23,8 +23,8 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMP DEFAULT NOW()
 );
 
--- 2. User Roles (RBAC)
-CREATE TABLE IF NOT EXISTS user_roles (
+-- 2. User Roles (RBAC) — uses selvix_user_roles to avoid colliding with Supabase auth uuid user_roles tables
+CREATE TABLE IF NOT EXISTS selvix_user_roles (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
   role TEXT NOT NULL DEFAULT 'user',
@@ -32,6 +32,19 @@ CREATE TABLE IF NOT EXISTS user_roles (
   created_at TIMESTAMP DEFAULT NOW(),
   updated_at TIMESTAMP DEFAULT NOW()
 );
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_roles' AND column_name = 'id'
+  ) THEN
+    INSERT INTO selvix_user_roles (user_id, role, assigned_by_uid, created_at, updated_at)
+    SELECT user_id, role, assigned_by_uid, created_at, updated_at
+    FROM user_roles
+    ON CONFLICT (user_id) DO NOTHING;
+  END IF;
+END $$;
 
 -- 3. Admin Credentials
 CREATE TABLE IF NOT EXISTS admin_credentials (
@@ -231,12 +244,21 @@ CREATE TABLE IF NOT EXISTS user_projects (
   owner_uid TEXT NOT NULL,
   owner_email TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
   subdomain_slug TEXT NOT NULL DEFAULT '',
+  visibility TEXT NOT NULL DEFAULT 'private',
+  link_access TEXT NOT NULL DEFAULT 'view',
   files_count INTEGER NOT NULL DEFAULT 0,
+  files_json JSONB,
   watermark_override TEXT NOT NULL DEFAULT 'auto',
   created_at TIMESTAMP NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS link_access TEXT NOT NULL DEFAULT 'view';
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS files_json JSONB;
 
 -- 14. Platform Integrations & Gateways
 CREATE TABLE IF NOT EXISTS platform_integrations (
@@ -409,6 +431,53 @@ CREATE TABLE IF NOT EXISTS user_integration_connections (
   updated_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
+-- 24. User Email/Password & GitHub OAuth Accounts
+CREATE TABLE IF NOT EXISTS user_auth_accounts (
+  id SERIAL PRIMARY KEY,
+  uid TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT,
+  auth_providers_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  github_id TEXT,
+  github_username TEXT,
+  avatar_url TEXT,
+  email_verified BOOLEAN NOT NULL DEFAULT false,
+  welcome_email_sent_at TIMESTAMP,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 25. Password Reset 6-Digit Email OTPs
+CREATE TABLE IF NOT EXISTS password_reset_otps (
+  id SERIAL PRIMARY KEY,
+  email TEXT NOT NULL,
+  otp_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TIMESTAMP NOT NULL,
+  used_at TIMESTAMP,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 26. Verified Project Collaborator Invitations
+CREATE TABLE IF NOT EXISTS project_invitations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  project_name TEXT NOT NULL,
+  owner_uid TEXT NOT NULL,
+  owner_email TEXT NOT NULL,
+  owner_name TEXT NOT NULL,
+  invitee_email TEXT NOT NULL,
+  invitee_name TEXT NOT NULL DEFAULT '',
+  invitee_uid TEXT,
+  role TEXT NOT NULL DEFAULT 'editor',
+  token_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  expires_at TIMESTAMP NOT NULL,
+  verified_at TIMESTAMP,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
 -- ============================================================================
 -- Performance Indexes
 -- ============================================================================
@@ -430,11 +499,20 @@ CREATE INDEX IF NOT EXISTS idx_referrals_referrer
 CREATE INDEX IF NOT EXISTS idx_payment_transactions_user
   ON payment_transactions (user_uid, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_password_reset_otps_email
+  ON password_reset_otps (email, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_project_invitations_project
+  ON project_invitations (project_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_project_invitations_invitee
+  ON project_invitations (invitee_email, status);
+
 -- ============================================================================
 -- Enable Row Level Security (RLS) on All Tables
 -- ============================================================================
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE user_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE selvix_user_roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admin_credentials ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admin_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform_templates ENABLE ROW LEVEL SECURITY;
@@ -456,6 +534,9 @@ ALTER TABLE legal_documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_stories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workspace_integrations_catalog ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_integration_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_auth_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE password_reset_otps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE project_invitations ENABLE ROW LEVEL SECURITY;
 
 -- ============================================================================
 -- Row Level Security Policies
@@ -477,24 +558,24 @@ CREATE POLICY users_update_policy ON users
   FOR UPDATE TO public
   USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap']));
 
--- user_roles
-DROP POLICY IF EXISTS user_roles_select_policy ON user_roles;
-CREATE POLICY user_roles_select_policy ON user_roles
+-- selvix_user_roles
+DROP POLICY IF EXISTS selvix_user_roles_select_policy ON selvix_user_roles;
+CREATE POLICY selvix_user_roles_select_policy ON selvix_user_roles
   FOR SELECT TO public
   USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap']));
 
-DROP POLICY IF EXISTS user_roles_insert_policy ON user_roles;
-CREATE POLICY user_roles_insert_policy ON user_roles
+DROP POLICY IF EXISTS selvix_user_roles_insert_policy ON selvix_user_roles;
+CREATE POLICY selvix_user_roles_insert_policy ON selvix_user_roles
   FOR INSERT TO public
   WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap']));
 
-DROP POLICY IF EXISTS user_roles_update_policy ON user_roles;
-CREATE POLICY user_roles_update_policy ON user_roles
+DROP POLICY IF EXISTS selvix_user_roles_update_policy ON selvix_user_roles;
+CREATE POLICY selvix_user_roles_update_policy ON selvix_user_roles
   FOR UPDATE TO public
   USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap']));
 
-DROP POLICY IF EXISTS user_roles_delete_policy ON user_roles;
-CREATE POLICY user_roles_delete_policy ON user_roles
+DROP POLICY IF EXISTS selvix_user_roles_delete_policy ON selvix_user_roles;
+CREATE POLICY selvix_user_roles_delete_policy ON selvix_user_roles
   FOR DELETE TO public
   USING (current_setting('app.current_role', true) = 'super_admin');
 
@@ -765,3 +846,29 @@ DROP POLICY IF EXISTS user_integration_connections_delete_policy ON user_integra
 CREATE POLICY user_integration_connections_delete_policy ON user_integration_connections
   FOR DELETE TO public
   USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+-- user_auth_accounts
+DROP POLICY IF EXISTS user_auth_accounts_all_policy ON user_auth_accounts;
+CREATE POLICY user_auth_accounts_all_policy ON user_auth_accounts
+  FOR ALL TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (uid = current_setting('app.current_uid', true)))
+  WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (uid = current_setting('app.current_uid', true)));
+
+-- password_reset_otps
+DROP POLICY IF EXISTS password_reset_otps_all_policy ON password_reset_otps;
+CREATE POLICY password_reset_otps_all_policy ON password_reset_otps
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- project_invitations
+DROP POLICY IF EXISTS project_invitations_select_policy ON project_invitations;
+CREATE POLICY project_invitations_select_policy ON project_invitations
+  FOR SELECT TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','public'])) OR (owner_uid = current_setting('app.current_uid', true)) OR (invitee_uid = current_setting('app.current_uid', true)));
+
+DROP POLICY IF EXISTS project_invitations_write_policy ON project_invitations;
+CREATE POLICY project_invitations_write_policy ON project_invitations
+  FOR ALL TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)))
+  WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));

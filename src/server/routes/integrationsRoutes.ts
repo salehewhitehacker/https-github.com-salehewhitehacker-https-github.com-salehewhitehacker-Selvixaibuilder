@@ -1,11 +1,11 @@
 import { NextFunction, Request, Response, Router } from 'express';
-import { adminAuth } from '../../lib/firebase-admin.ts';
 import {
   connectUserIntegration,
   deleteUserCustomIntegration,
   disconnectUserIntegration,
   getUserWorkspaceIntegrations,
 } from '../services/admin/workspaceIntegrationsService.ts';
+import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 
 interface AuthenticatedUserRequest extends Request {
   firebaseUser?: {
@@ -19,28 +19,17 @@ async function requireFirebaseUser(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  const resolved = await resolveAuthenticatedPublicUser(req);
+  if (!resolved) {
     res.status(401).json({ error: 'Authentication required. Sign in to manage integrations.' });
     return;
   }
 
-  const idToken = authHeader.slice('Bearer '.length).trim();
-  if (!idToken) {
-    res.status(401).json({ error: 'Invalid authorization token.' });
-    return;
-  }
-
-  try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
-    req.firebaseUser = {
-      uid: decoded.uid,
-      email: decoded.email ?? '',
-    };
-    next();
-  } catch {
-    res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
-  }
+  req.firebaseUser = {
+    uid: resolved.uid,
+    email: resolved.email,
+  };
+  next();
 }
 
 export const integrationsRouter = Router();

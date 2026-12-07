@@ -227,33 +227,94 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export function isDatabaseConfigured(): boolean {
+  const rawDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
+  if (rawDatabaseUrl && parsePostgresConnectionUrl(rawDatabaseUrl)) {
+    return true;
+  }
+  return Boolean(
+    process.env.SQL_HOST?.trim() &&
+      process.env.SQL_USER?.trim() &&
+      process.env.SQL_DB_NAME?.trim()
+  );
+}
+
+export async function checkDatabaseHealth(): Promise<{
+  configured: boolean;
+  connected: boolean;
+  error?: string;
+}> {
+  if (!isDatabaseConfigured()) {
+    return {
+      configured: false,
+      connected: false,
+      error: 'PostgreSQL is not configured. Set DATABASE_URL or SQL_HOST/SQL_USER/SQL_PASSWORD/SQL_DB_NAME.',
+    };
+  }
+
+  try {
+    await Promise.race([
+      pool.query('SELECT 1'),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Database health check timed out.')), 3500)
+      ),
+    ]);
+    return { configured: true, connected: true };
+  } catch (err) {
+    return {
+      configured: true,
+      connected: false,
+      error: err instanceof Error ? err.message : 'Unable to connect to PostgreSQL.',
+    };
+  }
+}
+
 async function ensureDatabaseSchemaOnce(): Promise<void> {
   if (global._dbSchemaVerified) return;
+  if (!isDatabaseConfigured()) return;
   if (global._dbSchemaPromise) {
     return global._dbSchemaPromise;
   }
 
   global._dbSchemaPromise = (async () => {
     try {
-      const checkRes = await pool.query<{ cnt: number }>(
-        `SELECT count(*)::int AS cnt FROM information_schema.tables
-         WHERE table_schema = 'public'
-           AND table_name IN (
-             'users',
-             'referral_settings',
-             'customer_stories',
-             'workspace_integrations_catalog',
-             'user_integration_connections'
-           )`
+      const checkRes = await pool.query<{ tbl_cnt: number; col_cnt: number }>(
+        `SELECT
+           (SELECT count(*)::int FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_name IN (
+                'users',
+                'selvix_user_roles',
+                'referral_settings',
+                'customer_stories',
+                'workspace_integrations_catalog',
+                'user_integration_connections',
+                'user_auth_accounts',
+                'password_reset_otps',
+                'project_invitations'
+              )) AS tbl_cnt,
+           (SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND (
+                (table_name = 'user_projects' AND column_name = 'files_json') OR
+                (table_name = 'selvix_user_roles' AND column_name = 'id')
+              )) AS col_cnt`
       );
-      const count = checkRes.rows[0]?.cnt ?? 0;
-      if (count >= 5) {
+      const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
+      const colCount = checkRes.rows[0]?.col_cnt ?? 0;
+      if (tblCount >= 9 && colCount >= 2) {
         global._dbSchemaVerified = true;
         return;
       }
 
-      const schemaPath = path.resolve(process.cwd(), 'supabase', 'schema.sql');
-      if (!fs.existsSync(schemaPath)) {
+      const candidateSchemaPaths = [
+        path.resolve(process.cwd(), 'supabase', 'schema.sql'),
+        typeof __dirname !== 'undefined'
+          ? path.resolve(__dirname, 'supabase', 'schema.sql')
+          : '',
+      ].filter(Boolean);
+      const schemaPath = candidateSchemaPaths.find((p) => fs.existsSync(p));
+      if (!schemaPath) {
         return;
       }
       const schemaSql = fs.readFileSync(schemaPath, 'utf8');
@@ -285,6 +346,12 @@ export async function withRlsContext<T>(
   role: string,
   fn: (tx: DbTransaction) => Promise<T>
 ): Promise<T> {
+  if (!isDatabaseConfigured()) {
+    throw new Error(
+      'PostgreSQL is not configured. Set DATABASE_URL or SQL_HOST/SQL_USER/SQL_PASSWORD/SQL_DB_NAME.'
+    );
+  }
+
   if (!global._dbSchemaVerified) {
     await ensureDatabaseSchemaOnce();
   }

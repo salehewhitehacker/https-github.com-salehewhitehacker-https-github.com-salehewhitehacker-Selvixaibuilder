@@ -56,7 +56,7 @@ export const users = pgTable(
 );
 
 export const userRoles = pgTable(
-  'user_roles',
+  'selvix_user_roles',
   {
     id: serial('id').primaryKey(),
     userId: integer('user_id')
@@ -69,22 +69,22 @@ export const userRoles = pgTable(
     updatedAt: timestamp('updated_at').defaultNow(),
   },
   () => [
-    pgPolicy('user_roles_select_policy', {
+    pgPolicy('selvix_user_roles_select_policy', {
       for: 'select',
       to: 'public',
       using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap'])`,
     }),
-    pgPolicy('user_roles_insert_policy', {
+    pgPolicy('selvix_user_roles_insert_policy', {
       for: 'insert',
       to: 'public',
       withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap'])`,
     }),
-    pgPolicy('user_roles_update_policy', {
+    pgPolicy('selvix_user_roles_update_policy', {
       for: 'update',
       to: 'public',
       using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap'])`,
     }),
-    pgPolicy('user_roles_delete_policy', {
+    pgPolicy('selvix_user_roles_delete_policy', {
       for: 'delete',
       to: 'public',
       using: sql`current_setting('app.current_role', true) = 'super_admin'`,
@@ -444,8 +444,12 @@ export const userProjects = pgTable(
     ownerUid: text('owner_uid').notNull(),
     ownerEmail: text('owner_email').notNull().default(''),
     name: text('name').notNull(),
+    description: text('description').notNull().default(''),
     subdomainSlug: text('subdomain_slug').notNull().default(''),
+    visibility: text('visibility').notNull().default('private'), // private | workspace | public
+    linkAccess: text('link_access').notNull().default('view'), // none | view | edit
     filesCount: integer('files_count').notNull().default(0),
+    filesJson: jsonb('files_json').$type<Record<string, GeneratedFile>>(),
     watermarkOverride: text('watermark_override').notNull().default('auto'), // auto | force_on | force_off
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -802,6 +806,62 @@ export const userIntegrationConnections = pgTable(
       using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
     }),
   ]
+);
+
+export const userAuthAccounts = pgTable(
+  'user_auth_accounts',
+  {
+    id: serial('id').primaryKey(),
+    uid: text('uid').notNull().unique(),
+    email: text('email').notNull().unique(),
+    passwordHash: text('password_hash'),
+    authProvidersJson: jsonb('auth_providers_json').$type<string[]>().notNull().default([]),
+    githubId: text('github_id'),
+    githubUsername: text('github_username'),
+    avatarUrl: text('avatar_url'),
+    emailVerified: boolean('email_verified').notNull().default(false),
+    welcomeEmailSentAt: timestamp('welcome_email_sent_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => []
+);
+
+export const passwordResetOtps = pgTable(
+  'password_reset_otps',
+  {
+    id: serial('id').primaryKey(),
+    email: text('email').notNull(),
+    otpHash: text('otp_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    expiresAt: timestamp('expires_at').notNull(),
+    usedAt: timestamp('used_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => []
+);
+
+export const projectInvitations = pgTable(
+  'project_invitations',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    projectName: text('project_name').notNull(),
+    ownerUid: text('owner_uid').notNull(),
+    ownerEmail: text('owner_email').notNull(),
+    ownerName: text('owner_name').notNull(),
+    inviteeEmail: text('invitee_email').notNull(),
+    inviteeName: text('invitee_name').notNull().default(''),
+    inviteeUid: text('invitee_uid'),
+    role: text('role').notNull().default('editor'), // owner | admin | editor | viewer
+    tokenHash: text('token_hash').notNull().unique(),
+    status: text('status').notNull().default('pending'), // pending | verified | revoked
+    expiresAt: timestamp('expires_at').notNull(),
+    verifiedAt: timestamp('verified_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => []
 );
 
 export const usersRelations = relations(users, ({ one }) => ({

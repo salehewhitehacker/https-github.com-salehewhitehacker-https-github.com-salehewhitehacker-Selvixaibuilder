@@ -1,14 +1,23 @@
-import { auth } from '../../lib/firebase.ts';
+import {
+  getPublicAuthBearerHeader,
+  setPublicSessionToken,
+} from './sessionTokenStore.ts';
 import type {
   AnalyticsDateRange,
   AnalyticsOverviewDTO,
+  CollaboratorRole,
   DeploymentEnvironment,
   DeploymentFramework,
   DeploymentInfrastructureStatusDTO,
   DeploymentRunDTO,
+  GeneratedFile,
+  LinkAccessPermission,
   PaymentTransactionDTO,
+  Project,
   ProjectBuildConfigDTO,
+  ProjectInvitationDTO,
   ProjectValidationSummary,
+  ProjectVisibility,
   PublicPaymentMethodsDTO,
   PublishedDeploymentDTO,
   ReferralSettingsDTO,
@@ -341,12 +350,333 @@ export async function verifyFirebaseUserSession(
 }
 
 async function getRequiredFirebaseBearerHeader(): Promise<Record<string, string>> {
-  const user = auth.currentUser;
-  if (!user) {
+  const headers = await getPublicAuthBearerHeader();
+  if (!headers.Authorization) {
     throw new Error('Please sign in first to manage workspace integrations.');
   }
-  const idToken = await user.getIdToken();
-  return { Authorization: `Bearer ${idToken}` };
+  return headers;
+}
+
+export async function getGitHubOAuthUrl(): Promise<{ url: string; redirectUri: string }> {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const qs = origin ? `?origin=${encodeURIComponent(origin)}` : '';
+  const res = await fetch(`/api/auth/github/url${qs}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.url) {
+    throw new Error(data.error || 'Imeshindwa kuanzisha kuingia kwa GitHub.');
+  }
+  return { url: data.url, redirectUri: data.redirectUri };
+}
+
+export async function registerWithEmailPassword(payload: {
+  email: string;
+  fullName: string;
+  password: string;
+}): Promise<{
+  user: VerifiedPublicUserDTO;
+  token: string;
+  emailSent: boolean;
+  emailConfigured: boolean;
+}> {
+  const res = await fetch('/api/auth/register', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user || !data.token) {
+    throw new Error(data.error || 'Imeshindwa kufungua akaunti.');
+  }
+  setPublicSessionToken(data.token);
+  return {
+    user: data.user as VerifiedPublicUserDTO,
+    token: data.token as string,
+    emailSent: Boolean(data.emailSent),
+    emailConfigured: Boolean(data.emailConfigured),
+  };
+}
+
+export async function loginWithEmailPassword(payload: {
+  email: string;
+  password: string;
+}): Promise<{ user: VerifiedPublicUserDTO; token: string }> {
+  const res = await fetch('/api/auth/login', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 404 && data.code === 'USE_FIREBASE_FALLBACK') {
+    const err = new Error('USE_FIREBASE_FALLBACK');
+    (err as Error & { code?: string }).code = 'USE_FIREBASE_FALLBACK';
+    throw err;
+  }
+  if (!res.ok || !data.user || !data.token) {
+    throw new Error(data.error || 'Barua pepe au nenosiri si sahihi.');
+  }
+  setPublicSessionToken(data.token);
+  return {
+    user: data.user as VerifiedPublicUserDTO,
+    token: data.token as string,
+  };
+}
+
+export async function requestPasswordResetOtp(email: string): Promise<{
+  ok: boolean;
+  emailSent: boolean;
+  emailConfigured: boolean;
+  expiresInMinutes: number;
+  message: string;
+}> {
+  const res = await fetch('/api/auth/forgot-password/request-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Imeshindwa kutuma namba ya OTP.');
+  }
+  return data;
+}
+
+export async function verifyPasswordResetOtp(payload: {
+  email: string;
+  otpCode: string;
+  newPassword: string;
+}): Promise<{ user: VerifiedPublicUserDTO; token: string }> {
+  const res = await fetch('/api/auth/forgot-password/verify-otp', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user || !data.token) {
+    throw new Error(data.error || 'Namba ya OTP si sahihi au muda wake umeisha.');
+  }
+  setPublicSessionToken(data.token);
+  return {
+    user: data.user as VerifiedPublicUserDTO,
+    token: data.token as string,
+  };
+}
+
+export async function fetchPublicAuthSession(): Promise<{
+  user: VerifiedPublicUserDTO;
+  token: string;
+} | null> {
+  try {
+    const res = await fetch('/api/auth/session', {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    if (data.token && data.user) {
+      setPublicSessionToken(data.token);
+      return { user: data.user as VerifiedPublicUserDTO, token: data.token as string };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function logoutPublicServerSession(): Promise<void> {
+  setPublicSessionToken(null);
+  await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
+}
+
+// --- Verified Project Collaborator Invitations & Shared Projects ---
+
+export async function createProjectInvitationApi(payload: {
+  projectId: string;
+  projectName: string;
+  projectDescription?: string;
+  subdomainSlug?: string;
+  visibility?: ProjectVisibility;
+  linkAccess?: LinkAccessPermission;
+  ownerName?: string;
+  ownerEmail?: string;
+  files?: Record<string, GeneratedFile>;
+  inviteeEmail: string;
+  inviteeName?: string;
+  role: CollaboratorRole;
+}): Promise<{
+  invitation: ProjectInvitationDTO;
+  verifyUrl: string;
+  emailSent: boolean;
+  emailConfigured: boolean;
+  emailError?: string;
+}> {
+  const authHeader = await getPublicAuthBearerHeader();
+  if (!authHeader.Authorization) {
+    throw new Error('Ingia tena kwanza ili utume mwaliko wa uthibitisho kwa barua pepe.');
+  }
+  const { projectId, ...body } = payload;
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/invitations`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeader,
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.invitation) {
+    throw new Error(data.error || 'Imeshindwa kutuma mwaliko wa mradi.');
+  }
+  return {
+    invitation: data.invitation as ProjectInvitationDTO,
+    verifyUrl: data.verifyUrl as string,
+    emailSent: Boolean(data.emailSent),
+    emailConfigured: Boolean(data.emailConfigured),
+    emailError: data.emailError,
+  };
+}
+
+export async function fetchProjectInvitationsApi(
+  projectId: string
+): Promise<ProjectInvitationDTO[]> {
+  const authHeader = await getPublicAuthBearerHeader();
+  if (!authHeader.Authorization) return [];
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/invitations`, {
+    credentials: 'include',
+    headers: authHeader,
+  });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => ({}));
+  return (data.invitations ?? []) as ProjectInvitationDTO[];
+}
+
+export async function updateProjectInvitationRoleApi(
+  projectId: string,
+  inviteId: string,
+  role: CollaboratorRole
+): Promise<ProjectInvitationDTO> {
+  const authHeader = await getPublicAuthBearerHeader();
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/invitations/${encodeURIComponent(inviteId)}`,
+    {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeader,
+      },
+      body: JSON.stringify({ role }),
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.invitation) {
+    throw new Error(data.error || 'Imeshindwa kubadili ruhusa.');
+  }
+  return data.invitation as ProjectInvitationDTO;
+}
+
+export async function revokeProjectInvitationApi(
+  projectId: string,
+  inviteId: string
+): Promise<void> {
+  const authHeader = await getPublicAuthBearerHeader();
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/invitations/${encodeURIComponent(inviteId)}`,
+    {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: authHeader,
+    }
+  );
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || 'Imeshindwa kuondoa mwaliko.');
+  }
+}
+
+export interface ProjectInvitationPreviewDTO {
+  id: string;
+  projectId: string;
+  projectName: string;
+  ownerName: string;
+  inviteeEmailMasked: string;
+  role: CollaboratorRole;
+  status: 'pending' | 'verified' | 'revoked';
+  expired: boolean;
+  expiresAt: string;
+  verifiedAt?: string | null;
+}
+
+export async function previewProjectInvitationApi(
+  token: string
+): Promise<ProjectInvitationPreviewDTO> {
+  const res = await fetch(`/api/projects/invitations/preview?token=${encodeURIComponent(token)}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.invitation) {
+    throw new Error(data.error || 'Kiungo cha mwaliko hakipatikani au muda wake umeisha.');
+  }
+  return data.invitation as ProjectInvitationPreviewDTO;
+}
+
+export async function verifyProjectInvitationApi(token: string): Promise<{
+  ok: boolean;
+  role: CollaboratorRole;
+  invitation: ProjectInvitationDTO;
+  project: Project | null;
+}> {
+  const authHeader = await getPublicAuthBearerHeader();
+  const res = await fetch('/api/projects/invitations/verify', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeader,
+    },
+    body: JSON.stringify({ token }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || 'Imeshindwa kuthibitisha mwaliko.');
+    (err as Error & { requiresAuth?: boolean }).requiresAuth = Boolean(data.requiresAuth);
+    throw err;
+  }
+  return data;
+}
+
+export async function fetchSharedProjectsApi(): Promise<Project[]> {
+  const authHeader = await getPublicAuthBearerHeader();
+  if (!authHeader.Authorization) return [];
+  const res = await fetch('/api/projects/shared', {
+    credentials: 'include',
+    headers: authHeader,
+  });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => ({}));
+  return (data.projects ?? []) as Project[];
+}
+
+export async function saveSharedProjectFilesApi(
+  projectId: string,
+  files: Record<string, GeneratedFile>
+): Promise<void> {
+  const authHeader = await getPublicAuthBearerHeader();
+  if (!authHeader.Authorization) return;
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/shared-files`, {
+    method: 'PUT',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeader,
+    },
+    body: JSON.stringify({ files }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || 'Failed to sync shared files.');
+  }
 }
 
 export async function fetchUserIntegrations(explicitIdToken?: string): Promise<{
@@ -356,7 +686,7 @@ export async function fetchUserIntegrations(explicitIdToken?: string): Promise<{
   const headers = explicitIdToken
     ? { Authorization: `Bearer ${explicitIdToken}` }
     : await getRequiredFirebaseBearerHeader();
-  const res = await fetch('/api/integrations', { headers });
+  const res = await fetch('/api/integrations', { credentials: 'include', headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to load workspace integrations.');
   return {
@@ -384,6 +714,7 @@ export async function connectUserIntegrationApi(
     : await getRequiredFirebaseBearerHeader();
   const res = await fetch('/api/integrations/connect', {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...authHeader,
@@ -399,6 +730,7 @@ export async function disconnectUserIntegrationApi(integrationId: string): Promi
   const authHeader = await getRequiredFirebaseBearerHeader();
   const res = await fetch('/api/integrations/disconnect', {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...authHeader,
@@ -413,6 +745,7 @@ export async function deleteUserCustomIntegrationApi(integrationId: string): Pro
   const authHeader = await getRequiredFirebaseBearerHeader();
   const res = await fetch(`/api/integrations/custom/${encodeURIComponent(integrationId)}`, {
     method: 'DELETE',
+    credentials: 'include',
     headers: authHeader,
   });
   const data = await res.json().catch(() => ({}));

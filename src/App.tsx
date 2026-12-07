@@ -34,8 +34,11 @@ import {
 } from './client/services/analyticsTracker.ts';
 import {
   claimReferralInviteCode,
+  fetchPublicAuthSession,
   fetchReferralOfferInfo,
+  fetchSharedProjectsApi,
   fetchWatermarkEntitlements,
+  logoutPublicServerSession,
   syncUserProjectsToServer,
   type VerifiedPublicUserDTO,
 } from './client/services/platformApi.ts';
@@ -102,6 +105,9 @@ const AuthPage = lazy(() =>
 const LegalPage = lazy(() =>
   import('./client/pages/LegalPage.tsx').then((m) => ({ default: m.LegalPage }))
 );
+const VerifyInvitePage = lazy(() =>
+  import('./client/pages/VerifyInvitePage.tsx').then((m) => ({ default: m.VerifyInvitePage }))
+);
 
 function RouteLoadingFallback() {
   return (
@@ -112,6 +118,7 @@ function RouteLoadingFallback() {
 }
 
 const PENDING_INVITE_STORAGE_KEY = 'selvix_pending_invite_code';
+const PENDING_SHARE_TOKEN_STORAGE_KEY = 'selvix_pending_share_token';
 const PUBLIC_AUTH_STORAGE_KEY = 'selvix_public_auth_v1';
 
 const ADMIN_SECRET_PATH = (() => {
@@ -151,10 +158,26 @@ function savePublicAuthState(next: SavedPublicAuthState): void {
   } catch {}
 }
 
+function resolveInitialShareInviteToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/verify-invite') {
+    const token = new URLSearchParams(window.location.search).get('token')?.trim() || null;
+    if (token) {
+      try {
+        window.sessionStorage.setItem(PENDING_SHARE_TOKEN_STORAGE_KEY, token);
+      } catch {}
+      return token;
+    }
+  }
+  return null;
+}
+
 function resolveInitialRoute(): AppRoute {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
   if (path === ADMIN_SECRET_PATH) return 'admin-login';
+  if (path === '/verify-invite') return 'verify-invite';
   if (path === '/deployments') return 'deployments';
   if (path === '/integrations') return 'integrations';
   if (path === '/analytics') return 'analytics';
@@ -201,11 +224,16 @@ export default function App() {
     deleteProject,
     updateProjectSharing,
     updateProjectSubdomain,
+    mergeSharedProjects,
+    upsertSharedProject,
     logAIUsage,
     clearAllLocalData,
   } = useProjects();
 
   const [route, setRoute] = useState<AppRoute>(resolveInitialRoute);
+  const [pendingShareInviteToken, setPendingShareInviteToken] = useState<string | null>(
+    resolveInitialShareInviteToken
+  );
   const [projectFilter, setProjectFilter] = useState<ProjectListFilter>('all');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -364,14 +392,73 @@ export default function App() {
     userProfile.region,
   ]);
 
-  // Keep user's PostgreSQL projects directory synced so Admin sees all projects & can toggle watermark per project
+  // Restore in-memory public session token from HttpOnly cookie on reload
   useEffect(() => {
-    if (!isAuthenticated || !userProfile.id || projects.length === 0) return;
+    let cancelled = false;
+    fetchPublicAuthSession()
+      .then((session) => {
+        if (cancelled || !session?.user) return;
+        const verified = session.user;
+        setUserProfile((prev) => ({
+          ...prev,
+          id: verified.uid,
+          email: verified.email,
+          fullName: verified.fullName || prev.fullName,
+          workspaceName: verified.workspaceName || prev.workspaceName,
+          region: verified.region || prev.region,
+          planTier: (verified.planTier as PlanTier) || prev.planTier,
+          monthlyCreditsLimit: verified.monthlyCreditsLimit ?? prev.monthlyCreditsLimit,
+          topUpCredits: verified.topUpCredits ?? prev.topUpCredits,
+          templatesEnabled: Boolean(verified.templatesEnabled),
+        }));
+        setSavedAuthState((prev) => {
+          if (prev.signedIn && prev.uid === verified.uid) return prev;
+          const next: SavedPublicAuthState = {
+            signedIn: true,
+            lastUsedProvider: prev.lastUsedProvider,
+            uid: verified.uid,
+          };
+          savePublicAuthState(next);
+          return next;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [setUserProfile]);
+
+  // Load verified shared projects belonging to the signed-in collaborator
+  useEffect(() => {
+    if (!isAuthenticated || !userProfile.id) return;
+    if (
+      route !== 'dashboard' &&
+      route !== 'projects' &&
+      route !== 'builder' &&
+      route !== 'verify-invite'
+    ) {
+      return;
+    }
+    let cancelled = false;
+    fetchSharedProjectsApi()
+      .then((shared) => {
+        if (!cancelled) mergeSharedProjects(shared);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, userProfile.id, route, mergeSharedProjects]);
+
+  // Keep user's PostgreSQL owned projects directory synced (never overwrite shared projects' ownership)
+  useEffect(() => {
+    const ownedProjects = projects.filter((p) => !p.isShared);
+    if (!isAuthenticated || !userProfile.id || ownedProjects.length === 0) return;
     const timer = window.setTimeout(() => {
       syncUserProjectsToServer({
         ownerUid: userProfile.id,
         ownerEmail: userProfile.email,
-        projects: projects.map((p) => ({
+        projects: ownedProjects.map((p) => ({
           id: p.id,
           name: p.name,
           subdomainSlug: p.subdomainSlug,
@@ -406,30 +493,41 @@ export default function App() {
   // Keep browser URL synced with routes and support back/forward
   useEffect(() => {
     const onPopState = () => {
-      setRoute(resolveInitialRoute());
+      const nextRoute = resolveInitialRoute();
+      if (nextRoute === 'verify-invite') {
+        const tok = resolveInitialShareInviteToken();
+        if (tok) setPendingShareInviteToken(tok);
+      }
+      setRoute(nextRoute);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const syncUrlForRoute = useCallback((nextRoute: AppRoute) => {
-    if (typeof window === 'undefined') return;
-    const targetPath =
-      nextRoute === 'admin-login' || nextRoute === 'admin'
-        ? ADMIN_SECRET_PATH
-        : nextRoute === 'deployments'
-        ? '/deployments'
-        : nextRoute === 'integrations'
-        ? '/integrations'
-        : nextRoute === 'privacy'
-        ? '/privacy'
-        : nextRoute === 'terms'
-        ? '/terms'
-        : '/';
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({}, '', targetPath);
-    }
-  }, []);
+  const syncUrlForRoute = useCallback(
+    (nextRoute: AppRoute) => {
+      if (typeof window === 'undefined') return;
+      const targetUrl =
+        nextRoute === 'admin-login' || nextRoute === 'admin'
+          ? ADMIN_SECRET_PATH
+          : nextRoute === 'verify-invite' && pendingShareInviteToken
+          ? `/verify-invite?token=${encodeURIComponent(pendingShareInviteToken)}`
+          : nextRoute === 'deployments'
+          ? '/deployments'
+          : nextRoute === 'integrations'
+          ? '/integrations'
+          : nextRoute === 'privacy'
+          ? '/privacy'
+          : nextRoute === 'terms'
+          ? '/terms'
+          : '/';
+      const currentFull = `${window.location.pathname}${window.location.search}`;
+      if (currentFull !== targetUrl) {
+        window.history.pushState({}, '', targetUrl);
+      }
+    },
+    [pendingShareInviteToken]
+  );
 
   // Enforce backend session verification whenever entering hidden Admin route
   useEffect(() => {
@@ -589,7 +687,15 @@ export default function App() {
       setSavedAuthState(nextAuth);
       setPublicAuthScreen('landing');
 
-      if (pendingLandingTemplate && verified.templatesEnabled) {
+      fetchSharedProjectsApi()
+        .then(mergeSharedProjects)
+        .catch(() => {});
+
+      if (pendingShareInviteToken) {
+        setPendingLandingTemplate(null);
+        setRoute('verify-invite');
+        syncUrlForRoute('verify-invite');
+      } else if (pendingLandingTemplate && verified.templatesEnabled) {
         const tpl = pendingLandingTemplate;
         setPendingLandingTemplate(null);
         createProjectFromTemplate(tpl);
@@ -609,8 +715,10 @@ export default function App() {
     [
       createBlankProject,
       createProjectFromTemplate,
+      mergeSharedProjects,
       pendingLandingTemplate,
       pendingPrompt,
+      pendingShareInviteToken,
       setUserProfile,
       syncUrlForRoute,
     ]
@@ -618,6 +726,7 @@ export default function App() {
 
   const handlePublicLogout = useCallback(() => {
     signOut(auth).catch(() => {});
+    logoutPublicServerSession().catch(() => {});
     const nextAuth: SavedPublicAuthState = {
       signedIn: false,
       lastUsedProvider: savedAuthState.lastUsedProvider,
@@ -689,6 +798,62 @@ export default function App() {
           onBack={handleCloseLegalPage}
           onOpenAuth={(mode) => {
             setPublicAuthScreen(mode);
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  // Project Collaborator Invite Verification Route (/verify-invite?token=...)
+  if (
+    route === 'verify-invite' &&
+    pendingShareInviteToken &&
+    (isAuthenticated || publicAuthScreen === 'landing')
+  ) {
+    return (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <VerifyInvitePage
+          token={pendingShareInviteToken}
+          isAuthenticated={isAuthenticated}
+          currentUserEmail={userProfile.email}
+          onOpenAuth={(mode) => {
+            setPublicAuthScreen(mode);
+          }}
+          onVerified={(sharedProject) => {
+            setPendingShareInviteToken(null);
+            try {
+              window.sessionStorage.removeItem(PENDING_SHARE_TOKEN_STORAGE_KEY);
+            } catch {}
+            if (sharedProject) {
+              upsertSharedProject(sharedProject);
+              setRoute('builder');
+              syncUrlForRoute('builder');
+            } else {
+              fetchSharedProjectsApi()
+                .then(mergeSharedProjects)
+                .catch(() => {});
+              setRoute('projects');
+              syncUrlForRoute('projects');
+            }
+          }}
+          onSwitchAccount={() => {
+            signOut(auth).catch(() => {});
+            logoutPublicServerSession().catch(() => {});
+            const nextAuth: SavedPublicAuthState = {
+              signedIn: false,
+              lastUsedProvider: savedAuthState.lastUsedProvider,
+            };
+            savePublicAuthState(nextAuth);
+            setSavedAuthState(nextAuth);
+            setPublicAuthScreen('login');
+          }}
+          onBackHome={() => {
+            setPendingShareInviteToken(null);
+            try {
+              window.sessionStorage.removeItem(PENDING_SHARE_TOKEN_STORAGE_KEY);
+            } catch {}
             setRoute('dashboard');
             syncUrlForRoute('dashboard');
           }}

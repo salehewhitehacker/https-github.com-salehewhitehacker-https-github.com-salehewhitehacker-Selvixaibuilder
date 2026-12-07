@@ -2,8 +2,9 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import zlib from 'zlib';
+import { checkDatabaseHealth } from './src/db/index.ts';
+import { isFirebaseAdminConfigured } from './src/lib/firebase-admin.ts';
 import { adminAuthRouter, publicAuthRouter } from './src/server/routes/adminAuthRoutes.ts';
 import { adminRouter } from './src/server/routes/adminRoutes.ts';
 import { aiRouter } from './src/server/routes/aiRoutes.ts';
@@ -13,15 +14,25 @@ import { integrationsRouter } from './src/server/routes/integrationsRoutes.ts';
 import { mediaRouter } from './src/server/routes/mediaRoutes.ts';
 import { paymentRouter } from './src/server/routes/paymentRoutes.ts';
 import { previewRouter } from './src/server/routes/previewRoutes.ts';
+import { projectSharingRouter } from './src/server/routes/projectSharingRoutes.ts';
 import { publicCatalogRouter } from './src/server/routes/publicCatalogRoutes.ts';
 import { referralRouter } from './src/server/routes/referralRoutes.ts';
 import { uploadRouter } from './src/server/routes/uploadRoutes.ts';
 import { getEffectiveGeminiRuntimeConfig } from './src/server/services/admin/platformCatalogService.ts';
 import { getVendorRuntimeJs } from './src/server/services/preview/bundlerService.ts';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT) || 3000;
-const isProd = process.env.NODE_ENV === 'production';
+const isRunningCjsBundle =
+  typeof __filename !== 'undefined' && __filename.endsWith('.cjs');
+const isProd = process.env.NODE_ENV === 'production' || isRunningCjsBundle;
+
+function resolveDistDir(): string {
+  const fromDir =
+    typeof __dirname !== 'undefined' ? path.resolve(__dirname, 'dist') : '';
+  const fromCwd = path.resolve(process.cwd(), 'dist');
+  if (fromDir && fs.existsSync(path.join(fromDir, 'index.html'))) return fromDir;
+  if (fs.existsSync(path.join(fromCwd, 'index.html'))) return fromCwd;
+  return fromDir || fromCwd;
+}
 
 const COMPRESSIBLE_CONTENT_TYPE_RE =
   /(^text\/(?!event-stream)|application\/(javascript|x-javascript|json|xml|wasm)|\+json|image\/svg\+xml)/i;
@@ -197,11 +208,29 @@ async function startServer() {
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', async (_req, res) => {
-    const aiCfg = await getEffectiveGeminiRuntimeConfig().catch(() => null);
-    res.json({
-      ok: true,
+    const [dbHealth, aiCfg] = await Promise.all([
+      checkDatabaseHealth(),
+      getEffectiveGeminiRuntimeConfig().catch(() => null),
+    ]);
+    const aiConfigured = Boolean(
+      aiCfg?.apiKey ||
+        process.env.GEMINI_API_KEY?.trim() ||
+        aiCfg?.openrouterApiKey ||
+        process.env.OPENROUTER_API_KEY?.trim() ||
+        aiCfg?.deepseekApiKey ||
+        process.env.DEEPSEEK_API_KEY?.trim() ||
+        aiCfg?.groqApiKey ||
+        process.env.GROQ_API_KEY?.trim()
+    );
+    const firebaseConfigured = isFirebaseAdminConfigured();
+    res.status(dbHealth.connected ? 200 : 503).json({
+      ok: dbHealth.connected,
       service: 'SELVIX AI STUDIO',
-      aiConfigured: Boolean(aiCfg?.apiKey || process.env.GEMINI_API_KEY?.trim()),
+      databaseConfigured: dbHealth.configured,
+      databaseConnected: dbHealth.connected,
+      ...(dbHealth.error ? { databaseError: dbHealth.error } : {}),
+      aiConfigured,
+      firebaseConfigured,
     });
   });
 
@@ -211,10 +240,36 @@ async function startServer() {
   app.use('/api/analytics', analyticsRouter);
   app.use('/api/deployments', express.json({ limit: '12mb' }), deploymentRouter);
   app.use('/api/integrations', express.json({ limit: '6mb' }), integrationsRouter);
+  app.use('/api/projects', express.json({ limit: '12mb' }), projectSharingRouter);
   app.use('/api/media', mediaRouter);
   app.use('/api/payments', paymentRouter);
   app.use('/api/referrals', referralRouter);
   app.use('/app', publicAppRouter);
+
+  app.use('/app', (_req, res) => {
+    res.status(404).json({ error: 'Deployed application route not found.' });
+  });
+
+  // Malformed JSON error handler for /api/* routes
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (
+      err instanceof SyntaxError &&
+      'status' in err &&
+      (err as { status?: number }).status === 400 &&
+      req.path.startsWith('/api')
+    ) {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+    next(err);
+  });
+
+  // Missing /api/* routes must never return the SPA HTML
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+    });
+  });
 
   // Warm up preview runtime cache in background without blocking boot
   getVendorRuntimeJs().catch((err) => {
@@ -255,8 +310,9 @@ async function startServer() {
 
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    if (fs.existsSync(distDir)) {
+    const distDir = resolveDistDir();
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    if (fs.existsSync(indexHtmlPath)) {
       app.use(
         express.static(distDir, {
           etag: true,
@@ -276,13 +332,41 @@ async function startServer() {
       );
       app.get('*', (_req, res) => {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        res.sendFile(path.join(distDir, 'index.html'));
+        res.sendFile(indexHtmlPath);
+      });
+    } else {
+      console.error(
+        `[SELVIX] Missing frontend build at "${indexHtmlPath}". Run "npm run build" before starting production server.`
+      );
+      app.get('*', (_req, res) => {
+        res
+          .status(503)
+          .type('text/plain')
+          .send('Frontend build not found at dist/index.html. Run "npm run build" first.');
       });
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SELVIX AI STUDIO listening on http://localhost:${PORT}`);
+  const rawPort = process.env.PORT?.trim();
+  const isNumericPort = Boolean(rawPort && /^\d+$/.test(rawPort));
+  const targetPort = isNumericPort ? Number(rawPort) : 3000;
+
+  const onListening = () => {
+    const targetLabel =
+      rawPort && !isNumericPort ? rawPort : `http://0.0.0.0:${targetPort}`;
+    console.log(
+      `SELVIX AI STUDIO listening on ${targetLabel} (${isProd ? 'production' : 'development'})`
+    );
+  };
+
+  const httpServer =
+    rawPort && !isNumericPort
+      ? app.listen(rawPort, onListening)
+      : app.listen(targetPort, '0.0.0.0', onListening);
+
+  httpServer.on('error', (err) => {
+    console.error('Failed to bind SELVIX AI STUDIO HTTP server:', err);
+    process.exit(1);
   });
 }
 

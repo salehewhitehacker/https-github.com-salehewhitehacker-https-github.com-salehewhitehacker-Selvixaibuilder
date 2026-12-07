@@ -35,6 +35,9 @@ export interface ProjectCollaborator {
   name: string;
   email: string;
   role: CollaboratorRole;
+  status?: 'pending' | 'verified' | 'revoked';
+  verifyUrl?: string;
+  verifiedAt?: string | null;
   addedAt: string;
 }
 
@@ -141,6 +144,10 @@ export interface Project {
   visibility?: ProjectVisibility;
   linkAccess?: LinkAccessPermission;
   collaborators?: ProjectCollaborator[];
+  isShared?: boolean;
+  sharedByName?: string;
+  sharedByEmail?: string;
+  sharedRole?: CollaboratorRole;
   files: Record<string, GeneratedFile>;
   messages: ConversationMessage[];
   versions: ProjectVersion[];
@@ -256,6 +263,7 @@ export type AppRoute =
   | 'profile'
   | 'privacy'
   | 'terms'
+  | 'verify-invite'
   | 'admin-login'
   | 'admin';
 
@@ -850,5 +858,20 @@ export interface UserIntegrationConnectionDTO {
   updatedAt: string;
 }
 
-
-
+export interface ProjectInvitationDTO {
+  id: string;
+  projectId: string;
+  projectName: string;
+  ownerUid: string;
+  ownerEmail: string;
+  ownerName: string;
+  inviteeEmail: string;
+  inviteeName: string;
+  inviteeUid?: string | null;
+  role: CollaboratorRole;
+  status: 'pending' | 'verified' | 'revoked';
+  verifyUrl?: string;
+  expiresAt: string;
+  verifiedAt?: string | null;
+  createdAt: string;
+}

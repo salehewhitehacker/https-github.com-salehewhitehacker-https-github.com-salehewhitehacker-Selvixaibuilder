@@ -182,6 +182,10 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
       attachments?: PromptAttachment[]
     ) => {
       if (!project || isGenerating) return;
+      if (project.isShared && project.sharedRole === 'viewer') {
+        setAiError('Mradi huu umeshirikiwa kwa ruhusa ya kusoma pekee (Viewer).');
+        return;
+      }
 
       const userMsg: ConversationMessage = {
         id: `msg-u-${Date.now()}`,
@@ -388,11 +392,14 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   }
 
   const currentUserRole: CollaboratorRole =
-    project.userId === userProfile.id
+    project.userId === userProfile.id && !project.isShared
       ? 'owner'
-      : project.collaborators?.find(
+      : project.sharedRole ??
+        project.collaborators?.find(
           (c) => c.email.toLowerCase() === userProfile.email.toLowerCase()
-        )?.role ?? 'owner';
+        )?.role ??
+        'viewer';
+  const isViewer = Boolean(project.isShared && currentUserRole === 'viewer');
 
   const showWatermark = serverEntitlements
     ? serverEntitlements.showWatermark
@@ -433,14 +440,22 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             {project.name}
           </h1>
 
-          <button
-            onClick={() => setRenameOpen(true)}
-            className="p-1.5 rounded-md text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-            title="Rename project"
-            aria-label="Rename project"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-          </button>
+          {project.isShared && (
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-blue-500/10 text-[#0B57D0] dark:text-[#60A5FA] text-[10px] font-semibold whitespace-nowrap">
+              Shared · {currentUserRole}
+            </span>
+          )}
+
+          {!project.isShared && (
+            <button
+              onClick={() => setRenameOpen(true)}
+              className="p-1.5 rounded-md text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="Rename project"
+              aria-label="Rename project"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           <button
             onClick={() => onToggleStar(project.id)}
@@ -511,7 +526,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
-            disabled={!canUndo}
+            disabled={!canUndo || isViewer}
             onClick={handleOneClickUndo}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
             title="One-Click Undo (rollback to previous version)"
@@ -525,8 +540,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           </button>
 
           <button
+            disabled={isViewer}
             onClick={handleSaveSnapshot}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
             title="Save project snapshot"
           >
             {savedToast ? (
@@ -621,14 +637,16 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             <span className="hidden sm:inline">Publish</span>
           </button>
 
-          <button
-            onClick={() => setDeleteOpen(true)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors"
-            title="Delete project"
-            aria-label="Delete project"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+          {!project.isShared && (
+            <button
+              onClick={() => setDeleteOpen(true)}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors"
+              title="Delete project"
+              aria-label="Delete project"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -766,6 +784,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               theme={theme}
               editorFontSize={settings.editorFontSize}
               editorWordWrap={settings.editorWordWrap}
+              readOnly={isViewer}
             />
           </div>
 

@@ -24,6 +24,7 @@ interface CodeEditorPanelProps {
   theme: ThemeMode;
   editorFontSize: number;
   editorWordWrap: boolean;
+  readOnly?: boolean;
 }
 
 function getMonacoLanguage(path: string): string {
@@ -48,6 +49,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
   theme,
   editorFontSize,
   editorWordWrap,
+  readOnly = false,
 }) => {
   const filePaths = Object.keys(files).sort((a, b) => a.localeCompare(b));
   const activeFile = files[activeFilePath] ?? files[filePaths[0] ?? ''];
@@ -88,14 +90,16 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
             Explorer
           </span>
           <div className="flex items-center gap-1">
-            <button
-              onClick={() => setCreatingFile((v) => !v)}
-              className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
-              title="New file"
-              aria-label="New file"
-            >
-              <FilePlus2 className="w-3.5 h-3.5" />
-            </button>
+            {!readOnly && (
+              <button
+                onClick={() => setCreatingFile((v) => !v)}
+                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                title="New file"
+                aria-label="New file"
+              >
+                <FilePlus2 className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               onClick={() => setHistoryOpen((v) => !v)}
               className={`p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors ${
@@ -159,7 +163,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
                   />
                   <span className="truncate">{filePath}</span>
                 </span>
-                {filePath !== 'src/App.tsx' && (
+                {!readOnly && filePath !== 'src/App.tsx' && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -186,7 +190,12 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
             <span className="text-xs font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
               {activeFile?.path ?? 'No file selected'}
             </span>
-            {isDirty && (
+            {readOnly && (
+              <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                · Read-only
+              </span>
+            )}
+            {isDirty && !readOnly && (
               <span className="text-[11px] font-medium text-orange-600 dark:text-orange-400 whitespace-nowrap">
                 · Unsaved edits
               </span>
@@ -201,14 +210,16 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
               <History className="w-3.5 h-3.5" />
               <span>History ({versions.length})</span>
             </button>
-            <button
-              onClick={handleSave}
-              disabled={!activeFile || !isDirty}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white text-xs font-semibold transition-colors whitespace-nowrap"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>Save Changes</span>
-            </button>
+            {!readOnly && (
+              <button
+                onClick={handleSave}
+                disabled={!activeFile || !isDirty}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save Changes</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -221,12 +232,14 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
               theme={theme === 'dark' ? 'vs-dark' : 'light'}
               value={draftContent}
               onChange={(val) => {
+                if (readOnly) return;
                 const next = val ?? '';
                 setDraftContent(next);
                 setIsDirty(next !== activeFile.content);
               }}
               onMount={(editor, monaco) => {
                 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+                  if (readOnly) return;
                   const current = editor.getValue();
                   onSaveFile(activeFile.path, current, true);
                   setIsDirty(false);
@@ -241,6 +254,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
                 automaticLayout: true,
                 tabSize: 2,
                 padding: { top: 12 },
+                readOnly,
               }}
             />
           ) : (
@@ -284,16 +298,18 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
                       minute: '2-digit',
                     })}
                   </div>
-                  <button
-                    onClick={() => {
-                      onRestoreVersion(ver.id);
-                      setHistoryOpen(false);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-orange-600 dark:text-orange-400 hover:underline"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    Restore Snapshot
-                  </button>
+                  {!readOnly && (
+                    <button
+                      onClick={() => {
+                        onRestoreVersion(ver.id);
+                        setHistoryOpen(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-orange-600 dark:text-orange-400 hover:underline"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Restore Snapshot
+                    </button>
+                  )}
                 </div>
               ))
             )}

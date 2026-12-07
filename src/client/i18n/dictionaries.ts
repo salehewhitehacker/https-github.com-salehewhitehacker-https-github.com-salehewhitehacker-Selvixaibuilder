@@ -604,6 +604,18 @@ const SW_DICTIONARY: PhraseDict = {
   'faster client delivery': 'kasi zaidi ya uwasilishaji',
   'faster patient check-in': 'kasi zaidi ya usajili wa wagonjwa',
   'clinics live in week 1': 'kliniki zilizoanza wiki ya 1',
+
+  // Email/Password Registration & 6-Digit OTP Reset
+  'Reset password with OTP': 'Weka upya nenosiri kwa OTP',
+  'Enter the 6-digit numeric OTP sent to your email and set a new password.':
+    'Weka namba ya OTP ya tarakimu 6 iliyotumwa kwenye barua pepe yako kisha weka nenosiri jipya.',
+  '6-Digit Email OTP': 'OTP ya Tarakimu 6 (Barua pepe)',
+  'New Password': 'Nenosiri Jipya',
+  'Resend OTP': 'Tuma tena OTP',
+  'Verify OTP & Reset Password': 'Thibitisha OTP & Weka Nenosiri',
+  'Back to Sign In': 'Rudi Kwenye Kuingia',
+  'Verify project collaborator access to open the shared workspace in your account.':
+    'Thibitisha ruhusa ya ushirikiano wa mradi ili kufungua mradi huu ndani ya akaunti yako.',
 };
 
 const FR_DICTIONARY: PhraseDict = {

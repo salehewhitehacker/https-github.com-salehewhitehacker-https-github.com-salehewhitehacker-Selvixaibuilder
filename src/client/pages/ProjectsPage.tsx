@@ -10,6 +10,7 @@ import {
   Search,
   Star,
   Trash2,
+  Users,
 } from 'lucide-react';
 import type { Project } from '../../shared/types/models.ts';
 import type { ProjectListFilter } from '../components/Sidebar.tsx';
@@ -189,12 +190,29 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   <div className="p-4 flex-1 flex flex-col justify-between gap-4">
                     <div className="space-y-2">
                       <div className="flex items-start justify-between gap-2">
-                        <button
-                          onClick={() => onOpenProject(proj.id)}
-                          className="text-left text-base font-bold text-slate-900 dark:text-white hover:text-[#2589FF] transition-colors line-clamp-1"
-                        >
-                          {proj.name}
-                        </button>
+                        <div className="min-w-0 space-y-1">
+                          <button
+                            onClick={() => onOpenProject(proj.id)}
+                            className="text-left text-base font-bold text-slate-900 dark:text-white hover:text-[#2589FF] transition-colors line-clamp-1"
+                          >
+                            {proj.name}
+                          </button>
+                          {proj.isShared && (
+                            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-[#0B57D0]/15 text-[#0B57D0] dark:text-[#60A5FA] text-[10px] font-semibold">
+                              <Users className="w-2.5 h-2.5" />
+                              <span>
+                                Shared by {proj.sharedByName || proj.sharedByEmail || 'Team'} ·{' '}
+                                {proj.sharedRole === 'viewer'
+                                  ? 'Can view'
+                                  : proj.sharedRole === 'admin'
+                                  ? 'Admin'
+                                  : proj.sharedRole === 'owner'
+                                  ? 'Owner'
+                                  : 'Can edit'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
                         <button
                           onClick={() => onToggleStar(proj.id)}
                           className="p-1 text-slate-400 hover:text-orange-500 shrink-0"
@@ -228,13 +246,15 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                       </button>
 
                       <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => setRenameTarget(proj)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10"
-                          title="Rename"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
+                        {(!proj.isShared || proj.sharedRole === 'owner' || proj.sharedRole === 'admin') && (
+                          <button
+                            onClick={() => setRenameTarget(proj)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10"
+                            title="Rename"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           onClick={async () => {
                             let showWm = true;
@@ -249,13 +269,15 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                         >
                           <Download className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          onClick={() => setDeleteTarget(proj)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-500 hover:bg-red-500/10"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {!proj.isShared && (
+                          <button
+                            onClick={() => setDeleteTarget(proj)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-500 hover:bg-red-500/10"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
