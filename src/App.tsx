@@ -409,7 +409,17 @@ export default function App() {
           planTier: (verified.planTier as PlanTier) || prev.planTier,
           monthlyCreditsLimit: verified.monthlyCreditsLimit ?? prev.monthlyCreditsLimit,
           topUpCredits: verified.topUpCredits ?? prev.topUpCredits,
+          creditsBalance: verified.creditsBalance ?? prev.creditsBalance,
           templatesEnabled: Boolean(verified.templatesEnabled),
+          role: verified.role || prev.role,
+          avatarUrl: verified.avatarUrl !== undefined ? verified.avatarUrl : prev.avatarUrl,
+          authProviders: verified.authProviders ?? prev.authProviders,
+          hasPassword: verified.hasPassword ?? prev.hasPassword,
+          emailVerified: verified.emailVerified ?? prev.emailVerified,
+          githubUsername:
+            verified.githubUsername !== undefined ? verified.githubUsername : prev.githubUsername,
+          status: verified.status || prev.status,
+          createdAt: verified.createdAt || prev.createdAt,
         }));
         setSavedAuthState((prev) => {
           if (prev.signedIn && prev.uid === verified.uid) return prev;
@@ -618,15 +628,13 @@ export default function App() {
         syncUrlForRoute('dashboard');
         return;
       }
-      if (nextRoute === 'admin' && (!adminToken || !adminSession)) {
-        setRoute('admin-login');
-        syncUrlForRoute('admin-login');
+      if (nextRoute === 'admin' || nextRoute === 'admin-login') {
         return;
       }
       setRoute(nextRoute);
       syncUrlForRoute(nextRoute);
     },
-    [adminToken, adminSession, openLegalPage, syncUrlForRoute, templatesAvailableForUser]
+    [openLegalPage, syncUrlForRoute, templatesAvailableForUser]
   );
 
   const handleStartFromPrompt = useCallback(
@@ -675,7 +683,17 @@ export default function App() {
         planTier: (verified.planTier as PlanTier) || prev.planTier,
         monthlyCreditsLimit: verified.monthlyCreditsLimit ?? prev.monthlyCreditsLimit,
         topUpCredits: verified.topUpCredits ?? prev.topUpCredits,
+        creditsBalance: verified.creditsBalance ?? prev.creditsBalance,
         templatesEnabled: Boolean(verified.templatesEnabled),
+        role: verified.role || prev.role,
+        avatarUrl: verified.avatarUrl !== undefined ? verified.avatarUrl : prev.avatarUrl,
+        authProviders: verified.authProviders ?? prev.authProviders,
+        hasPassword: verified.hasPassword ?? prev.hasPassword,
+        emailVerified: verified.emailVerified ?? prev.emailVerified,
+        githubUsername:
+          verified.githubUsername !== undefined ? verified.githubUsername : prev.githubUsername,
+        status: verified.status || prev.status,
+        createdAt: verified.createdAt || prev.createdAt,
       }));
 
       const nextAuth: SavedPublicAuthState = {
@@ -1109,6 +1127,8 @@ export default function App() {
           <div className="flex-1 overflow-y-auto flex flex-col">
             <ProfilePage
               profile={userProfile}
+              totalProjects={projects.length}
+              totalTokensUsed={totalTokensUsed}
               onSaveProfile={setUserProfile}
               onOpenMobileMenu={() => setMobileMenuOpen(true)}
             />

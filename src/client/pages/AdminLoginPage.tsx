@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
+import React, { useEffect, useRef, useState } from 'react';
+import { getRedirectResult, signInWithPopup, signInWithRedirect } from 'firebase/auth';
 import {
   AlertCircle,
   ArrowLeft,
@@ -42,6 +42,9 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const onAuthenticatedRef = useRef(onAuthenticated);
+  onAuthenticatedRef.current = onAuthenticated;
+
   useEffect(() => {
     getAdminAuthStatus()
       .then((status) => {
@@ -54,6 +57,22 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
         setError(err instanceof Error ? err.message : 'Unable to check admin status.');
       })
       .finally(() => setLoadingStatus(false));
+
+    getRedirectResult(auth)
+      .then(async (cred) => {
+        if (!cred?.user) return;
+        setGoogleLoading(true);
+        try {
+          const idToken = await cred.user.getIdToken();
+          const verified = await loginAdminWithFirebase(idToken);
+          onAuthenticatedRef.current(verified.token, verified.user);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Google Admin verification failed.');
+        } finally {
+          setGoogleLoading(false);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleBootstrapSubmit = async (e: React.FormEvent) => {
@@ -113,9 +132,30 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
       const verified = await loginAdminWithFirebase(idToken);
       onAuthenticated(verified.token, verified.user);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Google Admin verification failed.'
-      );
+      const code = (err as { code?: string })?.code ?? '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleAuthProvider);
+          return;
+        } catch (redirectErr) {
+          setError(
+            redirectErr instanceof Error
+              ? redirectErr.message
+              : 'Google Admin verification failed.'
+          );
+        }
+      } else if (code === 'auth/unauthorized-domain') {
+        const currentHost =
+          typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setError(
+          `Domain "${currentHost}" is not authorized in Firebase Authentication -> Settings -> Authorized domains.`
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Google Admin verification failed.');
+      }
     } finally {
       setGoogleLoading(false);
     }

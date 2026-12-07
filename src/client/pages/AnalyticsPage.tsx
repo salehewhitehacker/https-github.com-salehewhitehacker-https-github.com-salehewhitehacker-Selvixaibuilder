@@ -22,7 +22,6 @@ import {
   Calendar,
   ChevronDown,
   Clock,
-  Crown,
   Eye,
   FolderKanban,
   Globe,
@@ -921,51 +920,54 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
 
           {/* RIGHT SIDEBAR WIDGETS (3 cols on xl) */}
           <aside className="xl:col-span-3 space-y-5">
-            {/* Deep Navy Admin Analytics Summary Card */}
+            {/* Workspace Summary Card */}
             <div className="rounded-2xl bg-[#06142E] text-white p-5 space-y-4 border border-white/10 shadow-md">
               <div className="flex items-center gap-2.5">
-                <span className="w-8 h-8 rounded-lg bg-[#FF9500]/15 text-[#FF9500] flex items-center justify-center shrink-0">
-                  <Crown className="w-4 h-4" />
+                <span className="w-8 h-8 rounded-lg bg-[#155EEF]/25 text-[#60A5FA] flex items-center justify-center shrink-0">
+                  <FolderKanban className="w-4 h-4" />
                 </span>
-                <div>
-                  <div className="text-xs font-bold tracking-wide">SELVIX AI</div>
-                  <div className="text-[11px] text-slate-300">Admin Analytics</div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold tracking-wide truncate">
+                    {userProfile.workspaceName || 'SELVIX STUDIO'}
+                  </div>
+                  <div className="text-[11px] text-slate-300">Workspace Summary</div>
                 </div>
               </div>
 
               <div className="space-y-3 pt-1">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Total Users</span>
+                  <span className="text-slate-300">Your Projects</span>
                   <span className="font-bold text-sm tabular-nums">
-                    {effectiveData.platformSummary.totalRegisteredUsers.toLocaleString()}
+                    {projects.length.toLocaleString()}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Published Projects</span>
+                  <span className="text-slate-300">Published Apps</span>
                   <span className="font-bold text-sm tabular-nums">
-                    {effectiveData.platformSummary.totalPublishedProjects.toLocaleString()}
+                    {projects.filter((p) => Boolean(p.publishedAt)).length.toLocaleString()}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Platform Visits</span>
-                  <span className="font-bold text-sm tabular-nums">
-                    {effectiveData.platformSummary.platformVisits.toLocaleString()}
-                  </span>
+                  <span className="text-slate-300">Active Plan</span>
+                  <span className="font-bold text-sm">{userProfile.planTier}</span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Monthly Revenue</span>
+                  <span className="text-slate-300">Available Credits</span>
                   <span className="font-bold text-sm tabular-nums text-emerald-400">
-                    ${effectiveData.platformSummary.estimatedMrrUsd.toLocaleString()}
+                    {(
+                      (userProfile.creditsBalance ?? userProfile.monthlyCreditsLimit ?? 30) +
+                      (userProfile.topUpCredits ?? 0)
+                    ).toLocaleString()}
                   </span>
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={() => onNavigate('admin')}
-                className="w-full py-2.5 px-3 rounded-xl bg-white/10 hover:bg-[#155EEF] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                onClick={() => onNavigate('usage')}
+                className="w-full py-2.5 px-3 rounded-xl bg-white/10 hover:bg-[#155EEF] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
-                <span>View Admin Report</span>
+                <span>View Usage &amp; Credits</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

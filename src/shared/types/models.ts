@@ -51,8 +51,15 @@ export interface UserProfile {
   planTier: PlanTier;
   monthlyCreditsLimit?: number;
   topUpCredits?: number;
+  creditsBalance?: number;
   billingCycle?: 'monthly' | 'annual';
   templatesEnabled?: boolean;
+  avatarUrl?: string | null;
+  authProviders?: string[];
+  hasPassword?: boolean;
+  emailVerified?: boolean;
+  githubUsername?: string | null;
+  status?: string;
   createdAt: string;
 }
 

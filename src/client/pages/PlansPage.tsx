@@ -320,7 +320,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
 
     if (category === 'whatsapp') {
       if (!hasWhatsappOption) {
-        setCheckoutError('Manual WhatsApp checkout is not enabled in Admin Panel.');
+        setCheckoutError('Manual WhatsApp checkout is not currently enabled for this region.');
         return;
       }
     } else if (category === 'mobile_money') {
@@ -455,7 +455,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                 ? `Showing Mobile Money payment options (${availableMobileNetworks.join(', ')}) configured for ${activeCountryOption.name}.`
                 : hasCardOption
                 ? `Showing card payment gateways configured for ${activeCountryOption.name} (${activeCountryOption.currency}).`
-                : `Pricing displayed in ${activeCountryOption.currency}. Switch country or configure active payment gateways in the Admin Panel.`}
+                : `Pricing displayed in ${activeCountryOption.currency}. Switch country above to see supported payment methods.`}
             </p>
           </div>
 
@@ -551,7 +551,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
               </div>
             ) : (
               <div className="text-xs text-amber-700 dark:text-amber-300">
-                No payment gateways are currently enabled or configured for {activeCountryOption.name}. Configure gateway API keys and supported countries in Admin Panel → Gateways &amp; Cloud.
+                No payment gateways are currently active for {activeCountryOption.name}. Please switch your billing country above or contact support.
               </div>
             )}
           </div>
@@ -1128,7 +1128,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
               <div className="mt-0.5">
                 {activeGatewaysCount > 0
                   ? `${activeGatewaysCount} gateway(s) active for ${activeCountryOption.name} (${activeCountryOption.currency}).`
-                  : `Gateways configured dynamically per country from Admin Panel.`}
+                  : `Payment gateways are matched automatically per billing country.`}
               </div>
             </div>
           </div>
@@ -1300,8 +1300,8 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                         <span>No Active Payment Gateways Configured for {activeCountryOption.name}</span>
                       </div>
                       <p className="text-xs text-amber-700 dark:text-amber-200/90 leading-relaxed">
-                        No payment provider is currently enabled with valid API credentials and country support for{' '}
-                        <strong>{activeCountryOption.name}</strong>. You can switch your country above to see available regions, or ask the platform owner to configure a gateway in Admin Panel → Gateways &amp; Cloud.
+                        No payment provider is currently active for{' '}
+                        <strong>{activeCountryOption.name}</strong>. You can switch your country above to see available regions or contact platform support for assistance.
                       </p>
                     </div>
                   ) : (

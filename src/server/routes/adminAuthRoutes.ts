@@ -9,6 +9,7 @@ import {
   passwordResetOtps,
   platformIntegrations,
   userAuthAccounts,
+  userProjects,
   userRoles,
   users,
 } from '../../db/schema.ts';
@@ -57,7 +58,8 @@ export const adminAuthRouter = Router();
 
 function formatPublicUserDto(
   userRow: typeof users.$inferSelect | null | undefined,
-  fallback: { uid: string; email: string; fullName: string; role: string }
+  fallback: { uid: string; email: string; fullName: string; role: string },
+  authRow?: typeof userAuthAccounts.$inferSelect | null
 ) {
   return {
     uid: fallback.uid,
@@ -68,9 +70,133 @@ function formatPublicUserDto(
     planTier: userRow?.planTier ?? 'Free',
     monthlyCreditsLimit: userRow?.monthlyCreditsLimit ?? 30,
     topUpCredits: userRow?.topUpCredits ?? 0,
+    creditsBalance: userRow?.creditsBalance ?? userRow?.monthlyCreditsLimit ?? 30,
     templatesEnabled: Boolean(userRow?.templatesEnabled),
     role: fallback.role,
+    avatarUrl: authRow?.avatarUrl ?? null,
+    authProviders: Array.isArray(authRow?.authProvidersJson) ? authRow.authProvidersJson : [],
+    hasPassword: Boolean(authRow?.passwordHash),
+    emailVerified: Boolean(authRow?.emailVerified),
+    githubUsername: authRow?.githubUsername ?? null,
+    status: userRow?.status ?? 'active',
+    createdAt: userRow?.createdAt ? new Date(userRow.createdAt).toISOString() : new Date().toISOString(),
   };
+}
+
+const ALLOWED_AVATAR_PRESETS = new Set([
+  'orbit',
+  'ember',
+  'cobalt',
+  'emerald',
+  'violet',
+  'gold',
+  'coral',
+  'indigo',
+]);
+
+function hasImageMagicBytes(buf: Buffer, mimeType: string): boolean {
+  if (mimeType === 'image/png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (mimeType === 'image/jpeg') {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mimeType === 'image/webp') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
+function validateAvatarInput(
+  raw: unknown
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === null || raw === '') {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Invalid avatar format.' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, value: null };
+  }
+  if (trimmed.startsWith('preset:')) {
+    const presetId = trimmed.slice('preset:'.length).trim().toLowerCase();
+    if (!ALLOWED_AVATAR_PRESETS.has(presetId)) {
+      return { ok: false, error: 'Selected avatar preset is invalid.' };
+    }
+    return { ok: true, value: `preset:${presetId}` };
+  }
+  if (trimmed.startsWith('https://')) {
+    if (trimmed.length > 500) {
+      return { ok: false, error: 'Avatar URL is too long.' };
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') {
+        return { ok: false, error: 'Avatar URL must use HTTPS.' };
+      }
+      return { ok: true, value: parsed.toString() };
+    } catch {
+      return { ok: false, error: 'Invalid avatar HTTPS URL.' };
+    }
+  }
+  const dataMatch = trimmed.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!dataMatch) {
+    return {
+      ok: false,
+      error: 'Unsupported image format. Please upload a PNG, JPG, or WebP image.',
+    };
+  }
+  const mimeType = dataMatch[1].toLowerCase();
+  const buf = Buffer.from(dataMatch[2], 'base64');
+  if (buf.length === 0 || buf.length > 512 * 1024) {
+    return {
+      ok: false,
+      error: 'Profile photo must be under 512 KB after compression.',
+    };
+  }
+  if (!hasImageMagicBytes(buf, mimeType)) {
+    return {
+      ok: false,
+      error: 'Uploaded file signature does not match PNG, JPEG, or WebP.',
+    };
+  }
+  return {
+    ok: true,
+    value: `data:${mimeType};base64,${buf.toString('base64')}`,
+  };
+}
+
+function isTrustedCookieMutation(req: Request, authSource: string): boolean {
+  if (authSource !== 'public_cookie') return true;
+  if (req.headers['x-requested-with']) return true;
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  if (!origin) return true;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const requestHost = String(req.headers['x-forwarded-host'] || req.get('host') || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(requestHost && originHost === requestHost);
+  } catch {
+    return false;
+  }
 }
 
 function setPublicSessionCookie(req: Request, res: Response, token: string): void {
@@ -109,7 +235,7 @@ function isAllowedOriginUrl(rawOrigin: string): boolean {
 
 function resolveGitHubCallbackUri(req: Request): { origin: string; redirectUri: string } {
   const explicitCallback = process.env.GITHUB_REDIRECT_URI?.trim();
-  if (explicitCallback) {
+  if (explicitCallback && !explicitCallback.includes('/__/auth/handler')) {
     try {
       const parsed = new URL(explicitCallback);
       return {
@@ -279,28 +405,39 @@ publicAuthRouter.post('/sync', async (req, res) => {
 
 /**
  * POST /api/auth/firebase-verify
- * Verifies a signed-in user's Firebase ID token on the server, syncs their PostgreSQL workspace
- * account strictly with `'user'` default role, and returns the authoritative user record.
+ * Verifies a signed-in user's Firebase ID token (Google / Apple / Email), syncs their PostgreSQL
+ * workspace account & user_auth_accounts, issues a server session cookie + token, and returns
+ * the authoritative user record.
  */
 publicAuthRouter.post('/firebase-verify', async (req, res) => {
+  const authHeader = req.headers.authorization;
+  const idToken =
+    authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : typeof req.body?.idToken === 'string'
+      ? req.body.idToken.trim()
+      : '';
+
+  if (!idToken) {
+    res.status(401).json({ error: 'Missing Firebase authentication token.' });
+    return;
+  }
+
+  let decoded: Awaited<ReturnType<typeof adminAuth.verifyIdToken>>;
   try {
-    const authHeader = req.headers.authorization;
-    const idToken =
-      authHeader && authHeader.startsWith('Bearer ')
-        ? authHeader.slice('Bearer '.length).trim()
-        : typeof req.body?.idToken === 'string'
-        ? req.body.idToken.trim()
-        : '';
+    decoded = await adminAuth.verifyIdToken(idToken);
+  } catch (verifyErr) {
+    console.error('[Firebase Token Verify Error]', verifyErr);
+    res.status(401).json({
+      error: 'Firebase session verification failed or expired. Please try signing in with Google again.',
+    });
+    return;
+  }
 
-    if (!idToken) {
-      res.status(401).json({ error: 'Missing Firebase authentication token.' });
-      return;
-    }
-
-    const decoded = await adminAuth.verifyIdToken(idToken);
+  try {
     const email = (decoded.email ?? '').trim().toLowerCase();
     if (!email) {
-      res.status(400).json({ error: 'Authenticated account must have an email address.' });
+      res.status(400).json({ error: 'Authenticated Google account must have an email address.' });
       return;
     }
 
@@ -309,36 +446,129 @@ publicAuthRouter.post('/firebase-verify', async (req, res) => {
       typeof body.fullName === 'string' && body.fullName.trim() ? body.fullName.trim() : '';
     const fullName = requestedName || decoded.name || email.split('@')[0];
 
+    const firebaseProvider = decoded.firebase?.sign_in_provider ?? 'google.com';
+    const normalizedProvider: 'google' | 'apple' | 'email' =
+      firebaseProvider === 'apple.com'
+        ? 'apple'
+        : firebaseProvider === 'password'
+        ? 'email'
+        : 'google';
+
     const synced = await syncUserWithDefaultRole({
       uid: decoded.uid,
       email,
       fullName,
+      workspaceName: `${fullName.split(' ')[0]} Studio`,
       allowOwnerBootstrap: false,
     });
 
-    const userRecord = await withRlsContext(synced.uid, 'system_auth', async (tx) => {
-      const rows = await tx.select().from(users).where(eq(users.uid, synced.uid));
-      return rows[0] ?? null;
+    const decodedPicture =
+      typeof decoded.picture === 'string' && decoded.picture.startsWith('https://')
+        ? decoded.picture
+        : null;
+
+    const { userRecord, authRow, isFirstSignup } = await withRlsContext(
+      synced.uid,
+      'system_auth',
+      async (tx) => {
+        const [uRows, authRows] = await Promise.all([
+          tx.select().from(users).where(eq(users.uid, synced.uid)),
+          tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, email)),
+        ]);
+
+        const existingAuth = authRows[0] ?? null;
+        const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
+        providers.add(normalizedProvider);
+
+        let savedAuthRow: typeof userAuthAccounts.$inferSelect | null = existingAuth;
+        if (existingAuth) {
+          const updatedAuth = await tx
+            .update(userAuthAccounts)
+            .set({
+              uid: synced.uid,
+              authProvidersJson: Array.from(providers),
+              avatarUrl: existingAuth.avatarUrl || decodedPicture,
+              emailVerified: Boolean(decoded.email_verified) || existingAuth.emailVerified,
+              updatedAt: new Date(),
+            })
+            .where(eq(userAuthAccounts.id, existingAuth.id))
+            .returning();
+          savedAuthRow = updatedAuth[0] ?? existingAuth;
+        } else {
+          const insertedAuth = await tx
+            .insert(userAuthAccounts)
+            .values({
+              uid: synced.uid,
+              email,
+              authProvidersJson: Array.from(providers),
+              avatarUrl: decodedPicture,
+              emailVerified: Boolean(decoded.email_verified),
+            })
+            .returning();
+          savedAuthRow = insertedAuth[0] ?? null;
+        }
+
+        return {
+          userRecord: uRows[0] ?? null,
+          authRow: savedAuthRow,
+          isFirstSignup: !existingAuth?.welcomeEmailSentAt,
+        };
+      }
+    );
+
+    if (userRecord?.status === 'suspended') {
+      res.status(403).json({
+        error: 'Akaunti yako imesitishwa kwa muda. Wasiliana na msaada wa Selvix.',
+      });
+      return;
+    }
+
+    if (isFirstSignup) {
+      sendWelcomeEmail({
+        toEmail: email,
+        fullName: userRecord?.fullName ?? fullName,
+        loginProvider: normalizedProvider === 'apple' ? 'email' : normalizedProvider,
+      })
+        .then(async (mailRes) => {
+          if (mailRes.sent) {
+            await withRlsContext(synced.uid, 'system_auth', async (tx) => {
+              await tx
+                .update(userAuthAccounts)
+                .set({ welcomeEmailSentAt: new Date() })
+                .where(eq(userAuthAccounts.email, email));
+            }).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
+
+    const sessionToken = issuePublicSessionToken({
+      uid: synced.uid,
+      email,
+      role: synced.role,
+      provider: normalizedProvider,
     });
+    setPublicSessionCookie(req, res, sessionToken);
 
     res.json({
       ok: true,
-      user: {
-        uid: synced.uid,
-        email: userRecord?.email ?? email,
-        fullName: userRecord?.fullName ?? fullName,
-        workspaceName: userRecord?.workspaceName ?? `${fullName.split(' ')[0]} Studio`,
-        region: userRecord?.region ?? 'Africa / Global',
-        planTier: userRecord?.planTier ?? 'Free',
-        monthlyCreditsLimit: userRecord?.monthlyCreditsLimit ?? 30,
-        topUpCredits: userRecord?.topUpCredits ?? 0,
-        templatesEnabled: Boolean(userRecord?.templatesEnabled),
-        role: synced.role,
-      },
+      token: sessionToken,
+      user: formatPublicUserDto(
+        userRecord,
+        {
+          uid: synced.uid,
+          email,
+          fullName: userRecord?.fullName ?? fullName,
+          role: synced.role,
+        },
+        authRow
+      ),
     });
   } catch (err) {
-    console.error('[Firebase Public Verify Error]', err);
-    res.status(401).json({ error: 'Invalid or expired authentication session.' });
+    console.error('[Firebase Public Verify DB Sync Error]', err);
+    res.status(500).json({
+      error: 'Google verification succeeded, but syncing your workspace account failed. Please try again.',
+    });
   }
 });
 
@@ -410,8 +640,15 @@ publicAuthRouter.get('/session', async (req, res) => {
       const userRows = await tx.select().from(users).where(eq(users.uid, identity.uid));
       const userRow = userRows[0] ?? null;
       if (!userRow) return null;
-      const roleRows = await tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id));
-      return { userRow, role: roleRows[0]?.role ?? 'user' };
+      const [roleRows, authRows] = await Promise.all([
+        tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id)),
+        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, userRow.email)),
+      ]);
+      return {
+        userRow,
+        role: roleRows[0]?.role ?? 'user',
+        authRow: authRows[0] ?? null,
+      };
     });
 
     if (!data) {
@@ -429,12 +666,16 @@ publicAuthRouter.get('/session', async (req, res) => {
     res.json({
       ok: true,
       token: freshToken,
-      user: formatPublicUserDto(data.userRow, {
-        uid: data.userRow.uid,
-        email: data.userRow.email,
-        fullName: data.userRow.fullName,
-        role: data.role,
-      }),
+      user: formatPublicUserDto(
+        data.userRow,
+        {
+          uid: data.userRow.uid,
+          email: data.userRow.email,
+          fullName: data.userRow.fullName,
+          role: data.role,
+        },
+        data.authRow
+      ),
     });
   } catch (err) {
     console.error('[Public Session Error]', err);
@@ -643,7 +884,7 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
       allowOwnerBootstrap: false,
     });
 
-    const { userRecord, isFirstSignup } = await withRlsContext(
+    const { userRecord, authRow, isFirstSignup } = await withRlsContext(
       synced.uid,
       'system_auth',
       async (tx) => {
@@ -657,33 +898,41 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
         const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
         providers.add('github');
 
+        let savedAuth: typeof userAuthAccounts.$inferSelect | null = existingAuth ?? null;
         if (existingAuth) {
-          await tx
+          const updated = await tx
             .update(userAuthAccounts)
             .set({
               uid: synced.uid,
               authProvidersJson: Array.from(providers),
               githubId: String(ghUser.id),
               githubUsername: ghUser.login,
-              avatarUrl: ghUser.avatar_url ?? existingAuth.avatarUrl,
+              avatarUrl: existingAuth.avatarUrl ?? ghUser.avatar_url ?? null,
               emailVerified: true,
               updatedAt: new Date(),
             })
-            .where(eq(userAuthAccounts.id, existingAuth.id));
+            .where(eq(userAuthAccounts.id, existingAuth.id))
+            .returning();
+          savedAuth = updated[0] ?? existingAuth;
         } else {
-          await tx.insert(userAuthAccounts).values({
-            uid: synced.uid,
-            email,
-            authProvidersJson: Array.from(providers),
-            githubId: String(ghUser.id),
-            githubUsername: ghUser.login,
-            avatarUrl: ghUser.avatar_url ?? null,
-            emailVerified: true,
-          });
+          const inserted = await tx
+            .insert(userAuthAccounts)
+            .values({
+              uid: synced.uid,
+              email,
+              authProvidersJson: Array.from(providers),
+              githubId: String(ghUser.id),
+              githubUsername: ghUser.login,
+              avatarUrl: ghUser.avatar_url ?? null,
+              emailVerified: true,
+            })
+            .returning();
+          savedAuth = inserted[0] ?? null;
         }
 
         return {
           userRecord: uRows[0] ?? null,
+          authRow: savedAuth,
           isFirstSignup: !existingAuth?.welcomeEmailSentAt,
         };
       }
@@ -722,12 +971,16 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
         {
           type: 'SELVIX_GITHUB_AUTH_SUCCESS',
           token: sessionToken,
-          user: formatPublicUserDto(userRecord, {
-            uid: synced.uid,
-            email,
-            fullName,
-            role: synced.role,
-          }),
+          user: formatPublicUserDto(
+            userRecord,
+            {
+              uid: synced.uid,
+              email,
+              fullName,
+              role: synced.role,
+            },
+            authRow
+          ),
         },
         'GitHub Sign-In Successful'
       )
@@ -809,8 +1062,8 @@ publicAuthRouter.post('/register', async (req, res) => {
       allowOwnerBootstrap: false,
     });
 
-    const userRecord = await withRlsContext(synced.uid, 'system_auth', async (tx) => {
-      await tx
+    const { userRecord, authRow } = await withRlsContext(synced.uid, 'system_auth', async (tx) => {
+      const savedAuth = await tx
         .insert(userAuthAccounts)
         .values({
           uid: synced.uid,
@@ -827,9 +1080,13 @@ publicAuthRouter.post('/register', async (req, res) => {
             authProvidersJson: ['email'],
             updatedAt: new Date(),
           },
-        });
+        })
+        .returning();
       const rows = await tx.select().from(users).where(eq(users.uid, synced.uid));
-      return rows[0] ?? null;
+      return {
+        userRecord: rows[0] ?? null,
+        authRow: savedAuth[0] ?? null,
+      };
     });
 
     const mailRes = await sendWelcomeEmail({
@@ -860,12 +1117,16 @@ publicAuthRouter.post('/register', async (req, res) => {
       token,
       emailSent: mailRes.sent,
       emailConfigured: mailRes.configured,
-      user: formatPublicUserDto(userRecord, {
-        uid: synced.uid,
-        email,
-        fullName,
-        role: synced.role,
-      }),
+      user: formatPublicUserDto(
+        userRecord,
+        {
+          uid: synced.uid,
+          email,
+          fullName,
+          role: synced.role,
+        },
+        authRow
+      ),
     });
   } catch (err) {
     console.error('[Public Register Error]', err);
@@ -967,12 +1228,16 @@ publicAuthRouter.post('/login', async (req, res) => {
     res.json({
       ok: true,
       token,
-      user: formatPublicUserDto(userRow, {
-        uid: synced.uid,
-        email,
-        fullName: userRow?.fullName ?? email.split('@')[0],
-        role: synced.role,
-      }),
+      user: formatPublicUserDto(
+        userRow,
+        {
+          uid: synced.uid,
+          email,
+          fullName: userRow?.fullName ?? email.split('@')[0],
+          role: synced.role,
+        },
+        authRow
+      ),
     });
   } catch (err) {
     console.error('[Public Login Error]', err);
@@ -1199,8 +1464,9 @@ publicAuthRouter.post('/forgot-password/verify-otp', async (req, res) => {
       const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
       providers.add('email');
 
+      let savedAuthRow: typeof userAuthAccounts.$inferSelect | null = existingAuth ?? null;
       if (existingAuth) {
-        await tx
+        const updatedAuth = await tx
           .update(userAuthAccounts)
           .set({
             uid: userRow.uid,
@@ -1209,20 +1475,27 @@ publicAuthRouter.post('/forgot-password/verify-otp', async (req, res) => {
             emailVerified: true,
             updatedAt: new Date(),
           })
-          .where(eq(userAuthAccounts.id, existingAuth.id));
+          .where(eq(userAuthAccounts.id, existingAuth.id))
+          .returning();
+        savedAuthRow = updatedAuth[0] ?? existingAuth;
       } else {
-        await tx.insert(userAuthAccounts).values({
-          uid: userRow.uid,
-          email,
-          passwordHash: nextHash,
-          authProvidersJson: Array.from(providers),
-          emailVerified: true,
-        });
+        const insertedAuth = await tx
+          .insert(userAuthAccounts)
+          .values({
+            uid: userRow.uid,
+            email,
+            passwordHash: nextHash,
+            authProvidersJson: Array.from(providers),
+            emailVerified: true,
+          })
+          .returning();
+        savedAuthRow = insertedAuth[0] ?? null;
       }
 
       const roleRows = await tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id));
       return {
         userRow,
+        authRow: savedAuthRow,
         role: roleRows[0]?.role ?? 'user',
       };
     });
@@ -1249,16 +1522,338 @@ publicAuthRouter.post('/forgot-password/verify-otp', async (req, res) => {
     res.json({
       ok: true,
       token,
-      user: formatPublicUserDto(result.userRow, {
-        uid: result.userRow.uid,
-        email,
-        fullName: result.userRow.fullName,
-        role: result.role,
-      }),
+      user: formatPublicUserDto(
+        result.userRow,
+        {
+          uid: result.userRow.uid,
+          email,
+          fullName: result.userRow.fullName,
+          role: result.role,
+        },
+        result.authRow
+      ),
     });
   } catch (err) {
     console.error('[Verify OTP Error]', err);
     res.status(500).json({ error: 'Imeshindwa kubadilisha nenosiri. Jaribu tena.' });
+  }
+});
+
+/**
+ * GET /api/auth/profile
+ * Returns the authenticated user's complete profile, avatar, auth providers, credits, and project count.
+ */
+publicAuthRouter.get('/profile', async (req, res) => {
+  try {
+    const identity = await resolveAuthenticatedPublicUser(req);
+    if (!identity) {
+      res.status(401).json({ error: 'Ingia kwanza ili kuona taarifa za akaunti yako.' });
+      return;
+    }
+
+    const details = await withRlsContext(identity.uid, 'system_auth', async (tx) => {
+      let userRows = await tx.select().from(users).where(eq(users.uid, identity.uid));
+      if (!userRows[0] && identity.email) {
+        userRows = await tx.select().from(users).where(eq(users.email, identity.email));
+      }
+      const userRow = userRows[0] ?? null;
+      if (!userRow) return null;
+
+      const [roleRows, authRows, projectRows] = await Promise.all([
+        tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id)),
+        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, userRow.email)),
+        tx.select({ id: userProjects.projectId }).from(userProjects).where(eq(userProjects.ownerUid, userRow.uid)),
+      ]);
+
+      return {
+        userRow,
+        role: roleRows[0]?.role ?? 'user',
+        authRow: authRows[0] ?? null,
+        projectsCount: projectRows.length,
+      };
+    });
+
+    if (!details) {
+      res.status(404).json({ error: 'Taarifa za akaunti hazijapatikana.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      projectsCount: details.projectsCount,
+      user: formatPublicUserDto(
+        details.userRow,
+        {
+          uid: details.userRow.uid,
+          email: details.userRow.email,
+          fullName: details.userRow.fullName,
+          role: details.role,
+        },
+        details.authRow
+      ),
+    });
+  } catch (err) {
+    console.error('[Get Public Profile Error]', err);
+    res.status(500).json({ error: 'Imeshindwa kupakia taarifa za akaunti.' });
+  }
+});
+
+/**
+ * PATCH /api/auth/profile
+ * Updates authenticated user's fullName, workspaceName, region, and avatar (preset or uploaded photo).
+ */
+publicAuthRouter.patch('/profile', async (req, res) => {
+  try {
+    const identity = await resolveAuthenticatedPublicUser(req);
+    if (!identity) {
+      res.status(401).json({ error: 'Ingia kwanza ili kuhifadhi taarifa za akaunti.' });
+      return;
+    }
+    if (!isTrustedCookieMutation(req, identity.authSource)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const fullName =
+      typeof body.fullName === 'string' ? body.fullName.trim().slice(0, 100) : undefined;
+    const workspaceName =
+      typeof body.workspaceName === 'string'
+        ? body.workspaceName.trim().slice(0, 100)
+        : undefined;
+    const region = typeof body.region === 'string' ? body.region.trim().slice(0, 80) : undefined;
+
+    if (fullName !== undefined && fullName.length < 2) {
+      res.status(400).json({ error: 'Jina kamili lazima liwe na angalau herufi 2.' });
+      return;
+    }
+    if (workspaceName !== undefined && workspaceName.length < 2) {
+      res.status(400).json({ error: 'Jina la workspace lazima liwe na angalau herufi 2.' });
+      return;
+    }
+
+    let validatedAvatar: string | null | undefined = undefined;
+    if ('avatarUrl' in body) {
+      const check = validateAvatarInput(body.avatarUrl);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+      validatedAvatar = check.value;
+    }
+
+    const updated = await withRlsContext(identity.uid, 'system_auth', async (tx) => {
+      let existingRows = await tx.select().from(users).where(eq(users.uid, identity.uid));
+      if (!existingRows[0] && identity.email) {
+        existingRows = await tx.select().from(users).where(eq(users.email, identity.email));
+      }
+      const existing = existingRows[0];
+      if (!existing) return null;
+
+      const nextUserRows = await tx
+        .update(users)
+        .set({
+          ...(fullName !== undefined ? { fullName } : {}),
+          ...(workspaceName !== undefined ? { workspaceName } : {}),
+          ...(region !== undefined ? { region: region || 'Africa / Global' } : {}),
+          lastActiveAt: new Date(),
+        })
+        .where(eq(users.id, existing.id))
+        .returning();
+
+      const nextUser = nextUserRows[0] ?? existing;
+
+      const [roleRows, authRows] = await Promise.all([
+        tx.select().from(userRoles).where(eq(userRoles.userId, nextUser.id)),
+        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, nextUser.email)),
+      ]);
+
+      let savedAuth = authRows[0] ?? null;
+      if (validatedAvatar !== undefined) {
+        if (savedAuth) {
+          const updatedAuthRows = await tx
+            .update(userAuthAccounts)
+            .set({
+              uid: nextUser.uid,
+              avatarUrl: validatedAvatar,
+              updatedAt: new Date(),
+            })
+            .where(eq(userAuthAccounts.id, savedAuth.id))
+            .returning();
+          savedAuth = updatedAuthRows[0] ?? savedAuth;
+        } else {
+          const insertedAuthRows = await tx
+            .insert(userAuthAccounts)
+            .values({
+              uid: nextUser.uid,
+              email: nextUser.email,
+              authProvidersJson: [],
+              avatarUrl: validatedAvatar,
+              emailVerified: false,
+            })
+            .returning();
+          savedAuth = insertedAuthRows[0] ?? null;
+        }
+      }
+
+      return {
+        userRow: nextUser,
+        role: roleRows[0]?.role ?? 'user',
+        authRow: savedAuth,
+      };
+    });
+
+    if (!updated) {
+      res.status(404).json({ error: 'Akaunti haijapatikana.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      user: formatPublicUserDto(
+        updated.userRow,
+        {
+          uid: updated.userRow.uid,
+          email: updated.userRow.email,
+          fullName: updated.userRow.fullName,
+          role: updated.role,
+        },
+        updated.authRow
+      ),
+    });
+  } catch (err) {
+    console.error('[Update Public Profile Error]', err);
+    res.status(500).json({ error: 'Imeshindwa kuhifadhi mabadiliko ya akaunti.' });
+  }
+});
+
+/**
+ * POST /api/auth/change-password
+ * Allows signed-in users to change their existing password (verifying currentPassword)
+ * or set an initial email password if they registered via Google/GitHub.
+ */
+publicAuthRouter.post('/change-password', async (req, res) => {
+  try {
+    const identity = await resolveAuthenticatedPublicUser(req);
+    if (!identity) {
+      res.status(401).json({ error: 'Ingia kwanza ili kubadili nenosiri lako.' });
+      return;
+    }
+    if (!isTrustedCookieMutation(req, identity.authSource)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const currentPassword =
+      typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+    const confirmPassword =
+      typeof body.confirmPassword === 'string' ? body.confirmPassword : newPassword;
+
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: 'Nenosiri jipya lazima liwe na angalau herufi 6.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({ error: 'Nenosiri jipya na uthibitisho havilingani.' });
+      return;
+    }
+
+    const accountState = await withRlsContext(identity.uid, 'system_auth', async (tx) => {
+      let userRows = await tx.select().from(users).where(eq(users.uid, identity.uid));
+      if (!userRows[0] && identity.email) {
+        userRows = await tx.select().from(users).where(eq(users.email, identity.email));
+      }
+      const userRow = userRows[0] ?? null;
+      if (!userRow) return null;
+      const [authRows, roleRows] = await Promise.all([
+        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, userRow.email)),
+        tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id)),
+      ]);
+      return {
+        userRow,
+        authRow: authRows[0] ?? null,
+        role: roleRows[0]?.role ?? 'user',
+      };
+    });
+
+    if (!accountState) {
+      res.status(404).json({ error: 'Akaunti haijapatikana.' });
+      return;
+    }
+
+    if (accountState.authRow?.passwordHash) {
+      if (!currentPassword) {
+        res.status(400).json({ error: 'Weka nenosiri lako la sasa kwanza.' });
+        return;
+      }
+      if (!verifyPassword(currentPassword, accountState.authRow.passwordHash)) {
+        res.status(401).json({ error: 'Nenosiri la sasa uliloweka si sahihi.' });
+        return;
+      }
+    }
+
+    const nextHash = hashPassword(newPassword);
+    const providers = new Set<string>(accountState.authRow?.authProvidersJson ?? []);
+    providers.add('email');
+
+    const savedAuth = await withRlsContext(
+      accountState.userRow.uid,
+      'system_auth',
+      async (tx) => {
+        if (accountState.authRow) {
+          const rows = await tx
+            .update(userAuthAccounts)
+            .set({
+              uid: accountState.userRow.uid,
+              passwordHash: nextHash,
+              authProvidersJson: Array.from(providers),
+              updatedAt: new Date(),
+            })
+            .where(eq(userAuthAccounts.id, accountState.authRow.id))
+            .returning();
+          return rows[0] ?? accountState.authRow;
+        }
+        const rows = await tx
+          .insert(userAuthAccounts)
+          .values({
+            uid: accountState.userRow.uid,
+            email: accountState.userRow.email,
+            passwordHash: nextHash,
+            authProvidersJson: Array.from(providers),
+            emailVerified: identity.authSource === 'firebase_bearer',
+          })
+          .returning();
+        return rows[0] ?? null;
+      }
+    );
+
+    // Sync Firebase email/password user if present in Firebase Auth
+    adminAuth
+      .getUserByEmail(accountState.userRow.email)
+      .then((fbUser) => adminAuth.updateUser(fbUser.uid, { password: newPassword }))
+      .catch(() => {});
+
+    res.json({
+      ok: true,
+      message: accountState.authRow?.passwordHash
+        ? 'Nenosiri limebadilishwa kikamilifu.'
+        : 'Nenosiri la akaunti limewekwa kikamilifu.',
+      user: formatPublicUserDto(
+        accountState.userRow,
+        {
+          uid: accountState.userRow.uid,
+          email: accountState.userRow.email,
+          fullName: accountState.userRow.fullName,
+          role: accountState.role,
+        },
+        savedAuth
+      ),
+    });
+  } catch (err) {
+    console.error('[Change Public Password Error]', err);
+    res.status(500).json({ error: 'Imeshindwa kubadilisha nenosiri. Tafadhali jaribu tena.' });
   }
 });
 

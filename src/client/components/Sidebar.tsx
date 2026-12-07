@@ -30,6 +30,7 @@ import type { AppRoute, UserProfile } from '../../shared/types/models.ts';
 import type { ThemeMode } from '../hooks/useTheme.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { LanguageSelector } from './LanguageSelector.tsx';
+import { UserAvatar } from './UserAvatar.tsx';
 
 export type ProjectListFilter = 'all' | 'recent' | 'starred';
 
@@ -406,14 +407,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="flex items-center gap-2 min-w-0 text-left hover:opacity-85 transition-opacity"
             title={userProfile.fullName}
           >
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-600 to-[#0B1F4A] text-white text-xs font-bold flex items-center justify-center shrink-0 border border-orange-500/50">
-              {userProfile.fullName
-                .split(' ')
-                .map((w) => w[0])
-                .join('')
-                .slice(0, 2)
-                .toUpperCase()}
-            </div>
+            <UserAvatar
+              name={userProfile.fullName}
+              avatarUrl={userProfile.avatarUrl}
+              sizeClass="w-8 h-8"
+              textClass="text-xs"
+            />
             {!collapsed && (
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">

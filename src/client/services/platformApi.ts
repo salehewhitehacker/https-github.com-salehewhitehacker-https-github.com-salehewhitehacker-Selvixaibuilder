@@ -326,8 +326,16 @@ export interface VerifiedPublicUserDTO {
   planTier: string;
   monthlyCreditsLimit: number;
   topUpCredits: number;
+  creditsBalance?: number;
   templatesEnabled?: boolean;
   role: string;
+  avatarUrl?: string | null;
+  authProviders?: string[];
+  hasPassword?: boolean;
+  emailVerified?: boolean;
+  githubUsername?: string | null;
+  status?: string;
+  createdAt?: string;
 }
 
 export async function verifyFirebaseUserSession(
@@ -336,6 +344,7 @@ export async function verifyFirebaseUserSession(
 ): Promise<VerifiedPublicUserDTO> {
   const res = await fetch('/api/auth/firebase-verify', {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
@@ -346,7 +355,80 @@ export async function verifyFirebaseUserSession(
   if (!res.ok || !data.user) {
     throw new Error(data.error || 'Failed to verify user sign-in session.');
   }
+  if (typeof data.token === 'string' && data.token.trim()) {
+    setPublicSessionToken(data.token);
+  }
   return data.user as VerifiedPublicUserDTO;
+}
+
+export async function fetchUserProfileApi(): Promise<{
+  user: VerifiedPublicUserDTO;
+  projectsCount: number;
+}> {
+  const headers = await getPublicAuthBearerHeader();
+  const res = await fetch('/api/auth/profile', {
+    method: 'GET',
+    credentials: 'include',
+    headers,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user) {
+    throw new Error(data.error || 'Failed to load account details.');
+  }
+  return {
+    user: data.user as VerifiedPublicUserDTO,
+    projectsCount: Number(data.projectsCount ?? 0),
+  };
+}
+
+export async function updateUserProfileApi(payload: {
+  fullName?: string;
+  workspaceName?: string;
+  region?: string;
+  avatarUrl?: string | null;
+}): Promise<VerifiedPublicUserDTO> {
+  const authHeaders = await getPublicAuthBearerHeader();
+  const res = await fetch('/api/auth/profile', {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      ...authHeaders,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user) {
+    throw new Error(data.error || 'Failed to save account changes.');
+  }
+  return data.user as VerifiedPublicUserDTO;
+}
+
+export async function changeUserPasswordApi(payload: {
+  currentPassword?: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<{ message: string; user: VerifiedPublicUserDTO }> {
+  const authHeaders = await getPublicAuthBearerHeader();
+  const res = await fetch('/api/auth/change-password', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      ...authHeaders,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user) {
+    throw new Error(data.error || 'Failed to change password.');
+  }
+  return {
+    message: data.message || 'Password updated successfully.',
+    user: data.user as VerifiedPublicUserDTO,
+  };
 }
 
 async function getRequiredFirebaseBearerHeader(): Promise<Record<string, string>> {

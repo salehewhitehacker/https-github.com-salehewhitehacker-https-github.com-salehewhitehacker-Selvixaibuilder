@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   OAuthProvider,
+  getRedirectResult,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
 } from 'firebase/auth';
 import {
   AlertCircle,
@@ -31,9 +33,22 @@ import { setPublicSessionToken } from '../services/sessionTokenStore.ts';
 
 export type AuthProviderId = 'google' | 'github' | 'apple' | 'email';
 
-const GOOGLE_AUTH_ENABLED = import.meta.env.VITE_AUTH_GOOGLE_ENABLED !== 'false';
-const GITHUB_AUTH_ENABLED = import.meta.env.VITE_AUTH_GITHUB_ENABLED !== 'false';
-const APPLE_AUTH_ENABLED = import.meta.env.VITE_AUTH_APPLE_ENABLED === 'true';
+function isEnvFlagEnabled(raw: unknown, defaultValue: boolean): boolean {
+  if (raw === undefined || raw === null) return defaultValue;
+  const cleaned = String(raw).trim().toLowerCase();
+  if (!cleaned) return defaultValue;
+  if (cleaned === 'false' || cleaned === '0' || cleaned === 'no' || cleaned === 'off') {
+    return false;
+  }
+  if (cleaned === 'true' || cleaned === '1' || cleaned === 'yes' || cleaned === 'on') {
+    return true;
+  }
+  return defaultValue;
+}
+
+const GOOGLE_AUTH_ENABLED = isEnvFlagEnabled(import.meta.env.VITE_AUTH_GOOGLE_ENABLED, true);
+const GITHUB_AUTH_ENABLED = isEnvFlagEnabled(import.meta.env.VITE_AUTH_GITHUB_ENABLED, true);
+const APPLE_AUTH_ENABLED = isEnvFlagEnabled(import.meta.env.VITE_AUTH_APPLE_ENABLED, false);
 const HAS_SOCIAL_AUTH = GOOGLE_AUTH_ENABLED || GITHUB_AUTH_ENABLED || APPLE_AUTH_ENABLED;
 
 interface AuthPageProps {
@@ -78,6 +93,17 @@ function mapFirebaseAuthError(err: unknown, providerLabel?: string): string {
   }
   if (code === 'auth/too-many-requests') {
     return 'Too many attempts. Please wait a moment before trying again.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const currentHost =
+      typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Domain "${currentHost}" is not authorized in Firebase Authentication yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while connecting to Google authentication. Check your internet connection and try again.';
+  }
+  if (code === 'auth/internal-error') {
+    return 'Google sign-in encountered a browser popup or cookie restriction. Allow pop-ups/cookies for this site or try again.';
   }
   if (code === 'auth/account-exists-with-different-credential') {
     return 'An account already exists with the same email using another provider (try Google).';
@@ -182,7 +208,38 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     return () => window.clearInterval(poll);
   }, [busyProvider]);
 
-  // Google Sign-In kept strictly as original Firebase popup flow
+  useEffect(() => {
+    let cancelled = false;
+    getRedirectResult(auth)
+      .then(async (cred) => {
+        if (cancelled || !cred?.user) return;
+        const providerId = cred.providerId?.includes('apple') ? 'apple' : 'google';
+        setBusyProvider(providerId);
+        try {
+          const idToken = await cred.user.getIdToken();
+          const verified = await verifyFirebaseUserSession(idToken);
+          if (!cancelled) {
+            onAuthenticatedRef.current(verified, providerId);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setError(mapFirebaseAuthError(err, 'Google sign-in'));
+          }
+        } finally {
+          if (!cancelled) setBusyProvider(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(mapFirebaseAuthError(err, 'Google sign-in'));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Google Sign-In via Firebase popup with automatic redirect fallback
   const handleGoogle = async () => {
     if (busyProvider) return;
     setError(null);
@@ -194,7 +251,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       const verified = await verifyFirebaseUserSession(idToken);
       onAuthenticated(verified, 'google');
     } catch (err) {
-      setError(mapFirebaseAuthError(err, 'Google sign-in'));
+      const code = (err as { code?: string })?.code ?? '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleAuthProvider);
+          return;
+        } catch (redirectErr) {
+          setError(mapFirebaseAuthError(redirectErr, 'Google sign-in'));
+        }
+      } else {
+        setError(mapFirebaseAuthError(err, 'Google sign-in'));
+      }
     } finally {
       setBusyProvider(null);
     }
@@ -239,7 +309,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       const verified = await verifyFirebaseUserSession(idToken);
       onAuthenticated(verified, 'apple');
     } catch (err) {
-      setError(mapFirebaseAuthError(err, 'Apple sign-in'));
+      const code = (err as { code?: string })?.code ?? '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          const provider = new OAuthProvider('apple.com');
+          provider.addScope('email');
+          provider.addScope('name');
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr) {
+          setError(mapFirebaseAuthError(redirectErr, 'Apple sign-in'));
+        }
+      } else {
+        setError(mapFirebaseAuthError(err, 'Apple sign-in'));
+      }
     } finally {
       setBusyProvider(null);
     }

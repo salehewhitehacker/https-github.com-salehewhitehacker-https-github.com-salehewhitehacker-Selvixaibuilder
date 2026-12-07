@@ -4,12 +4,10 @@ import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
 function resolveFirebaseProjectId(): string | undefined {
-  const fromEnv =
+  const explicitEnv =
     process.env.FIREBASE_PROJECT_ID?.trim() ||
-    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
-    process.env.GOOGLE_CLOUD_PROJECT?.trim() ||
-    process.env.GCLOUD_PROJECT?.trim();
-  if (fromEnv) return fromEnv;
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim();
+  if (explicitEnv) return explicitEnv;
 
   const candidatePaths = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
@@ -32,7 +30,11 @@ function resolveFirebaseProjectId(): string | undefined {
     }
   }
 
-  return undefined;
+  return (
+    process.env.GOOGLE_CLOUD_PROJECT?.trim() ||
+    process.env.GCLOUD_PROJECT?.trim() ||
+    undefined
+  );
 }
 
 const resolvedProjectId = resolveFirebaseProjectId();
