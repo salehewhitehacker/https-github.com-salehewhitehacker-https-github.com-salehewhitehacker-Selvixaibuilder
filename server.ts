@@ -197,19 +197,31 @@ async function startServer() {
   const rawPort = process.env.PORT?.trim();
   const isNumericPort = Boolean(rawPort && /^\d+$/.test(rawPort));
   const targetPort = isNumericPort ? Number(rawPort) : 3000;
+  const passengerRuntime = (
+    globalThis as { PhusionPassenger?: { configure?: (opts: { autoInstall: boolean }) => void } }
+  ).PhusionPassenger;
+  const isPassenger = typeof passengerRuntime !== 'undefined';
+
+  if (isPassenger && typeof passengerRuntime?.configure === 'function') {
+    passengerRuntime.configure({ autoInstall: false });
+  }
 
   const onListening = () => {
-    const targetLabel =
-      rawPort && !isNumericPort ? rawPort : `http://0.0.0.0:${targetPort}`;
+    const targetLabel = isPassenger
+      ? 'passenger'
+      : rawPort && !isNumericPort
+      ? rawPort
+      : `http://0.0.0.0:${targetPort}`;
     console.log(
       `SELVIX AI STUDIO listening on ${targetLabel} (${isProd ? 'production' : 'development'})`
     );
   };
 
-  const httpServer =
-    rawPort && !isNumericPort
-      ? app.listen(rawPort, onListening)
-      : app.listen(targetPort, '0.0.0.0', onListening);
+  const httpServer = isPassenger
+    ? app.listen('passenger' as unknown as number, onListening)
+    : rawPort && !isNumericPort
+    ? app.listen(rawPort, onListening)
+    : app.listen(targetPort, '0.0.0.0', onListening);
 
   httpServer.on('error', (err) => {
     console.error('Failed to bind SELVIX AI STUDIO HTTP server:', err);

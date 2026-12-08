@@ -1,5 +1,10 @@
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth';
 import { auth, formatFirebaseAuthError } from './firebase.ts';
+import {
+  fetchGoogleUserEmail,
+  requestGoogleOAuthAccessToken,
+  shouldUseGoogleIdentityPopup,
+} from './googleIdentity.ts';
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -15,7 +20,7 @@ let cachedAccessToken: string | null = null;
 let cachedGoogleEmail: string | null = null;
 
 onAuthStateChanged(auth, (user) => {
-  if (!user) {
+  if (!user && !cachedAccessToken) {
     cachedAccessToken = null;
     cachedGoogleEmail = null;
   }
@@ -37,8 +42,23 @@ export function clearInMemoryWorkspaceToken(): void {
 export async function connectGoogleWorkspacePopup(): Promise<{
   accessToken: string;
   email: string;
-  idToken: string;
+  idToken?: string;
 }> {
+  if (shouldUseGoogleIdentityPopup()) {
+    try {
+      const accessToken = await requestGoogleOAuthAccessToken({
+        scopes: ['openid', 'email', 'profile', ...WORKSPACE_SCOPES],
+        prompt: 'consent select_account',
+      });
+      const email = await fetchGoogleUserEmail(accessToken);
+      cachedAccessToken = accessToken;
+      cachedGoogleEmail = email;
+      return { accessToken, email };
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err, 'Google Workspace'));
+    }
+  }
+
   const provider = new GoogleAuthProvider();
   for (const scope of WORKSPACE_SCOPES) {
     provider.addScope(scope);

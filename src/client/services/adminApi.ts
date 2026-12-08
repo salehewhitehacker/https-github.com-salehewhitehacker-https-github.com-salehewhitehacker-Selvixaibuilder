@@ -131,6 +131,22 @@ export async function loginAdminWithFirebase(
   return data;
 }
 
+export async function loginAdminWithGoogleOAuth(
+  accessToken: string
+): Promise<{ token: string; user: AdminSessionInfo }> {
+  const res = await fetch('/api/admin/auth/google-login', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ accessToken }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Admin verification failed.');
+  return data;
+}
+
 export async function fetchAdminMe(token: string): Promise<{ user: AdminSessionInfo }> {
   const res = await fetch('/api/admin/auth/me', {
     headers: { Authorization: `Bearer ${token}` },

@@ -10,12 +10,18 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { auth, formatFirebaseAuthError, googleAuthProvider } from '../../lib/firebase.ts';
+import {
+  preloadGoogleIdentityScript,
+  requestGoogleOAuthAccessToken,
+  shouldUseGoogleIdentityPopup,
+} from '../../lib/googleIdentity.ts';
 import type { AdminSessionInfo } from '../../shared/types/models.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import {
   bootstrapOwnerAdmin,
   getAdminAuthStatus,
   loginAdminWithFirebase,
+  loginAdminWithGoogleOAuth,
   loginAdminWithPassword,
 } from '../services/adminApi.ts';
 
@@ -57,6 +63,11 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
         setError(err instanceof Error ? err.message : 'Unable to check admin status.');
       })
       .finally(() => setLoadingStatus(false));
+
+    if (shouldUseGoogleIdentityPopup()) {
+      void preloadGoogleIdentityScript().catch(() => {});
+      return;
+    }
 
     getRedirectResult(auth)
       .then(async (cred) => {
@@ -127,6 +138,16 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
     setError(null);
     setGoogleLoading(true);
     try {
+      if (shouldUseGoogleIdentityPopup()) {
+        const accessToken = await requestGoogleOAuthAccessToken({
+          scopes: ['openid', 'email', 'profile'],
+          prompt: 'select_account',
+        });
+        const verified = await loginAdminWithGoogleOAuth(accessToken);
+        onAuthenticated(verified.token, verified.user);
+        return;
+      }
+
       const cred = await signInWithPopup(auth, googleAuthProvider);
       const idToken = await cred.user.getIdToken();
       const verified = await loginAdminWithFirebase(idToken);
@@ -134,8 +155,9 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment'
+        !shouldUseGoogleIdentityPopup() &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment')
       ) {
         try {
           await signInWithRedirect(auth, googleAuthProvider);

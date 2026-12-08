@@ -43,6 +43,10 @@ import {
   type SheetPreviewData,
 } from '../../lib/workspaceAuth.ts';
 import {
+  preloadGoogleIdentityScript,
+  shouldUseGoogleIdentityPopup,
+} from '../../lib/googleIdentity.ts';
+import {
   connectUserIntegrationApi,
   deleteUserCustomIntegrationApi,
   disconnectUserIntegrationApi,
@@ -159,6 +163,9 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
   }, []);
 
   useEffect(() => {
+    if (shouldUseGoogleIdentityPopup()) {
+      void preloadGoogleIdentityScript().catch(() => {});
+    }
     if (!userId) return;
     loadIntegrations();
   }, [loadIntegrations, userId]);

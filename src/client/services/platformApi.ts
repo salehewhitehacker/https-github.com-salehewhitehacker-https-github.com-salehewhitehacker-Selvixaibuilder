@@ -361,6 +361,29 @@ export async function verifyFirebaseUserSession(
   return data.user as VerifiedPublicUserDTO;
 }
 
+export async function verifyGoogleOAuthUserSession(
+  accessToken: string,
+  fullName?: string
+): Promise<VerifiedPublicUserDTO> {
+  const res = await fetch('/api/auth/google-verify', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(fullName ? { fullName } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user) {
+    throw new Error(data.error || 'Failed to verify Google sign-in session.');
+  }
+  if (typeof data.token === 'string' && data.token.trim()) {
+    setPublicSessionToken(data.token);
+  }
+  return data.user as VerifiedPublicUserDTO;
+}
+
 export async function fetchUserProfileApi(): Promise<{
   user: VerifiedPublicUserDTO;
   projectsCount: number;

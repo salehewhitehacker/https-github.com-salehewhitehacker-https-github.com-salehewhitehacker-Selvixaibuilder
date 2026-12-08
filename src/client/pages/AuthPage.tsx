@@ -17,6 +17,11 @@ import {
   Lock,
 } from 'lucide-react';
 import { auth, formatFirebaseAuthError, googleAuthProvider } from '../../lib/firebase.ts';
+import {
+  preloadGoogleIdentityScript,
+  requestGoogleOAuthAccessToken,
+  shouldUseGoogleIdentityPopup,
+} from '../../lib/googleIdentity.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
@@ -26,6 +31,7 @@ import {
   registerWithEmailPassword,
   requestPasswordResetOtp,
   verifyFirebaseUserSession,
+  verifyGoogleOAuthUserSession,
   verifyPasswordResetOtp,
   type VerifiedPublicUserDTO,
 } from '../services/platformApi.ts';
@@ -164,6 +170,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   }, [busyProvider]);
 
   useEffect(() => {
+    if (shouldUseGoogleIdentityPopup()) {
+      void preloadGoogleIdentityScript().catch(() => {});
+      return;
+    }
+
     let cancelled = false;
     getRedirectResult(auth)
       .then(async (cred) => {
@@ -194,13 +205,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     };
   }, []);
 
-  // Google Sign-In via Firebase popup with automatic redirect fallback
+  // Google Sign-In via Google Identity Services OAuth popup (or Firebase popup fallback)
   const handleGoogle = async () => {
     if (busyProvider) return;
     setError(null);
     setResetSent(null);
     setBusyProvider('google');
     try {
+      if (shouldUseGoogleIdentityPopup()) {
+        const accessToken = await requestGoogleOAuthAccessToken({
+          scopes: ['openid', 'email', 'profile'],
+          prompt: 'select_account',
+        });
+        const verified = await verifyGoogleOAuthUserSession(accessToken);
+        onAuthenticated(verified, 'google');
+        return;
+      }
+
       const cred = await signInWithPopup(auth, googleAuthProvider);
       const idToken = await cred.user.getIdToken();
       const verified = await verifyFirebaseUserSession(idToken);
@@ -208,8 +229,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment'
+        !shouldUseGoogleIdentityPopup() &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment')
       ) {
         try {
           await signInWithRedirect(auth, googleAuthProvider);

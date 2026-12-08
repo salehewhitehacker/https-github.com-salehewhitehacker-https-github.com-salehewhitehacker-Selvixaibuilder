@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Router, type Request, type Response } from 'express';
 import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import QRCode from 'qrcode';
@@ -400,6 +402,286 @@ publicAuthRouter.post('/sync', async (req, res) => {
   } catch (err) {
     console.error('[Auth Sync Error]', err);
     res.status(500).json({ error: 'Failed to synchronize user workspace record.' });
+  }
+});
+
+function resolveExpectedGoogleOAuthClientId(): string {
+  const explicit =
+    process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() ||
+    process.env.VITE_GOOGLE_OAUTH_CLIENT_ID?.trim();
+  if (explicit) return explicit;
+
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    typeof __dirname !== 'undefined'
+      ? path.resolve(__dirname, '../../../firebase-applet-config.json')
+      : '',
+  ].filter(Boolean);
+
+  for (const cfgPath of candidatePaths) {
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+          oAuthClientId?: unknown;
+        };
+        if (typeof parsed.oAuthClientId === 'string' && parsed.oAuthClientId.trim()) {
+          return parsed.oAuthClientId.trim();
+        }
+      }
+    } catch {
+      // Ignore unreadable config and continue lookup
+    }
+  }
+  return '';
+}
+
+interface VerifiedGoogleTokenResult {
+  uid: string;
+  sub: string;
+  email: string;
+  emailVerified: boolean;
+  fullName: string;
+  picture: string | null;
+}
+
+async function verifyGoogleOAuthAccessToken(
+  accessToken: string
+): Promise<VerifiedGoogleTokenResult> {
+  const infoRes = await fetch(
+    `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`,
+    { signal: AbortSignal.timeout(8000) }
+  );
+  if (!infoRes.ok) {
+    throw new Error('Google access token is invalid or expired.');
+  }
+
+  const tokenInfo = (await infoRes.json()) as {
+    aud?: string;
+    azp?: string;
+    sub?: string;
+    email?: string;
+    email_verified?: boolean | string;
+    expires_in?: string | number;
+  };
+
+  const expectedClientId = resolveExpectedGoogleOAuthClientId();
+  if (expectedClientId) {
+    const tokenAud = (tokenInfo.aud || '').trim();
+    const tokenAzp = (tokenInfo.azp || '').trim();
+    if (tokenAud !== expectedClientId && tokenAzp !== expectedClientId) {
+      throw new Error('Google authentication token was not issued for this application.');
+    }
+  }
+
+  if (tokenInfo.expires_in !== undefined && Number(tokenInfo.expires_in) <= 0) {
+    throw new Error('Google authentication token has expired.');
+  }
+
+  const emailVerified =
+    tokenInfo.email_verified === true || tokenInfo.email_verified === 'true';
+
+  let userInfo: {
+    sub?: string;
+    email?: string;
+    email_verified?: boolean;
+    name?: string;
+    picture?: string;
+  } = {};
+
+  try {
+    const profileRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (profileRes.ok) {
+      userInfo = (await profileRes.json()) as typeof userInfo;
+    }
+  } catch {
+    // Fall back to tokeninfo fields if userinfo fails transiently
+  }
+
+  const sub = (userInfo.sub || tokenInfo.sub || '').trim();
+  const email = (userInfo.email || tokenInfo.email || '').trim().toLowerCase();
+  const isVerified = emailVerified || Boolean(userInfo.email_verified);
+
+  if (userInfo.sub && tokenInfo.sub && userInfo.sub !== tokenInfo.sub) {
+    throw new Error('Google user identity mismatch.');
+  }
+  if (!sub || !email) {
+    throw new Error('Authenticated Google account must have an email address.');
+  }
+  if (!isVerified) {
+    throw new Error('Google account email address is not verified.');
+  }
+
+  const fullName =
+    typeof userInfo.name === 'string' && userInfo.name.trim()
+      ? userInfo.name.trim()
+      : email.split('@')[0];
+  const picture =
+    typeof userInfo.picture === 'string' && userInfo.picture.startsWith('https://')
+      ? userInfo.picture
+      : null;
+
+  return {
+    uid: `google_${sub}`,
+    sub,
+    email,
+    emailVerified: true,
+    fullName,
+    picture,
+  };
+}
+
+/**
+ * POST /api/auth/google-verify
+ * Verifies a Google OAuth 2.0 access token directly against Google tokeninfo/userinfo,
+ * syncs the user's PostgreSQL account, and issues a Selvix session cookie + token.
+ */
+publicAuthRouter.post('/google-verify', async (req, res) => {
+  const authHeader = req.headers.authorization;
+  const accessToken =
+    authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : typeof req.body?.accessToken === 'string'
+      ? req.body.accessToken.trim()
+      : '';
+
+  if (!accessToken) {
+    res.status(401).json({ error: 'Missing Google authentication token.' });
+    return;
+  }
+
+  let verified: VerifiedGoogleTokenResult;
+  try {
+    verified = await verifyGoogleOAuthAccessToken(accessToken);
+  } catch (verifyErr) {
+    console.error('[Google OAuth Verify Error]', verifyErr);
+    res.status(401).json({
+      error:
+        verifyErr instanceof Error
+          ? verifyErr.message
+          : 'Google verification failed or expired. Please try again.',
+    });
+    return;
+  }
+
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const requestedName =
+      typeof body.fullName === 'string' && body.fullName.trim() ? body.fullName.trim() : '';
+    const fullName = requestedName || verified.fullName;
+
+    const synced = await syncUserWithDefaultRole({
+      uid: verified.uid,
+      email: verified.email,
+      fullName,
+      workspaceName: `${fullName.split(' ')[0]} Studio`,
+      allowOwnerBootstrap: false,
+    });
+
+    const { userRecord, authRow, isFirstSignup } = await withRlsContext(
+      synced.uid,
+      'system_auth',
+      async (tx) => {
+        const [uRows, authRows] = await Promise.all([
+          tx.select().from(users).where(eq(users.uid, synced.uid)),
+          tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, verified.email)),
+        ]);
+
+        const existingAuth = authRows[0] ?? null;
+        const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
+        providers.add('google');
+
+        let savedAuthRow: typeof userAuthAccounts.$inferSelect | null = existingAuth;
+        if (existingAuth) {
+          const updatedAuth = await tx
+            .update(userAuthAccounts)
+            .set({
+              uid: synced.uid,
+              authProvidersJson: Array.from(providers),
+              avatarUrl: existingAuth.avatarUrl || verified.picture,
+              emailVerified: true,
+              updatedAt: new Date(),
+            })
+            .where(eq(userAuthAccounts.id, existingAuth.id))
+            .returning();
+          savedAuthRow = updatedAuth[0] ?? existingAuth;
+        } else {
+          const insertedAuth = await tx
+            .insert(userAuthAccounts)
+            .values({
+              uid: synced.uid,
+              email: verified.email,
+              authProvidersJson: Array.from(providers),
+              avatarUrl: verified.picture,
+              emailVerified: true,
+            })
+            .returning();
+          savedAuthRow = insertedAuth[0] ?? null;
+        }
+
+        return {
+          userRecord: uRows[0] ?? null,
+          authRow: savedAuthRow,
+          isFirstSignup: !existingAuth?.welcomeEmailSentAt,
+        };
+      }
+    );
+
+    if (userRecord?.status === 'suspended') {
+      res.status(403).json({
+        error: 'Akaunti yako imesitishwa kwa muda. Wasiliana na msaada wa Selvix.',
+      });
+      return;
+    }
+
+    if (isFirstSignup) {
+      sendWelcomeEmail({
+        toEmail: verified.email,
+        fullName: userRecord?.fullName ?? fullName,
+        loginProvider: 'google',
+      })
+        .then(async (mailRes) => {
+          if (mailRes.sent) {
+            await withRlsContext(synced.uid, 'system_auth', async (tx) => {
+              await tx
+                .update(userAuthAccounts)
+                .set({ welcomeEmailSentAt: new Date() })
+                .where(eq(userAuthAccounts.email, verified.email));
+            }).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
+
+    const sessionToken = issuePublicSessionToken({
+      uid: synced.uid,
+      email: verified.email,
+      role: synced.role,
+      provider: 'google',
+    });
+    setPublicSessionCookie(req, res, sessionToken);
+
+    res.json({
+      ok: true,
+      token: sessionToken,
+      user: formatPublicUserDto(
+        userRecord,
+        {
+          uid: synced.uid,
+          email: verified.email,
+          fullName: userRecord?.fullName ?? fullName,
+          role: synced.role,
+        },
+        authRow
+      ),
+    });
+  } catch (err) {
+    console.error('[Google Public Verify DB Sync Error]', err);
+    res.status(500).json({
+      error: 'Google verification succeeded, but syncing your workspace account failed. Please try again.',
+    });
   }
 });
 
@@ -2265,6 +2547,100 @@ adminAuthRouter.post('/firebase-login', async (req, res) => {
   } catch (err) {
     console.error('[Firebase Admin Login Error]', err);
     res.status(401).json({ error: 'Invalid or expired Firebase authentication token.' });
+  }
+});
+
+/**
+ * POST /api/admin/auth/google-login
+ * Verifies a Google OAuth 2.0 access token directly against Google tokeninfo/userinfo,
+ * checks `user_roles` in PostgreSQL, and issues an admin session.
+ */
+adminAuthRouter.post('/google-login', async (req, res) => {
+  const ipAddress = extractClientIp(req);
+  const authHeader = req.headers.authorization;
+  const accessToken =
+    authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : typeof req.body?.accessToken === 'string'
+      ? req.body.accessToken.trim()
+      : '';
+
+  if (!accessToken) {
+    res.status(401).json({ error: 'Missing Google authentication token.' });
+    return;
+  }
+
+  try {
+    const verified = await verifyGoogleOAuthAccessToken(accessToken);
+
+    const synced = await syncUserWithDefaultRole({
+      uid: verified.uid,
+      email: verified.email,
+      fullName: verified.fullName,
+      allowOwnerBootstrap: true,
+    });
+
+    if (synced.bootstrappedOwner) {
+      await recordAuditLog(
+        { uid: synced.uid, email: verified.email, role: synced.role },
+        'OWNER_BOOTSTRAP',
+        'auth',
+        synced.uid,
+        { method: 'google_oauth', email: verified.email },
+        ipAddress
+      );
+    }
+
+    if (synced.role === 'user') {
+      await recordAuditLog(
+        { uid: synced.uid, email: verified.email, role: 'user' },
+        'ADMIN_LOGIN_DENIED',
+        'auth',
+        synced.uid,
+        { reason: 'Standard user attempted admin login' },
+        ipAddress
+      );
+      res.status(403).json({
+        error: 'Access Denied: Your account does not have an Admin, Support, or Super Admin role.',
+      });
+      return;
+    }
+
+    const token = await issueAdminSession({
+      uid: synced.uid,
+      role: synced.role,
+      authMethod: 'firebase_oauth',
+      ipAddress,
+    });
+
+    await recordAuditLog(
+      { uid: synced.uid, email: verified.email, role: synced.role },
+      'ADMIN_LOGIN_SUCCESS',
+      'auth',
+      synced.uid,
+      { authMethod: 'google_oauth' },
+      ipAddress
+    );
+
+    res.json({
+      token,
+      user: {
+        uid: synced.uid,
+        email: verified.email,
+        fullName: verified.fullName,
+        role: synced.role,
+        authMethod: 'firebase_oauth',
+        twoFactorEnabled: false,
+      },
+    });
+  } catch (err) {
+    console.error('[Google Admin Login Error]', err);
+    res.status(401).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Invalid or expired Google authentication token.',
+    });
   }
 });
 
