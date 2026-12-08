@@ -1,11 +1,18 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type { GeneratedMediaItem } from '../../../shared/types/models.ts';
 import { getEffectiveGeminiRuntimeConfig } from '../admin/platformCatalogService.ts';
 import { createGeminiClientWithKey } from './geminiClient.ts';
 
-const MEDIA_DIR = path.resolve(process.cwd(), 'data', 'generated-media');
+// Serverless hosts (e.g. Netlify) only allow writes under the OS temp directory.
+const IS_READONLY_HOST = Boolean(
+  process.env.NETLIFY || process.env.NETLIFY_DB_URL || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+const MEDIA_DIR = IS_READONLY_HOST
+  ? path.join(os.tmpdir(), 'selvix-generated-media')
+  : path.resolve(process.cwd(), 'data', 'generated-media');
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|svg)$/;
 
 function ensureMediaDir(): void {

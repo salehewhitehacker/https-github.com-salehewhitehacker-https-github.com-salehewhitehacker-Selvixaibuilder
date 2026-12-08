@@ -3,6 +3,7 @@ import path from 'path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import { Pool, type PoolClient } from 'pg';
+import { getConnectionString as getNetlifyDbConnectionString } from '@netlify/database';
 import * as schema from './schema.ts';
 
 declare global {
@@ -161,9 +162,24 @@ function isPrivateOrLocalDbHost(host?: string): boolean {
   return false;
 }
 
+/**
+ * Resolves the PostgreSQL connection string. An explicit DATABASE_URL (Supabase, cPanel, etc.)
+ * always wins; otherwise the managed Netlify Database is used when running on Netlify.
+ */
+function resolveDatabaseUrl(): string {
+  const explicit = process.env.DATABASE_URL?.trim() || '';
+  if (explicit) return explicit;
+  if (process.env.SQL_HOST?.trim()) return '';
+  try {
+    return getNetlifyDbConnectionString()?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
-    const rawDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
+    const rawDatabaseUrl = resolveDatabaseUrl();
     const parsedUrlConfig = rawDatabaseUrl ? parsePostgresConnectionUrl(rawDatabaseUrl) : null;
 
     if (rawDatabaseUrl && !parsedUrlConfig) {
@@ -191,6 +207,7 @@ export const createPool = () => {
       ...poolConfig,
       max: 10,
       min: 0,
+      // Keep below 60s: serverless hosts close idle outbound sockets after 60s.
       idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 15000,
       keepAlive: true,
@@ -228,7 +245,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 export function isDatabaseConfigured(): boolean {
-  const rawDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
+  const rawDatabaseUrl = resolveDatabaseUrl();
   if (rawDatabaseUrl && parsePostgresConnectionUrl(rawDatabaseUrl)) {
     return true;
   }
