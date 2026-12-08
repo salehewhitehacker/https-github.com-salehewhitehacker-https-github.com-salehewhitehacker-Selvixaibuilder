@@ -17,6 +17,8 @@
   "dependencies": {
     "@google/genai": "^3.6.1",
     "@monaco-editor/react": "^4.7.0",
+    "@netlify/database": "^2.0.4",
+    "@netlify/server": "^0.1.6",
     "@tailwindcss/vite": "^4.3.3",
     "@types/compression": "^1.8.1",
     "@types/nodemailer": "^8.0.2",
@@ -43,13 +45,13 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

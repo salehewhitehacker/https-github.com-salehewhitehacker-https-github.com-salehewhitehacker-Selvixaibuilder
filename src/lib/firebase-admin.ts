@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import bundledFirebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 
 function resolveFirebaseProjectId(): string | undefined {
   const explicitEnv =
@@ -28,6 +29,10 @@ function resolveFirebaseProjectId(): string | undefined {
     } catch {
       // Ignore unreadable/malformed config file and check next source
     }
+  }
+
+  if (typeof bundledFirebaseConfig?.projectId === 'string' && bundledFirebaseConfig.projectId.trim()) {
+    return bundledFirebaseConfig.projectId.trim();
   }
 
   return (
