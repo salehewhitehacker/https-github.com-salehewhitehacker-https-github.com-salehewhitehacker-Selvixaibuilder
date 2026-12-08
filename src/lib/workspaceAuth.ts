@@ -1,5 +1,5 @@
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth';
-import { auth } from './firebase.ts';
+import { auth, formatFirebaseAuthError } from './firebase.ts';
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -48,7 +48,12 @@ export async function connectGoogleWorkspacePopup(): Promise<{
     include_granted_scopes: 'true',
   });
 
-  const result = await signInWithPopup(auth, provider);
+  let result;
+  try {
+    result = await signInWithPopup(auth, provider);
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err, 'Google Workspace'));
+  }
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const accessToken = credential?.accessToken ?? '';
   if (!accessToken) {

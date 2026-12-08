@@ -16,7 +16,7 @@ import {
   Loader2,
   Lock,
 } from 'lucide-react';
-import { auth, googleAuthProvider } from '../../lib/firebase.ts';
+import { auth, formatFirebaseAuthError, googleAuthProvider } from '../../lib/firebase.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
@@ -63,52 +63,7 @@ interface AuthPageProps {
 }
 
 function mapFirebaseAuthError(err: unknown, providerLabel?: string): string {
-  const code = (err as { code?: string })?.code ?? '';
-  const msg = err instanceof Error ? err.message : '';
-
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return 'Sign-in window was closed before completing.';
-  }
-  if (code === 'auth/popup-blocked') {
-    return 'Pop-up was blocked by your browser. Please allow pop-ups and try again.';
-  }
-  if (code === 'auth/operation-not-allowed') {
-    return `${providerLabel || 'This sign-in method'} is not enabled yet. Please continue with Google right above.`;
-  }
-  if (code === 'auth/email-already-in-use') {
-    return 'An account with this email already exists. Switch to Log in below.';
-  }
-  if (
-    code === 'auth/invalid-credential' ||
-    code === 'auth/wrong-password' ||
-    code === 'auth/user-not-found'
-  ) {
-    return 'Invalid email or password. Please check your credentials and try again.';
-  }
-  if (code === 'auth/weak-password') {
-    return 'Password should be at least 6 characters long.';
-  }
-  if (code === 'auth/invalid-email') {
-    return 'Please enter a valid email address.';
-  }
-  if (code === 'auth/too-many-requests') {
-    return 'Too many attempts. Please wait a moment before trying again.';
-  }
-  if (code === 'auth/unauthorized-domain') {
-    const currentHost =
-      typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-    return `Domain "${currentHost}" is not authorized in Firebase Authentication yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'Network error while connecting to Google authentication. Check your internet connection and try again.';
-  }
-  if (code === 'auth/internal-error') {
-    return 'Google sign-in encountered a browser popup or cookie restriction. Allow pop-ups/cookies for this site or try again.';
-  }
-  if (code === 'auth/account-exists-with-different-credential') {
-    return 'An account already exists with the same email using another provider (try Google).';
-  }
-  return msg || 'Authentication failed. Please try again.';
+  return formatFirebaseAuthError(err, providerLabel);
 }
 
 function isAllowedPopupOrigin(origin: string): boolean {

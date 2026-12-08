@@ -29,9 +29,29 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      entries: ['index.html', 'src/main.tsx', 'src/App.tsx', 'src/client/pages/*.tsx'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'motion/react',
+        'recharts',
+        '@monaco-editor/react',
+        'jszip',
+        'qrcode',
+        'firebase/app',
+        'firebase/auth',
+        'use-sync-external-store/shim',
+      ],
     },
     build: {
       target: 'es2020',

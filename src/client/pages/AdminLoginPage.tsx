@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
-import { auth, googleAuthProvider } from '../../lib/firebase.ts';
+import { auth, formatFirebaseAuthError, googleAuthProvider } from '../../lib/firebase.ts';
 import type { AdminSessionInfo } from '../../shared/types/models.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import {
@@ -67,7 +67,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
           const verified = await loginAdminWithFirebase(idToken);
           onAuthenticatedRef.current(verified.token, verified.user);
         } catch (err) {
-          setError(err instanceof Error ? err.message : 'Google Admin verification failed.');
+          setError(formatFirebaseAuthError(err, 'Google Admin verification'));
         } finally {
           setGoogleLoading(false);
         }
@@ -141,20 +141,10 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
           await signInWithRedirect(auth, googleAuthProvider);
           return;
         } catch (redirectErr) {
-          setError(
-            redirectErr instanceof Error
-              ? redirectErr.message
-              : 'Google Admin verification failed.'
-          );
+          setError(formatFirebaseAuthError(redirectErr, 'Google Admin verification'));
         }
-      } else if (code === 'auth/unauthorized-domain') {
-        const currentHost =
-          typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-        setError(
-          `Domain "${currentHost}" is not authorized in Firebase Authentication -> Settings -> Authorized domains.`
-        );
       } else {
-        setError(err instanceof Error ? err.message : 'Google Admin verification failed.');
+        setError(formatFirebaseAuthError(err, 'Google Admin verification'));
       }
     } finally {
       setGoogleLoading(false);
