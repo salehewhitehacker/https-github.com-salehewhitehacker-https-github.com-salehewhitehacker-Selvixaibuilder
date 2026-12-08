@@ -1,8 +1,8 @@
 import 'dotenv/config';
+import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import zlib from 'zlib';
 import { checkDatabaseHealth } from './src/db/index.ts';
 import { isFirebaseAdminConfigured } from './src/lib/firebase-admin.ts';
 import { adminAuthRouter, publicAuthRouter } from './src/server/routes/adminAuthRoutes.ts';
@@ -19,7 +19,6 @@ import { publicCatalogRouter } from './src/server/routes/publicCatalogRoutes.ts'
 import { referralRouter } from './src/server/routes/referralRoutes.ts';
 import { uploadRouter } from './src/server/routes/uploadRoutes.ts';
 import { getEffectiveGeminiRuntimeConfig } from './src/server/services/admin/platformCatalogService.ts';
-import { getVendorRuntimeJs } from './src/server/services/preview/bundlerService.ts';
 
 const isRunningCjsBundle =
   typeof __filename !== 'undefined' && __filename.endsWith('.cjs');
@@ -34,170 +33,21 @@ function resolveDistDir(): string {
   return fromDir || fromCwd;
 }
 
-const COMPRESSIBLE_CONTENT_TYPE_RE =
-  /(^text\/(?!event-stream)|application\/(javascript|x-javascript|json|xml|wasm)|\+json|image\/svg\+xml)/i;
-
-function createCompressionMiddleware() {
-  return (req: Request, res: Response, next: NextFunction) => {
-    if (req.method === 'HEAD' || req.headers.range) {
-      next();
-      return;
-    }
-
-    const acceptEncoding = String(req.headers['accept-encoding'] || '').toLowerCase();
-    const encoding: 'br' | 'gzip' | null = acceptEncoding.includes('br')
-      ? 'br'
-      : acceptEncoding.includes('gzip')
-      ? 'gzip'
-      : null;
-
-    if (!encoding) {
-      next();
-      return;
-    }
-
-    const origWrite = res.write.bind(res);
-    const origEnd = res.end.bind(res);
-    const origWriteHead = res.writeHead.bind(res);
-
-    let decided = false;
-    let compressor: zlib.BrotliCompress | zlib.Gzip | null = null;
-    const pendingEndCallbacks: Array<() => void> = [];
-
-    const decide = (isEmptyBody = false): boolean => {
-      if (decided) return compressor !== null;
-      decided = true;
-
-      const cacheControl = String(res.getHeader('cache-control') || '');
-      const contentType = String(res.getHeader('content-type') || '');
-
-      if (
-        isEmptyBody ||
-        res.statusCode === 204 ||
-        res.statusCode === 304 ||
-        res.getHeader('content-encoding') ||
-        cacheControl.includes('no-transform') ||
-        !COMPRESSIBLE_CONTENT_TYPE_RE.test(contentType)
-      ) {
-        return false;
-      }
-
-      res.removeHeader('content-length');
-      res.setHeader('Content-Encoding', encoding);
-      res.vary('Accept-Encoding');
-
-      compressor =
-        encoding === 'br'
-          ? zlib.createBrotliCompress({
-              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
-            })
-          : zlib.createGzip({ level: 6 });
-
-      compressor.on('data', (chunk: Buffer) => {
-        origWrite(chunk);
-      });
-      compressor.on('end', () => {
-        origEnd(() => {
-          while (pendingEndCallbacks.length > 0) {
-            const fn = pendingEndCallbacks.shift();
-            fn?.();
-          }
-        });
-      });
-      compressor.on('error', () => {
-        origEnd();
-      });
-
-      return true;
-    };
-
-    res.writeHead = ((
-      statusCode: number,
-      reasonOrHeaders?: string | Record<string, unknown>,
-      maybeHeaders?: Record<string, unknown>
-    ) => {
-      res.statusCode = statusCode;
-      const headersObj =
-        typeof reasonOrHeaders === 'object' && reasonOrHeaders !== null
-          ? reasonOrHeaders
-          : maybeHeaders;
-      if (headersObj) {
-        for (const [k, v] of Object.entries(headersObj)) {
-          if (v !== undefined) res.setHeader(k, v as string | number | readonly string[]);
-        }
-      }
-      decide(false);
-      if (typeof reasonOrHeaders === 'string') {
-        return origWriteHead(statusCode, reasonOrHeaders);
-      }
-      return origWriteHead(statusCode);
-    }) as typeof res.writeHead;
-
-    res.write = ((
-      chunk: unknown,
-      encodingOrCb?: BufferEncoding | ((error?: Error | null) => void),
-      cb?: (error?: Error | null) => void
-    ) => {
-      if (!decide(false) || !compressor) {
-        return origWrite(
-          chunk as Uint8Array | string,
-          encodingOrCb as BufferEncoding,
-          cb as (error?: Error | null) => void
-        );
-      }
-      if (typeof encodingOrCb === 'function') {
-        return compressor.write(chunk as Uint8Array | string, encodingOrCb);
-      }
-      return compressor.write(
-        chunk as Uint8Array | string,
-        encodingOrCb ?? 'utf8',
-        cb
-      );
-    }) as typeof res.write;
-
-    res.end = ((
-      chunk?: unknown,
-      encodingOrCb?: BufferEncoding | (() => void),
-      cb?: () => void
-    ) => {
-      const callback =
-        typeof chunk === 'function'
-          ? (chunk as () => void)
-          : typeof encodingOrCb === 'function'
-          ? encodingOrCb
-          : cb;
-      const hasChunk = typeof chunk !== 'function' && chunk !== undefined && chunk !== null;
-
-      if (!decide(!hasChunk && !decided) || !compressor) {
-        return origEnd(
-          chunk as Uint8Array | string,
-          encodingOrCb as BufferEncoding,
-          cb
-        );
-      }
-
-      if (callback) {
-        pendingEndCallbacks.push(callback);
-      }
-
-      if (hasChunk) {
-        const enc = typeof encodingOrCb === 'string' ? encodingOrCb : 'utf8';
-        compressor.end(chunk as Uint8Array | string, enc);
-      } else {
-        compressor.end();
-      }
-      return res;
-    }) as typeof res.end;
-
-    next();
-  };
-}
-
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(createCompressionMiddleware());
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req, res) => {
+        if (req.headers['x-no-compression']) return false;
+        const ct = String(res.getHeader('Content-Type') || '');
+        if (ct.includes('text/event-stream')) return false;
+        return compression.filter(req, res);
+      },
+    })
+  );
 
   const multimodalJsonParser = express.json({ limit: '30mb' });
   app.use('/api/uploads', multimodalJsonParser, uploadRouter);
@@ -271,10 +121,7 @@ async function startServer() {
     });
   });
 
-  // Warm up preview runtime cache in background without blocking boot
-  getVendorRuntimeJs().catch((err) => {
-    console.warn('[Selvix Preview Warmup Warning]', err instanceof Error ? err.message : err);
-  });
+  // Vendor preview runtime builds lazily on first /api/preview/* request to keep server startup light.
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
