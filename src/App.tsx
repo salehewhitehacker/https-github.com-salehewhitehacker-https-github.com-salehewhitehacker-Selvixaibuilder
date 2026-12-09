@@ -2,6 +2,10 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { Menu } from 'lucide-react';
 import { auth } from './lib/firebase.ts';
+import {
+  preloadGoogleIdentityScript,
+  shouldUseGoogleIdentityPopup,
+} from './lib/googleIdentity.ts';
 import type {
   AdminSessionInfo,
   AppRoute,
@@ -315,6 +319,12 @@ export default function App() {
 
     refreshCatalog();
   }, [refreshCatalog]);
+
+  useEffect(() => {
+    if (shouldUseGoogleIdentityPopup()) {
+      void preloadGoogleIdentityScript().catch(() => {});
+    }
+  }, []);
 
   // Refresh latest legal documents from Cloud SQL whenever opening /privacy or /terms
   useEffect(() => {

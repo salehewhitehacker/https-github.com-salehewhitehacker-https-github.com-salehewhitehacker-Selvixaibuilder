@@ -405,6 +405,61 @@ publicAuthRouter.post('/sync', async (req, res) => {
   }
 });
 
+let cachedGsiClientScript: { code: string; expiresAt: number } | null = null;
+let pendingGsiClientFetch: Promise<string> | null = null;
+
+async function fetchGoogleGsiClientScript(): Promise<string> {
+  if (cachedGsiClientScript && Date.now() < cachedGsiClientScript.expiresAt) {
+    return cachedGsiClientScript.code;
+  }
+  if (pendingGsiClientFetch) {
+    return pendingGsiClientFetch;
+  }
+
+  pendingGsiClientFetch = (async () => {
+    const upstream = await fetch('https://accounts.google.com/gsi/client', {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+        Accept: 'application/javascript, */*;q=0.8',
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!upstream.ok) {
+      throw new Error(`Upstream GSI client returned HTTP ${upstream.status}`);
+    }
+    let scriptText = await upstream.text();
+    if (!scriptText || !scriptText.includes('initTokenClient')) {
+      throw new Error('Upstream GSI payload did not include OAuth2 token client');
+    }
+    scriptText = scriptText.replace(
+      /document\.currentScript\.nonce/g,
+      '(document.currentScript&&document.currentScript.nonce)'
+    );
+    cachedGsiClientScript = {
+      code: scriptText,
+      expiresAt: Date.now() + 30 * 60 * 1000,
+    };
+    return scriptText;
+  })().finally(() => {
+    pendingGsiClientFetch = null;
+  });
+
+  return pendingGsiClientFetch;
+}
+
+publicAuthRouter.get(['/oauth-sdk.js', '/gsi-client.js'], async (_req, res) => {
+  try {
+    const scriptText = await fetchGoogleGsiClientScript();
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=1800');
+    res.send(scriptText);
+  } catch (err) {
+    console.error('[GSI Mirror Fetch Error]', err);
+    res.status(502).type('application/javascript').send('// Unable to load Google Sign-In script');
+  }
+});
+
 function resolveExpectedGoogleOAuthClientId(): string {
   const explicit =
     process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() ||

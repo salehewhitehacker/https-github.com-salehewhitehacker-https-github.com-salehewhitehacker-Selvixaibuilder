@@ -52,6 +52,170 @@ export function shouldUseGoogleIdentityPopup(): boolean {
 
 let scriptLoadPromise: Promise<void> | null = null;
 
+function loadScriptFromUrl(src: string, timeoutMs: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const script = document.createElement('script');
+    let settled = false;
+
+    const cleanup = () => {
+      script.onload = null;
+      script.onerror = null;
+    };
+
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Timed out loading Google Sign-In script (${src}).`));
+    }, timeoutMs);
+
+    const waitForOAuth2 = () => {
+      const startedAt = Date.now();
+      const check = () => {
+        if (getGoogleNamespace()?.oauth2) {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timeoutId);
+            cleanup();
+            resolve();
+          }
+          return;
+        }
+        if (settled) return;
+        if (Date.now() - startedAt > Math.min(1800, timeoutMs)) {
+          settled = true;
+          window.clearTimeout(timeoutId);
+          cleanup();
+          reject(new Error(`Google Sign-In loaded from ${src} without oauth2 API.`));
+          return;
+        }
+        window.setTimeout(check, 40);
+      };
+      check();
+    };
+
+    script.onload = () => {
+      script.dataset.gsiState = 'loaded';
+      waitForOAuth2();
+    };
+    script.onerror = () => {
+      script.dataset.gsiState = 'error';
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      cleanup();
+      reject(new Error(`Failed to load Google Sign-In script from ${src}.`));
+    };
+
+    script.async = true;
+    script.defer = true;
+    script.src = src;
+    document.head.appendChild(script);
+  });
+}
+
+function waitForExistingScript(
+  existingScript: HTMLScriptElement,
+  timeoutMs: number
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (getGoogleNamespace()?.oauth2) {
+      resolve();
+      return;
+    }
+
+    const state = existingScript.dataset.gsiState;
+    if (state === 'error') {
+      reject(new Error('Initial Google Sign-In script was blocked or failed to load.'));
+      return;
+    }
+
+    let settled = false;
+    const deadline = Date.now() + timeoutMs;
+
+    const finish = (ok: boolean, err?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (ok) resolve();
+      else reject(err || new Error('Google Sign-In script did not finish initializing.'));
+    };
+
+    const onLoad = () => {
+      existingScript.dataset.gsiState = 'loaded';
+      if (getGoogleNamespace()?.oauth2) {
+        finish(true);
+      }
+    };
+    const onError = () => {
+      existingScript.dataset.gsiState = 'error';
+      finish(false, new Error('Initial Google Sign-In script was blocked or failed to load.'));
+    };
+
+    existingScript.addEventListener('load', onLoad, { once: true });
+    existingScript.addEventListener('error', onError, { once: true });
+
+    const poll = () => {
+      if (settled) return;
+      if (getGoogleNamespace()?.oauth2) {
+        finish(true);
+        return;
+      }
+      if (existingScript.dataset.gsiState === 'error') {
+        finish(false, new Error('Initial Google Sign-In script was blocked or failed to load.'));
+        return;
+      }
+      if (Date.now() >= deadline) {
+        finish(false, new Error('Initial Google Sign-In script timed out.'));
+        return;
+      }
+      window.setTimeout(poll, 50);
+    };
+    poll();
+  });
+}
+
+async function loadSdkViaServerMirror(): Promise<void> {
+  const res = await fetch('/api/auth/oauth-sdk.js', { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error(`Mirror endpoint returned HTTP ${res.status}`);
+  }
+  const code = await res.text();
+  if (!code.includes('initTokenClient')) {
+    throw new Error(`Unexpected SDK payload (${code.length} bytes)`);
+  }
+
+  // Execute via Blob script tag first so normal script context applies without URL filter blocking
+  try {
+    const blobUrl = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    try {
+      await loadScriptFromUrl(blobUrl, 4000);
+      if (getGoogleNamespace()?.oauth2) {
+        return;
+      }
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+  } catch {
+    // Fall back to global indirect eval if Blob URLs are restricted
+  }
+
+  try {
+    (0, eval)(code);
+  } catch (evalErr) {
+    const msg = evalErr instanceof Error ? evalErr.message : String(evalErr);
+    throw new Error(`SDK execution error: ${msg}`);
+  }
+
+  if (!getGoogleNamespace()?.oauth2) {
+    const gKeys =
+      typeof (window as unknown as Record<string, unknown>).google === 'object' &&
+      (window as unknown as Record<string, unknown>).google !== null
+        ? Object.keys((window as unknown as Record<string, unknown>).google as object).join(',')
+        : 'none';
+    throw new Error(`OAuth2 namespace unavailable after script run (google keys: ${gKeys}).`);
+  }
+}
+
 export function preloadGoogleIdentityScript(): Promise<void> {
   if (typeof window === 'undefined') {
     return Promise.reject(new Error('Google sign-in requires a browser environment.'));
@@ -63,70 +227,42 @@ export function preloadGoogleIdentityScript(): Promise<void> {
     return scriptLoadPromise;
   }
 
-  scriptLoadPromise = new Promise<void>((resolve, reject) => {
-    const existingScript = document.querySelector<HTMLScriptElement>(
-      'script[src^="https://accounts.google.com/gsi/client"]'
-    );
+  scriptLoadPromise = (async () => {
+    try {
+      const existingDirect = document.querySelector<HTMLScriptElement>(
+        'script[src^="https://accounts.google.com/gsi/client"]'
+      );
 
-    let settled = false;
-    const timeoutId = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      scriptLoadPromise = null;
-      reject(new Error('Google Sign-In service timed out while loading. Please try again.'));
-    }, 8000);
-
-    const finish = (ok: boolean, err?: Error) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timeoutId);
-      if (ok) {
-        resolve();
+      if (existingDirect) {
+        try {
+          await waitForExistingScript(existingDirect, 2500);
+          return;
+        } catch {
+          existingDirect.remove();
+        }
       } else {
-        scriptLoadPromise = null;
-        reject(err || new Error('Failed to load Google Sign-In script.'));
+        try {
+          await loadScriptFromUrl('https://accounts.google.com/gsi/client', 3000);
+          return;
+        } catch {
+          // Fall through to neutral same-origin mirror
+        }
       }
-    };
 
-    const pollReady = () => {
-      const startedAt = Date.now();
-      const check = () => {
-        if (getGoogleNamespace()?.oauth2) {
-          finish(true);
-          return;
-        }
-        if (Date.now() - startedAt > 7500) {
-          finish(false, new Error('Google Sign-In library did not initialize in time.'));
-          return;
-        }
-        window.setTimeout(check, 50);
-      };
-      check();
-    };
-
-    if (existingScript) {
       if (getGoogleNamespace()?.oauth2) {
-        finish(true);
         return;
       }
-      existingScript.addEventListener('load', pollReady, { once: true });
-      existingScript.addEventListener(
-        'error',
-        () => finish(false, new Error('Unable to reach Google Sign-In servers.')),
-        { once: true }
-      );
-      pollReady();
-      return;
-    }
 
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.onload = pollReady;
-    script.onerror = () => finish(false, new Error('Unable to reach Google Sign-In servers.'));
-    document.head.appendChild(script);
-  });
+      await loadSdkViaServerMirror();
+    } catch (err) {
+      scriptLoadPromise = null;
+      throw new Error(
+        err instanceof Error
+          ? `Google Sign-In library could not be loaded (${err.message}).`
+          : 'Google Sign-In library could not be loaded. Please check your connection and retry.'
+      );
+    }
+  })();
 
   return scriptLoadPromise;
 }
