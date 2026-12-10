@@ -802,8 +802,6 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           >
             <LivePreviewPanel
               projectName={project.name}
-              subdomainSlug={project.subdomainSlug}
-              publishDomain={domainConfig?.publishDomain || getClientDomainConfig().publishDomain}
               studioUrl={domainConfig?.studioUrl || getClientDomainConfig().studioUrl}
               files={project.files}
               autoRefresh={settings.autoRefreshPreview}
@@ -817,7 +815,6 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                 setMobileTab('chat');
               }}
               onToggleFullscreen={() => setPreviewFullscreen((v) => !v)}
-              onOpenPublish={() => setDeployOpen(true)}
               onRequestUpgrade={onNavigate ? () => onNavigate('plans') : undefined}
               onRequestAIFix={(errSummary) => {
                 setPreviewFullscreen(false);

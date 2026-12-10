@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Crosshair,
-  Globe,
   Loader2,
   Maximize2,
   Minimize2,
@@ -21,8 +20,6 @@ import { SelvixWatermarkBadge } from '../../components/SelvixWatermarkBadge.tsx'
 
 interface LivePreviewPanelProps {
   projectName?: string;
-  subdomainSlug?: string;
-  publishDomain?: string;
   studioUrl?: string;
   files: Record<string, GeneratedFile>;
   autoRefresh: boolean;
@@ -32,15 +29,12 @@ interface LivePreviewPanelProps {
   onToggleClickToEdit?: () => void;
   onSelectElement?: (el: SelectedPreviewElement) => void;
   onToggleFullscreen?: () => void;
-  onOpenPublish?: () => void;
   onRequestUpgrade?: () => void;
   onRequestAIFix: (errorSummary: string) => void;
 }
 
 export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   projectName = 'Selvix App',
-  subdomainSlug,
-  publishDomain,
   studioUrl,
   files,
   autoRefresh,
@@ -50,7 +44,6 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   onToggleClickToEdit,
   onSelectElement,
   onToggleFullscreen,
-  onOpenPublish,
   onRequestUpgrade,
   onRequestAIFix,
 }) => {
@@ -268,9 +261,6 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
           .join('\n')
       : runtimeError;
 
-  const activePublishDomain = publishDomain || getClientDomainConfig().publishDomain;
-  const displayUrl = `${subdomainSlug || 'my-app'}.${activePublishDomain}`;
-
   return (
     <div
       className={
@@ -285,22 +275,6 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 shrink-0">
             {isFullscreen ? projectName : 'Preview'}
           </span>
-
-          {onOpenPublish ? (
-            <button
-              type="button"
-              onClick={onOpenPublish}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-white/10 bg-white dark:bg-[#05070D] hover:border-[#2589FF] text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate max-w-[250px] transition-colors"
-              title="Customize Selvix subdomain link"
-            >
-              <Globe className="w-3 h-3 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
-              <span className="truncate">{displayUrl}</span>
-            </button>
-          ) : (
-            <span className="hidden sm:inline text-[11px] font-mono text-slate-400 truncate">
-              {displayUrl}
-            </span>
-          )}
 
           {bundling && (
             <span className="inline-flex items-center gap-1 text-[11px] text-[#2589FF] shrink-0">

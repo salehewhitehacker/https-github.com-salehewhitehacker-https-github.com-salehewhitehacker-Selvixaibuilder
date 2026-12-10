@@ -32,6 +32,7 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {
         '@': path.resolve(__dirname, '.'),
+        'decimal.js-light': path.resolve(__dirname, 'node_modules/decimal.js-light/decimal.mjs'),
       },
     },
     optimizeDeps: {
