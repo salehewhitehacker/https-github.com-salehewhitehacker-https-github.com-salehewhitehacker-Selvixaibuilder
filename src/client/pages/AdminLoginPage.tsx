@@ -198,10 +198,13 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
       <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
         <div className="w-full max-w-md rounded-2xl p-[1.5px] bg-gradient-to-br from-[#2589FF]/80 via-slate-300/60 dark:via-slate-600/30 to-[#F97316]/80 shadow-xl">
           <div className="rounded-[15px] bg-white dark:bg-[#0B1222] p-6 sm:p-8 space-y-6">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-orange-600 dark:text-orange-400">
-                <ShieldCheck className="w-4 h-4" />
-                <span>Restricted Administrative Access</span>
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-orange-600 dark:text-orange-400">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Restricted Administrative Access</span>
+                </div>
+                <BrandLogo size={34} className="shrink-0" />
               </div>
               <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
                 {needsBootstrap

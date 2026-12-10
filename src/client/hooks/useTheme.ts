@@ -66,6 +66,11 @@ export function useTheme() {
     }
     root.style.colorScheme = theme;
 
+    const themeColorMeta = document.getElementById('selvix-theme-color');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', theme === 'dark' ? '#050B1A' : '#0B1F4A');
+    }
+
     try {
       localStorage.setItem(THEME_PREF_STORAGE_KEY, themePreference);
       localStorage.setItem(LEGACY_THEME_STORAGE_KEY, theme);

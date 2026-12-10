@@ -30,6 +30,7 @@ import type { AppRoute, UserProfile } from '../../shared/types/models.ts';
 import type { ThemeMode } from '../hooks/useTheme.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { LanguageSelector } from './LanguageSelector.tsx';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 
 export type ProjectListFilter = 'all' | 'recent' | 'starred';
@@ -100,11 +101,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="flex items-center gap-2 min-w-0 focus:outline-none"
           title="Selvix AI Studio Home"
         >
-          <BrandLogo size={26} className="shrink-0" />
+          <BrandLogo size={28} className="shrink-0" />
           {!collapsed && (
-            <span className="font-display font-bold text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-              SELVIX
-            </span>
+            <div className="flex flex-col leading-none min-w-0">
+              <span className="font-display font-bold text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
+                SELVIX
+              </span>
+              <span className="text-[9px] font-semibold tracking-[0.16em] text-[#0B57D0] dark:text-[#60A5FA] whitespace-nowrap">
+                AI STUDIO
+              </span>
+            </div>
           )}
         </button>
 
@@ -354,6 +360,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Bottom Cards & Profile (Matching Reference Layout) */}
       <div className="p-3 space-y-2 shrink-0">
+        <PWAInstallButton variant="sidebar" collapsed={collapsed} />
         {!collapsed && (
           <>
             <button

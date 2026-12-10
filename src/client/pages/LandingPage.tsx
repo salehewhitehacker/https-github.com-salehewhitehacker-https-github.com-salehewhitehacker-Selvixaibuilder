@@ -30,6 +30,7 @@ import type {
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
+import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
 
 interface LandingPageProps {
@@ -403,6 +404,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {/* Zone 3: Primary Action + 3-Line Menu Trigger */}
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="navbar" />
+
             <button
               type="button"
               onClick={() => onOpenAuth('login')}

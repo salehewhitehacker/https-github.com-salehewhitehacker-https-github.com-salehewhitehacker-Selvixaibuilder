@@ -215,9 +215,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
           {/* Top bar inside frame */}
           <div className="relative z-10 px-5 sm:px-6 pt-4 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-semibold tracking-wide text-slate-700 dark:text-slate-300 whitespace-nowrap">
-              SELVIX AI STUDIO
-            </span>
+            <div className="flex items-center gap-2">
+              <BrandLogo size={20} className="shrink-0" />
+              <span className="font-semibold tracking-wide text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                SELVIX AI STUDIO
+              </span>
+            </div>
             <div className="flex items-center gap-3 shrink-0">
               <span className="hidden sm:inline">Describe It. Build It. Launch It.</span>
               {onOpenAppearance && (

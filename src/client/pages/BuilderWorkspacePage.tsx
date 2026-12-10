@@ -50,6 +50,7 @@ import { exportProjectAsZip, exportUniversalWebBundle } from '../services/zipExp
 import { AIChatPanel } from '../features/chat/AIChatPanel.tsx';
 import { CodeEditorPanel } from '../features/editor/CodeEditorPanel.tsx';
 import { LivePreviewPanel } from '../features/preview/LivePreviewPanel.tsx';
+import { BrandLogo } from '../components/BrandLogo.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DeployModal } from '../components/DeployModal.tsx';
 import { RenameModal } from '../components/RenameModal.tsx';
@@ -434,6 +435,16 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             aria-label="Open navigation menu"
           >
             <Menu className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate?.('dashboard')}
+            className="hidden sm:inline-flex items-center justify-center p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors shrink-0 cursor-pointer"
+            title="Selvix AI Studio Home"
+            aria-label="Go to Selvix AI Studio Home"
+          >
+            <BrandLogo size={22} />
           </button>
 
           <h1 className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[160px] sm:max-w-[260px]">

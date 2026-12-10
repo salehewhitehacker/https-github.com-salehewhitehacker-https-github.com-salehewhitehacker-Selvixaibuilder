@@ -58,10 +58,10 @@ async function startServer() {
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', async (_req, res) => {
-    const [dbHealth, aiCfg] = await Promise.all([
-      checkDatabaseHealth(),
-      getEffectiveGeminiRuntimeConfig().catch(() => null),
-    ]);
+    const dbHealth = await checkDatabaseHealth();
+    const aiCfg = dbHealth.connected
+      ? await getEffectiveGeminiRuntimeConfig().catch(() => null)
+      : null;
     const aiConfigured = Boolean(
       aiCfg?.apiKey ||
         process.env.GEMINI_API_KEY?.trim() ||
@@ -160,14 +160,34 @@ async function startServer() {
     const distDir = resolveDistDir();
     const indexHtmlPath = path.join(distDir, 'index.html');
     if (fs.existsSync(indexHtmlPath)) {
+      const baseIndexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+      const resolveRequestOrigin = (req: Request): string => {
+        const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+          .split(',')[0]
+          .trim();
+        const proto = forwardedProto || req.protocol || 'https';
+        const forwardedHost = String(req.headers['x-forwarded-host'] || '')
+          .split(',')[0]
+          .trim();
+        const host = forwardedHost || req.get('host') || '';
+        if (host && !host.startsWith('127.0.0.1') && !host.startsWith('0.0.0.0')) {
+          return `${proto}://${host}`;
+        }
+        return (process.env.APP_URL || 'https://builder.selvixtech.online').replace(/\/+$/, '');
+      };
+
       app.use(
         express.static(distDir, {
+          index: false,
           etag: true,
           lastModified: true,
           maxAge: '7d',
           setHeaders(res, filePath) {
             const normalized = filePath.replace(/\\/g, '/');
-            if (normalized.endsWith('/index.html')) {
+            if (normalized.endsWith('/index.html') || normalized.endsWith('/sw.js')) {
+              res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            } else if (normalized.endsWith('.webmanifest')) {
+              res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
               res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             } else if (normalized.includes('/assets/') && !normalized.includes('/src/assets/')) {
               res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
@@ -177,9 +197,12 @@ async function startServer() {
           },
         })
       );
-      app.get('*', (_req, res) => {
+      app.get('*', (req, res) => {
+        const origin = resolveRequestOrigin(req);
+        const html = baseIndexHtml.replaceAll('https://builder.selvixtech.online', origin);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        res.sendFile(indexHtmlPath);
+        res.send(html);
       });
     } else {
       console.error(

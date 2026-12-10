@@ -256,7 +256,7 @@ export async function checkDatabaseHealth(): Promise<{
     await Promise.race([
       pool.query('SELECT 1'),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Database health check timed out.')), 3500)
+        setTimeout(() => reject(new Error('Database health check timed out.')), 5000)
       ),
     ]);
     return { configured: true, connected: true };
@@ -315,6 +315,7 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
       ].filter(Boolean);
       const schemaPath = candidateSchemaPaths.find((p) => fs.existsSync(p));
       if (!schemaPath) {
+        global._dbSchemaVerified = true;
         return;
       }
       const schemaSql = fs.readFileSync(schemaPath, 'utf8');
@@ -324,10 +325,16 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
         console.log('[PostgreSQL] Applied supabase/schema.sql to database.');
       }
     } catch (err) {
-      console.warn(
-        '[PostgreSQL Schema Check]',
-        err instanceof Error ? err.message : 'Unable to verify database schema.'
-      );
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const msg = err instanceof Error ? err.message : 'Unable to verify database schema.';
+      if (code === '42501' || msg.toLowerCase().includes('permission denied')) {
+        // Non-owner app roles cannot run DDL on schema public; avoid retrying on every request.
+        global._dbSchemaVerified = true;
+      }
+      console.warn('[PostgreSQL Schema Check]', msg);
     } finally {
       global._dbSchemaPromise = undefined;
     }

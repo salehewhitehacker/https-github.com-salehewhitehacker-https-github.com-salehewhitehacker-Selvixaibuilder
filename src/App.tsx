@@ -46,6 +46,8 @@ import {
   syncUserProjectsToServer,
   type VerifiedPublicUserDTO,
 } from './client/services/platformApi.ts';
+import { BrandLogo } from './client/components/BrandLogo.tsx';
+import { OfflineIndicator } from './client/components/PWAInstallButton.tsx';
 import { Sidebar, type ProjectListFilter } from './client/components/Sidebar.tsx';
 import { LandingPage } from './client/pages/LandingPage.tsx';
 import type { AuthProviderId } from './client/pages/AuthPage.tsx';
@@ -972,9 +974,12 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <span className="font-display text-xs font-bold tracking-wider">
-              SELVIX AI STUDIO
-            </span>
+            <div className="flex items-center gap-2">
+              <BrandLogo size={22} className="shrink-0" />
+              <span className="font-display text-xs font-bold tracking-wider">
+                SELVIX AI STUDIO
+              </span>
+            </div>
             <div className="w-8" />
           </div>
         )}
@@ -1181,6 +1186,7 @@ export default function App() {
           />
         )}
       </Suspense>
+      <OfflineIndicator />
     </div>
   );
 }
