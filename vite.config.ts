@@ -100,9 +100,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
-          navigateFallback: 'index.html',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
@@ -125,14 +123,20 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
-      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
+      dedupe: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+      ],
       alias: {
         '@': path.resolve(__dirname, '.'),
         'decimal.js-light': path.resolve(__dirname, 'node_modules/decimal.js-light/decimal.mjs'),
       },
     },
     optimizeDeps: {
-      entries: ['index.html', 'src/main.tsx', 'src/App.tsx', 'src/client/pages/*.tsx'],
+      entries: ['index.html', 'src/main.tsx', 'src/App.tsx', 'src/client/**/*.tsx'],
       include: [
         'react',
         'react-dom',
@@ -148,6 +152,7 @@ export default defineConfig(() => {
         'firebase/app',
         'firebase/auth',
         'use-sync-external-store/shim',
+        'workbox-window',
       ],
     },
     build: {

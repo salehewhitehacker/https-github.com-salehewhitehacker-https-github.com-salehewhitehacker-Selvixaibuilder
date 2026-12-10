@@ -19,6 +19,7 @@ import type {
   DomainConfigDTO,
   GatewayCapabilityConfig,
   IntegrationConfigSummary,
+  LandingMarqueeConfigDTO,
   LegalDocumentsBundleDTO,
   PaymentGatewayId,
   PlanConfigDTO,
@@ -30,6 +31,7 @@ import type {
 } from '../../../shared/types/models.ts';
 import { decryptSecret, maskApiKey } from './cryptoSecurity.ts';
 import { getPublicCustomerStories } from './customerStoriesService.ts';
+import { getPublicLandingMarquee } from './landingMarqueeService.ts';
 import { getPublicLegalDocuments } from './legalDocumentsService.ts';
 import { getPublicSolutionsPages } from './solutionsService.ts';
 import { getEffectiveDomainConfig } from '../deployment/domainManagementService.ts';
@@ -485,6 +487,7 @@ interface PublicCatalogPayload {
   legalDocuments: LegalDocumentsBundleDTO;
   customerStories: CustomerStoryDTO[];
   solutionsPages: SolutionPageDTO[];
+  landingMarquee: LandingMarqueeConfigDTO;
 }
 
 const PUBLIC_CATALOG_CACHE_TTL_MS = 30_000;
@@ -501,11 +504,12 @@ export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalog
 
   await ensurePlatformCatalogSeeded();
   const starterById = new Map(STARTER_TEMPLATES.map((t) => [t.id, t]));
-  const [domains, legalDocs, stories, solutions] = await Promise.all([
+  const [domains, legalDocs, stories, solutions, landingMarquee] = await Promise.all([
     getEffectiveDomainConfig(),
     getPublicLegalDocuments(),
     getPublicCustomerStories(),
     getPublicSolutionsPages(),
+    getPublicLandingMarquee(),
   ]);
   const payload = await withRlsContext(
     ownerUid || 'public',
@@ -583,6 +587,7 @@ export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalog
         legalDocuments: legalDocs,
         customerStories: stories,
         solutionsPages: solutions,
+        landingMarquee,
       };
     }
   );

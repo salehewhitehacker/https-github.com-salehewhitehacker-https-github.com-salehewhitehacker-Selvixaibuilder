@@ -14,6 +14,7 @@ import type {
   DomainHealthCheckDTO,
   GoogleWorkspaceServiceType,
   IntegrationConfigSummary,
+  LandingMarqueeConfigDTO,
   LegalDocumentDTO,
   LegalDocumentId,
   LegalDocumentsBundleDTO,
@@ -37,6 +38,7 @@ export async function fetchPublicCatalog(uid?: string): Promise<{
   legalDocuments?: LegalDocumentsBundleDTO;
   customerStories?: CustomerStoryDTO[];
   solutionsPages?: SolutionPageDTO[];
+  landingMarquee?: LandingMarqueeConfigDTO;
 }> {
   const qs = uid ? `?uid=${encodeURIComponent(uid)}` : '';
   const res = await fetch(`/api/public/catalog${qs}`);
@@ -1037,4 +1039,41 @@ export async function restoreAdminSolutionsApi(token: string): Promise<SolutionP
   if (!res.ok) throw new Error(data.error || 'Failed to restore default solutions pages.');
   return data.pages ?? [];
 }
+
+export async function fetchAdminLandingMarquee(token: string): Promise<LandingMarqueeConfigDTO> {
+  const res = await fetch('/api/admin/marquee', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load scrolling marquee.');
+  return data.marquee;
+}
+
+export async function saveAdminLandingMarqueeApi(
+  token: string,
+  payload: LandingMarqueeConfigDTO
+): Promise<LandingMarqueeConfigDTO> {
+  const res = await fetch('/api/admin/marquee', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save scrolling marquee.');
+  return data.marquee;
+}
+
+export async function restoreAdminLandingMarqueeApi(token: string): Promise<LandingMarqueeConfigDTO> {
+  const res = await fetch('/api/admin/marquee/restore-defaults', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to restore default scrolling marquee.');
+  return data.marquee;
+}
+
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface BrandMarkSvgProps {
   id: string;
@@ -22,6 +22,9 @@ export const BrandMarkSvg: React.FC<BrandMarkSvgProps> = ({
   size = 22,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [logoUrl]);
   const key = normalizeKey(id);
 
   if (logoUrl && logoUrl.trim() && !imgFailed) {

@@ -406,8 +406,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
     ? serverEntitlements.showWatermark
     : !isPaidNoWatermarkTier(userProfile.planTier);
   const hasBuiltWebsite = hasBuiltWebsiteProject(project);
-  const showBuiltPreviewWatermark =
-    showWatermark && hasBuiltWebsite && !(isGenerating && !hasBuiltWebsite);
+  const showBuiltPreviewWatermark = showWatermark && hasBuiltWebsite && !isGenerating;
 
   const canUndo = project.versions.length > 1;
 
@@ -817,6 +816,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               files={project.files}
               autoRefresh={settings.autoRefreshPreview}
               isFullscreen={previewFullscreen}
+              isGenerating={isGenerating}
               showWatermark={showBuiltPreviewWatermark}
               clickToEditActive={clickToEditActive}
               onToggleClickToEdit={() => setClickToEditActive((v) => !v)}

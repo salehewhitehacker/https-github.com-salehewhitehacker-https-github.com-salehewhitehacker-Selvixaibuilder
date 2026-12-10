@@ -89,6 +89,11 @@ import {
   restoreDefaultSolutionsPages,
   saveAdminSolutionPage,
 } from '../services/admin/solutionsService.ts';
+import {
+  getAdminLandingMarquee,
+  restoreDefaultLandingMarquee,
+  saveAdminLandingMarquee,
+} from '../services/admin/landingMarqueeService.ts';
 
 export const adminRouter = Router();
 
@@ -3219,6 +3224,91 @@ adminRouter.post(
     }
   }
 );
+
+/**
+ * GET /api/admin/marquee
+ * Returns scrolling company marquee configuration for Landing Page.
+ */
+adminRouter.get('/marquee', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const marquee = await getAdminLandingMarquee(actor.uid, actor.role);
+    res.json({ marquee });
+  } catch (err) {
+    console.error('[Admin Marquee Fetch Error]', err);
+    res.status(500).json({ error: 'Failed to load scrolling marquee companies.' });
+  }
+});
+
+/**
+ * PUT /api/admin/marquee
+ * Updates heading, company list, uploaded logos, order, and active flags for Landing marquee.
+ */
+adminRouter.put(
+  '/marquee',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const marquee = await saveAdminLandingMarquee({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        payload: body,
+      });
+
+      await recordAuditLog(
+        actor,
+        'LANDING_MARQUEE_UPDATED',
+        'landing_marquee',
+        'landing',
+        { heading: marquee.heading, count: marquee.brands.length },
+        actor.ipAddress
+      );
+
+      invalidatePublicCatalogCache();
+      res.json({ ok: true, marquee });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save scrolling marquee.';
+      res
+        .status(msg.includes('Please ') || msg.includes('must ') || msg.includes('exceeds') ? 400 : 500)
+        .json({ error: msg });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/marquee/restore-defaults
+ */
+adminRouter.post(
+  '/marquee/restore-defaults',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const marquee = await restoreDefaultLandingMarquee({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+      });
+
+      await recordAuditLog(
+        actor,
+        'LANDING_MARQUEE_RESTORED',
+        'landing_marquee',
+        'defaults',
+        { count: marquee.brands.length },
+        actor.ipAddress
+      );
+
+      invalidatePublicCatalogCache();
+      res.json({ ok: true, marquee });
+    } catch (err) {
+      console.error('[Admin Marquee Restore Error]', err);
+      res.status(500).json({ error: 'Failed to restore default scrolling marquee.' });
+    }
+  }
+);
+
 
 
 

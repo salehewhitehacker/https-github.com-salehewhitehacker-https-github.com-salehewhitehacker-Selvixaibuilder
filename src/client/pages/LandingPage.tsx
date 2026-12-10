@@ -19,11 +19,13 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_CUSTOMER_STORIES } from '../../shared/config/storiesDefaults.ts';
+import { DEFAULT_LANDING_MARQUEE } from '../../shared/config/landingMarqueeDefaults.ts';
 import { DEFAULT_SOLUTIONS_PAGES } from '../../shared/config/solutionsDefaults.ts';
 import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
 import type {
   CustomerStoryDTO,
   DomainConfigDTO,
+  LandingMarqueeConfigDTO,
   PlanConfigDTO,
   PlatformTemplateSummary,
   SolutionPageDTO,
@@ -41,6 +43,7 @@ interface LandingPageProps {
   plansCatalog?: PlanConfigDTO[];
   customerStories?: CustomerStoryDTO[];
   solutionsPages?: SolutionPageDTO[];
+  landingMarquee?: LandingMarqueeConfigDTO;
   onOpenAuth: (mode: 'signup' | 'login') => void;
   onStartWithPrompt: (prompt: string, mode: 'build' | 'plan') => void;
   onStartWithTemplate: (template: TemplateDefinition) => void;
@@ -176,6 +179,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   plansCatalog,
   customerStories,
   solutionsPages,
+  landingMarquee,
   onOpenAuth,
   onStartWithPrompt,
   onStartWithTemplate,
@@ -204,6 +208,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     const active = (solutionsPages ?? []).filter((p) => p.isActive);
     return active.length > 0 ? active : DEFAULT_SOLUTIONS_PAGES;
   }, [solutionsPages]);
+
+  const marqueeHeading =
+    landingMarquee?.heading?.trim() || DEFAULT_LANDING_MARQUEE.heading;
+
+  const marqueeLoopBrands = useMemo(() => {
+    const raw = (landingMarquee?.brands ?? []).filter((b) => b.isActive !== false);
+    const active =
+      raw.length > 0
+        ? raw
+        : TRUSTED_SWIPE_COMPANIES.map((b, idx) => ({
+            ...b,
+            logoUrl: '',
+            isActive: true,
+            sortOrder: idx,
+          }));
+    const halfTrack: typeof active = [];
+    while (halfTrack.length < Math.max(active.length, 10)) {
+      halfTrack.push(...active);
+    }
+    return [...halfTrack, ...halfTrack];
+  }, [landingMarquee]);
 
   // Animated placeholder
   const [typedPlaceholder, setTypedPlaceholder] = useState('');
@@ -944,7 +969,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* Top Auto-Swiping Company & Ecosystem Strip (Above the Orbital Showcase) */}
         <div className="border-b border-slate-200/70 dark:border-white/10 bg-white/70 dark:bg-[#070B14]/80 backdrop-blur-md py-6 space-y-4">
           <p className="text-center text-xs font-medium text-slate-500 dark:text-slate-400 px-4">
-            Trusted across leading stacks &amp; payment networks worldwide
+            {marqueeHeading}
           </p>
 
           <div
@@ -956,13 +981,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             }}
           >
             <div className="selvix-marquee-track items-center gap-10 sm:gap-14 px-4">
-              {[...TRUSTED_SWIPE_COMPANIES, ...TRUSTED_SWIPE_COMPANIES].map((brand, idx) => (
+              {marqueeLoopBrands.map((brand, idx) => (
                 <div
                   key={`${brand.id}-${idx}`}
                   data-no-translate="true"
                   className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-colors shrink-0 select-none"
                 >
-                  <BrandMarkSvg id={brand.glyph} name={brand.name} size={18} />
+                  <BrandMarkSvg
+                    key={`${brand.id}-${brand.logoUrl || brand.glyph}`}
+                    id={brand.glyph || brand.id}
+                    name={brand.name}
+                    logoUrl={brand.logoUrl}
+                    size={20}
+                  />
                   <span className="font-display text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
                     {brand.name}
                   </span>

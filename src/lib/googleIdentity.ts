@@ -32,7 +32,8 @@ interface GoogleAccountsNamespace {
 
 function getGoogleNamespace(): GoogleAccountsNamespace | undefined {
   if (typeof window === 'undefined') return undefined;
-  return (window as unknown as { google?: GoogleAccountsNamespace }).google;
+  return (window as unknown as { google?: { accounts?: GoogleAccountsNamespace } }).google
+    ?.accounts;
 }
 
 export function getGoogleOAuthClientId(): string {
@@ -207,12 +208,18 @@ async function loadSdkViaServerMirror(): Promise<void> {
   }
 
   if (!getGoogleNamespace()?.oauth2) {
+    const winGoogle = (window as unknown as Record<string, unknown>).google as
+      | Record<string, unknown>
+      | undefined;
     const gKeys =
-      typeof (window as unknown as Record<string, unknown>).google === 'object' &&
-      (window as unknown as Record<string, unknown>).google !== null
-        ? Object.keys((window as unknown as Record<string, unknown>).google as object).join(',')
+      winGoogle && typeof winGoogle === 'object' ? Object.keys(winGoogle).join(',') : 'none';
+    const accKeys =
+      winGoogle?.accounts && typeof winGoogle.accounts === 'object'
+        ? Object.keys(winGoogle.accounts as object).join(',')
         : 'none';
-    throw new Error(`OAuth2 namespace unavailable after script run (google keys: ${gKeys}).`);
+    throw new Error(
+      `OAuth2 namespace unavailable after script run (google keys: ${gKeys}; accounts keys: ${accKeys}).`
+    );
   }
 }
 

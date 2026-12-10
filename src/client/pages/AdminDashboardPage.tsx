@@ -69,6 +69,8 @@ import type {
   GatewayCapabilityConfig,
   GoogleWorkspaceServiceType,
   IntegrationConfigSummary,
+  LandingMarqueeBrandDTO,
+  LandingMarqueeConfigDTO,
   LegalDocumentDTO,
   LegalDocumentId,
   LegalDocumentsBundleDTO,
@@ -89,6 +91,7 @@ import type {
   WorkspaceIntegrationCatalogItemDTO,
 } from '../../shared/types/models.ts';
 import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
+import { DEFAULT_LANDING_MARQUEE } from '../../shared/config/landingMarqueeDefaults.ts';
 import {
   DEFAULT_LEGAL_DOCUMENTS,
   interpolateLegalDocument,
@@ -122,6 +125,7 @@ import {
   fetchAdminDeployments,
   fetchAdminDomains,
   fetchAdminIntegrations,
+  fetchAdminLandingMarquee,
   fetchAdminLegalDocuments,
   fetchAdminMe,
   fetchAdminOverview,
@@ -137,10 +141,12 @@ import {
   moderateAdminDeployment,
   resetAdminLegalDocument,
   restoreAdminCustomerStoriesApi,
+  restoreAdminLandingMarqueeApi,
   restoreAdminSolutionsApi,
   restoreAdminWorkspaceIntegrationsApi,
   restoreDefaultAdminTemplates,
   saveAdminCustomerStoryApi,
+  saveAdminLandingMarqueeApi,
   saveAdminSolutionPageApi,
   saveAdminWorkspaceIntegrationApi,
   setupTwoFactor,
@@ -176,6 +182,7 @@ type AdminTab =
   | 'referrals'
   | 'templates'
   | 'stories'
+  | 'marquee'
   | 'solutions'
   | 'plans'
   | 'api-vault'
@@ -698,6 +705,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [deletingSolutionSlug, setDeletingSolutionSlug] = useState<string | null>(null);
   const [restoringSolutions, setRestoringSolutions] = useState(false);
 
+  // Landing Scrolling Marquee Logos CMS state
+  const [marqueeForm, setMarqueeForm] = useState<LandingMarqueeConfigDTO>(() => ({
+    heading: DEFAULT_LANDING_MARQUEE.heading,
+    brands: DEFAULT_LANDING_MARQUEE.brands.map((b) => ({ ...b })),
+  }));
+  const [savingMarquee, setSavingMarquee] = useState(false);
+  const [restoringMarquee, setRestoringMarquee] = useState(false);
+
   const notify = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
     if (type === 'ok') {
@@ -731,6 +746,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         storiesData,
         wsIntegrationsData,
         solutionsData,
+        marqueeData,
       ] = await Promise.all([
         fetchAdminOverview(token),
         fetchAdminUsers(token),
@@ -749,6 +765,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         fetchAdminCustomerStories(token).catch(() => [] as CustomerStoryDTO[]),
         fetchAdminWorkspaceIntegrations(token).catch(() => [] as WorkspaceIntegrationCatalogItemDTO[]),
         fetchAdminSolutions(token).catch(() => [] as SolutionPageDTO[]),
+        fetchAdminLandingMarquee(token).catch(() => DEFAULT_LANDING_MARQUEE),
       ]);
 
       setOverview(ov);
@@ -855,6 +872,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           const chosen = match || solutionsData[0];
           setSolutionForm(cloneSolutionDraft(chosen));
           return chosen.slug;
+        });
+      }
+      if (marqueeData && Array.isArray(marqueeData.brands)) {
+        setMarqueeForm({
+          heading: marqueeData.heading || DEFAULT_LANDING_MARQUEE.heading,
+          brands: marqueeData.brands.map((b, i) => ({
+            ...b,
+            sortOrder: typeof b.sortOrder === 'number' ? b.sortOrder : i,
+          })),
+          updatedBy: marqueeData.updatedBy ?? null,
+          updatedAt: marqueeData.updatedAt ?? null,
         });
       }
     } catch (err) {
@@ -1975,6 +2003,108 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const handleMarqueeLogoUpload = async (index: number, file: File) => {
+    try {
+      const dataUrl = await compressBrandLogoImage(file);
+      setMarqueeForm((prev) => ({
+        ...prev,
+        brands: prev.brands.map((item, i) => (i === index ? { ...item, logoUrl: dataUrl } : item)),
+      }));
+      notify('ok', 'Company logo uploaded. Click "Save & Publish Marquee" to apply live.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Logo upload failed.');
+    }
+  };
+
+  const handleAddMarqueeCompany = () => {
+    const newId = `company-${Date.now().toString(36)}`;
+    setMarqueeForm((prev) => ({
+      ...prev,
+      brands: [
+        ...prev.brands,
+        {
+          id: newId,
+          name: 'New Company',
+          glyph: newId,
+          logoUrl: '',
+          isActive: true,
+          sortOrder: prev.brands.length,
+        },
+      ],
+    }));
+  };
+
+  const handleMoveMarqueeCompany = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= marqueeForm.brands.length) return;
+    setMarqueeForm((prev) => {
+      const next = [...prev.brands];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return {
+        ...prev,
+        brands: next.map((b, idx) => ({ ...b, sortOrder: idx })),
+      };
+    });
+  };
+
+  const handleSaveMarquee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedBrands: LandingMarqueeBrandDTO[] = marqueeForm.brands
+      .map((b, idx) => ({
+        ...b,
+        name: b.name.trim(),
+        glyph: (b.glyph || b.id || '').trim(),
+        logoUrl: (b.logoUrl || '').trim(),
+        sortOrder: idx,
+      }))
+      .filter((b) => b.name || b.logoUrl);
+
+    if (cleanedBrands.length === 0) {
+      notify('err', 'Please include at least one company in the scrolling marquee.');
+      return;
+    }
+
+    setSavingMarquee(true);
+    try {
+      const saved = await saveAdminLandingMarqueeApi(token, {
+        heading: marqueeForm.heading.trim() || DEFAULT_LANDING_MARQUEE.heading,
+        brands: cleanedBrands,
+      });
+      setMarqueeForm({
+        heading: saved.heading,
+        brands: saved.brands,
+        updatedBy: saved.updatedBy ?? null,
+        updatedAt: saved.updatedAt ?? null,
+      });
+      onCatalogUpdated();
+      notify('ok', `Scrolling marquee updated live with ${saved.brands.length} companies.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to save scrolling marquee.');
+    } finally {
+      setSavingMarquee(false);
+    }
+  };
+
+  const handleRestoreMarquee = async () => {
+    setRestoringMarquee(true);
+    try {
+      const restored = await restoreAdminLandingMarqueeApi(token);
+      setMarqueeForm({
+        heading: restored.heading,
+        brands: restored.brands,
+        updatedBy: restored.updatedBy ?? null,
+        updatedAt: restored.updatedAt ?? null,
+      });
+      onCatalogUpdated();
+      notify('ok', 'Default scrolling marquee companies restored.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to restore default marquee.');
+    } finally {
+      setRestoringMarquee(false);
+    }
+  };
+
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
@@ -1986,6 +2116,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'referrals', label: 'Referrals & Offers', icon: Gift },
     { id: 'templates', label: 'Templates & Images', icon: LayoutTemplate },
     { id: 'stories', label: 'Proof & Stories', icon: BookOpen },
+    { id: 'marquee', label: 'Marquee Logos', icon: Sparkles },
     { id: 'solutions', label: 'Solutions Pages', icon: Layers },
     { id: 'plans', label: 'Plans & Features', icon: CreditCard },
     { id: 'api-vault', label: 'All APIs & Vault', icon: KeyRound },
@@ -9256,6 +9387,348 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       )}
                     </form>
                   </div>
+                </div>
+              )}
+
+              {/* LANDING MARQUEE LOGOS CMS TAB */}
+              {activeTab === 'marquee' && (
+                <div className="max-w-6xl space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Scrolling Partner Logos (Landing Marquee)
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Add new companies, upload custom PNG/JPG/SVG logos, reorder items, or toggle visibility. Updates appear live on the scrolling strip right below the landing hero.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAddMarqueeCompany}
+                        disabled={!canEditCatalog}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Company</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={restoringMarquee || !canEditCatalog}
+                        onClick={handleRestoreMarquee}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-50"
+                      >
+                        {restoringMarquee ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        )}
+                        <span>Restore Defaults</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live Scrolling Preview Strip */}
+                  <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-4 space-y-3 overflow-hidden">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      <span>Live Scrolling Preview</span>
+                      <span>
+                        {marqueeForm.brands.filter((b) => b.isActive !== false).length} active ·{' '}
+                        {marqueeForm.brands.length} total
+                      </span>
+                    </div>
+                    <p className="text-center text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {marqueeForm.heading || DEFAULT_LANDING_MARQUEE.heading}
+                    </p>
+                    <div
+                      className="selvix-marquee-group relative overflow-hidden py-1"
+                      style={{
+                        maskImage:
+                          'linear-gradient(to right, transparent, black 8%, black 92%, transparent)',
+                        WebkitMaskImage:
+                          'linear-gradient(to right, transparent, black 8%, black 92%, transparent)',
+                      }}
+                    >
+                      <div className="selvix-marquee-track items-center gap-10 px-4">
+                        {(() => {
+                          const visible = marqueeForm.brands.filter((b) => b.isActive !== false);
+                          const base = visible.length > 0 ? visible : marqueeForm.brands;
+                          const half: typeof base = [];
+                          while (half.length < Math.max(base.length, 8) && base.length > 0) {
+                            half.push(...base);
+                          }
+                          return [...half, ...half].map((b, i) => (
+                            <div
+                              key={`${b.id}-${i}`}
+                              className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200 shrink-0"
+                            >
+                              <BrandMarkSvg
+                                key={`${b.id}-${b.logoUrl || b.glyph}`}
+                                id={b.glyph || b.id}
+                                name={b.name}
+                                logoUrl={b.logoUrl}
+                                size={20}
+                              />
+                              <span className="font-display text-sm font-bold whitespace-nowrap">
+                                {b.name || 'Partner'}
+                              </span>
+                            </div>
+                          ));
+                        })()}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Form */}
+                  <form
+                    onSubmit={handleSaveMarquee}
+                    className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 sm:p-6 space-y-5"
+                  >
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Section Heading Text (shown above the scrolling logos)
+                      </label>
+                      <input
+                        type="text"
+                        value={marqueeForm.heading}
+                        disabled={!canEditCatalog}
+                        onChange={(e) =>
+                          setMarqueeForm((p) => ({ ...p, heading: e.target.value }))
+                        }
+                        placeholder="Trusted across leading stacks & payment networks worldwide"
+                        className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                      />
+                    </div>
+
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Companies &amp; Logos ({marqueeForm.brands.length})
+                        </span>
+                        {canEditCatalog && (
+                          <button
+                            type="button"
+                            onClick={handleAddMarqueeCompany}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/15 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Company</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid md:grid-cols-2 gap-3">
+                        {marqueeForm.brands.map((brand, idx) => (
+                          <div
+                            key={brand.id || idx}
+                            className={`rounded-xl border p-3.5 space-y-3 transition-colors ${
+                              brand.isActive !== false
+                                ? 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16]'
+                                : 'border-slate-200/60 dark:border-white/5 bg-slate-100/70 dark:bg-white/[0.02] opacity-75'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-9 h-9 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] flex items-center justify-center shrink-0 overflow-hidden">
+                                  <BrandMarkSvg
+                                    key={`${brand.id}-${brand.logoUrl || brand.glyph}`}
+                                    id={brand.glyph || brand.id}
+                                    name={brand.name}
+                                    logoUrl={brand.logoUrl}
+                                    size={22}
+                                  />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                    #{idx + 1} · {brand.name || 'Partner'}
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                    {brand.logoUrl ? 'Custom uploaded/URL logo' : `Built-in icon: ${brand.glyph || brand.id}`}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                {canEditCatalog && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() => handleMoveMarqueeCompany(idx, -1)}
+                                      className="px-1.5 py-1 rounded border border-slate-200 dark:border-white/15 text-[10px] font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-30 hover:bg-white dark:hover:bg-white/10"
+                                      title="Move earlier"
+                                    >
+                                      ↑
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === marqueeForm.brands.length - 1}
+                                      onClick={() => handleMoveMarqueeCompany(idx, 1)}
+                                      className="px-1.5 py-1 rounded border border-slate-200 dark:border-white/15 text-[10px] font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-30 hover:bg-white dark:hover:bg-white/10"
+                                      title="Move later"
+                                    >
+                                      ↓
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setMarqueeForm((p) => ({
+                                          ...p,
+                                          brands: p.brands.filter((_, i) => i !== idx),
+                                        }))
+                                      }
+                                      className="p-1.5 rounded text-slate-400 hover:text-red-500"
+                                      title="Delete company"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="space-y-1">
+                                <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Company Name
+                                </label>
+                                <input
+                                  type="text"
+                                  value={brand.name}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setMarqueeForm((p) => ({
+                                      ...p,
+                                      brands: p.brands.map((item, i) =>
+                                        i === idx ? { ...item, name: e.target.value } : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="e.g. Vodacom M-Pesa"
+                                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                />
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Fallback Icon Key
+                                </label>
+                                <input
+                                  type="text"
+                                  value={brand.glyph}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setMarqueeForm((p) => ({
+                                      ...p,
+                                      brands: p.brands.map((item, i) =>
+                                        i === idx ? { ...item, glyph: e.target.value } : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="google, stripe, slack..."
+                                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="text"
+                                value={brand.logoUrl}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setMarqueeForm((p) => ({
+                                    ...p,
+                                    brands: p.brands.map((item, i) =>
+                                      i === idx ? { ...item, logoUrl: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                placeholder="Custom logo URL or upload SVG/PNG/WEBP"
+                                className="flex-1 min-w-[160px] px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                              />
+                              {canEditCatalog && (
+                                <div className="flex items-center gap-1.5">
+                                  {brand.logoUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setMarqueeForm((p) => ({
+                                          ...p,
+                                          brands: p.brands.map((item, i) =>
+                                            i === idx ? { ...item, logoUrl: '' } : item
+                                          ),
+                                        }))
+                                      }
+                                      className="px-2 py-1 text-[10px] font-semibold text-red-500 hover:underline"
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-[11px] font-semibold cursor-pointer">
+                                    <Upload className="w-3 h-3" />
+                                    <span>Upload Logo</span>
+                                    <input
+                                      type="file"
+                                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                      className="sr-only"
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (file) handleMarqueeLogoUpload(idx, file);
+                                        e.currentTarget.value = '';
+                                      }}
+                                    />
+                                  </label>
+                                </div>
+                              )}
+                            </div>
+
+                            <label className="inline-flex items-center gap-2 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={brand.isActive !== false}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setMarqueeForm((p) => ({
+                                    ...p,
+                                    brands: p.brands.map((item, i) =>
+                                      i === idx ? { ...item, isActive: e.target.checked } : item
+                                    ),
+                                  }))
+                                }
+                                className="rounded border-slate-300 text-[#0B57D0]"
+                              />
+                              <span>Visible in Landing Page Marquee</span>
+                            </label>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {canEditCatalog && (
+                      <div className="pt-4 border-t border-slate-100 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {marqueeForm.updatedAt
+                            ? `Last saved ${new Date(marqueeForm.updatedAt).toLocaleString()}`
+                            : 'Default seed active'}
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={savingMarquee}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-60 transition-colors"
+                        >
+                          {savingMarquee ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>Save &amp; Publish Marquee</span>
+                        </button>
+                      </div>
+                    )}
+                  </form>
                 </div>
               )}
             </>

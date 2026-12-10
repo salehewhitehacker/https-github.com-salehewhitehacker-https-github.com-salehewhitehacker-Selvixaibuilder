@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { type ComponentType, Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { Menu } from 'lucide-react';
 import { auth } from './lib/firebase.ts';
@@ -11,6 +11,7 @@ import type {
   AppRoute,
   CustomerStoryDTO,
   DomainConfigDTO,
+  LandingMarqueeConfigDTO,
   LegalDocumentId,
   LegalDocumentsBundleDTO,
   PlanConfigDTO,
@@ -22,6 +23,7 @@ import type {
   TemplateDefinition,
 } from './shared/types/models.ts';
 import { getEnvDomainDefaults } from './shared/config/domainConfig.ts';
+import { DEFAULT_LANDING_MARQUEE } from './shared/config/landingMarqueeDefaults.ts';
 import { DEFAULT_LEGAL_DOCUMENTS } from './shared/config/legalDefaults.ts';
 import { DEFAULT_SOLUTIONS_PAGES } from './shared/config/solutionsDefaults.ts';
 import { setClientDomainConfig } from './client/services/domainRuntime.ts';
@@ -52,71 +54,88 @@ import { BrandLogo } from './client/components/BrandLogo.tsx';
 import { OfflineIndicator } from './client/components/PWAInstallButton.tsx';
 import { Sidebar, type ProjectListFilter } from './client/components/Sidebar.tsx';
 import { LandingPage } from './client/pages/LandingPage.tsx';
+import { PlansPage } from './client/pages/PlansPage.tsx';
 import type { AuthProviderId } from './client/pages/AuthPage.tsx';
 
-const AppearanceModal = lazy(() =>
+function lazyWithRetry<T extends ComponentType<any>>(
+  loader: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await loader();
+      } catch (err) {
+        lastError = err;
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError;
+  });
+}
+
+const AppearanceModal = lazyWithRetry(() =>
   import('./client/components/AppearancePanel.tsx').then((m) => ({ default: m.AppearanceModal }))
 );
-const SearchModal = lazy(() =>
+const SearchModal = lazyWithRetry(() =>
   import('./client/components/SearchModal.tsx').then((m) => ({ default: m.SearchModal }))
 );
-const InviteBottomSheet = lazy(() =>
+const InviteBottomSheet = lazyWithRetry(() =>
   import('./client/components/InviteBottomSheet.tsx').then((m) => ({ default: m.InviteBottomSheet }))
 );
-const DashboardPage = lazy(() =>
+const DashboardPage = lazyWithRetry(() =>
   import('./client/pages/DashboardPage.tsx').then((m) => ({ default: m.DashboardPage }))
 );
-const BuilderWorkspacePage = lazy(() =>
+const BuilderWorkspacePage = lazyWithRetry(() =>
   import('./client/pages/BuilderWorkspacePage.tsx').then((m) => ({
     default: m.BuilderWorkspacePage,
   }))
 );
-const ProjectsPage = lazy(() =>
+const ProjectsPage = lazyWithRetry(() =>
   import('./client/pages/ProjectsPage.tsx').then((m) => ({ default: m.ProjectsPage }))
 );
-const AnalyticsPage = lazy(() =>
+const AnalyticsPage = lazyWithRetry(() =>
   import('./client/pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage }))
 );
-const TemplatesPage = lazy(() =>
+const TemplatesPage = lazyWithRetry(() =>
   import('./client/pages/TemplatesPage.tsx').then((m) => ({ default: m.TemplatesPage }))
 );
-const UsagePage = lazy(() =>
+const UsagePage = lazyWithRetry(() =>
   import('./client/pages/UsagePage.tsx').then((m) => ({ default: m.UsagePage }))
 );
-const PlansPage = lazy(() =>
-  import('./client/pages/PlansPage.tsx').then((m) => ({ default: m.PlansPage }))
-);
-const SettingsPage = lazy(() =>
+const SettingsPage = lazyWithRetry(() =>
   import('./client/pages/SettingsPage.tsx').then((m) => ({ default: m.SettingsPage }))
 );
-const HelpSupportPage = lazy(() =>
+const HelpSupportPage = lazyWithRetry(() =>
   import('./client/pages/HelpSupportPage.tsx').then((m) => ({ default: m.HelpSupportPage }))
 );
-const ProfilePage = lazy(() =>
+const ProfilePage = lazyWithRetry(() =>
   import('./client/pages/ProfilePage.tsx').then((m) => ({ default: m.ProfilePage }))
 );
-const DeploymentsPage = lazy(() =>
+const DeploymentsPage = lazyWithRetry(() =>
   import('./client/pages/DeploymentsPage.tsx').then((m) => ({ default: m.DeploymentsPage }))
 );
-const IntegrationsPage = lazy(() =>
+const IntegrationsPage = lazyWithRetry(() =>
   import('./client/pages/IntegrationsPage.tsx').then((m) => ({ default: m.IntegrationsPage }))
 );
-const AdminLoginPage = lazy(() =>
+const AdminLoginPage = lazyWithRetry(() =>
   import('./client/pages/AdminLoginPage.tsx').then((m) => ({ default: m.AdminLoginPage }))
 );
-const AdminDashboardPage = lazy(() =>
+const AdminDashboardPage = lazyWithRetry(() =>
   import('./client/pages/AdminDashboardPage.tsx').then((m) => ({ default: m.AdminDashboardPage }))
 );
-const AuthPage = lazy(() =>
+const AuthPage = lazyWithRetry(() =>
   import('./client/pages/AuthPage.tsx').then((m) => ({ default: m.AuthPage }))
 );
-const LegalPage = lazy(() =>
+const LegalPage = lazyWithRetry(() =>
   import('./client/pages/LegalPage.tsx').then((m) => ({ default: m.LegalPage }))
 );
-const SolutionsPage = lazy(() =>
+const SolutionsPage = lazyWithRetry(() =>
   import('./client/pages/SolutionsPage.tsx').then((m) => ({ default: m.SolutionsPage }))
 );
-const VerifyInvitePage = lazy(() =>
+const VerifyInvitePage = lazyWithRetry(() =>
   import('./client/pages/VerifyInvitePage.tsx').then((m) => ({ default: m.VerifyInvitePage }))
 );
 
@@ -276,6 +295,9 @@ export default function App() {
     DEFAULT_LEGAL_DOCUMENTS
   );
   const [solutionsPages, setSolutionsPages] = useState<SolutionPageDTO[]>(DEFAULT_SOLUTIONS_PAGES);
+  const [landingMarquee, setLandingMarquee] = useState<LandingMarqueeConfigDTO>(
+    DEFAULT_LANDING_MARQUEE
+  );
   const [selectedSolutionSlug, setSelectedSolutionSlug] = useState<string>(
     () => resolveSolutionSlugFromPath() ?? 'for-work'
   );
@@ -327,6 +349,9 @@ export default function App() {
         }
         if (Array.isArray(catalog.solutionsPages) && catalog.solutionsPages.length > 0) {
           setSolutionsPages(catalog.solutionsPages);
+        }
+        if (catalog.landingMarquee && Array.isArray(catalog.landingMarquee.brands)) {
+          setLandingMarquee(catalog.landingMarquee);
         }
       })
       .catch(() => {});
@@ -1004,6 +1029,7 @@ export default function App() {
         plansCatalog={plansCatalog}
         customerStories={customerStories}
         solutionsPages={solutionsPages}
+        landingMarquee={landingMarquee}
         onOpenAuth={(mode) => setPublicAuthScreen(mode)}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}

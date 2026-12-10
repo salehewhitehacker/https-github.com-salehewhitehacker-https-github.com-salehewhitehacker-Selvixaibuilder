@@ -237,10 +237,10 @@ export function buildTamperProofWatermarkHtml(options?: {
     hostEl.style.setProperty('pointer-events', 'auto', 'important');
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', ensureBadge);
-  } else {
+  if (document.readyState === 'complete') {
     ensureBadge();
+  } else {
+    window.addEventListener('load', ensureBadge);
   }
 
   try {

@@ -24,6 +24,7 @@ interface LivePreviewPanelProps {
   files: Record<string, GeneratedFile>;
   autoRefresh: boolean;
   isFullscreen?: boolean;
+  isGenerating?: boolean;
   showWatermark?: boolean;
   clickToEditActive?: boolean;
   onToggleClickToEdit?: () => void;
@@ -39,6 +40,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   files,
   autoRefresh,
   isFullscreen = false,
+  isGenerating = false,
   showWatermark = true,
   clickToEditActive = false,
   onToggleClickToEdit,
@@ -50,6 +52,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   const [bundling, setBundling] = useState(false);
   const [bundleResult, setBundleResult] = useState<PreviewBundleResult | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [iframeRendered, setIframeRendered] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -65,6 +68,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   const runBundle = useCallback(async () => {
     setBundling(true);
     setRuntimeError(null);
+    setIframeRendered(false);
     try {
       const res = await bundleProjectForPreview(fileList);
       setBundleResult(res);
@@ -108,6 +112,9 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
       if (!data) return;
       if (data.type === 'SELVIX_PREVIEW_ERROR' && typeof data.message === 'string') {
         setRuntimeError(data.message);
+        setIframeRendered(false);
+      } else if (data.type === 'SELVIX_PREVIEW_RENDERED') {
+        setIframeRendered(true);
       } else if (data.type === 'SELVIX_ELEMENT_SELECTED' && data.element && onSelectElement) {
         onSelectElement(data.element);
       }
@@ -115,6 +122,12 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
   }, [onSelectElement]);
+
+  useEffect(() => {
+    if (isGenerating || bundling) {
+      setIframeRendered(false);
+    }
+  }, [isGenerating, bundling]);
 
   // Sync Click-to-Edit toggle into sandboxed iframe without full reload
   useEffect(() => {
@@ -149,7 +162,8 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     );
     const safeCode = resolvedCode.replace(/<\/script>/gi, '<\\/script>');
 
-    const faviconTag = showWatermark ? `\n    ${SELVIX_FAVICON_HEAD_TAG}` : '';
+    const faviconTag =
+      showWatermark && !isGenerating ? `\n    ${SELVIX_FAVICON_HEAD_TAG}` : '';
 
     return `<!doctype html>
 <html lang="en">
@@ -249,9 +263,57 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     </script>
     <script src="${origin}/api/preview/vendor.js"></script>
     <script>${safeCode}</script>
+    <script>
+      (function () {
+        var notified = false;
+        function notifyRendered() {
+          if (notified) return;
+          notified = true;
+          try {
+            window.parent.postMessage({ type: 'SELVIX_PREVIEW_RENDERED' }, '*');
+          } catch {}
+        }
+        function hasRenderedContent() {
+          var root = document.getElementById('root');
+          if (root && root.childNodes && root.childNodes.length > 0) {
+            return true;
+          }
+          if (document.body) {
+            for (var i = 0; i < document.body.children.length; i++) {
+              var ch = document.body.children[i];
+              if (ch && ch.id !== 'root' && ch.tagName !== 'SCRIPT') {
+                return true;
+              }
+            }
+          }
+          return false;
+        }
+        function checkAndNotify() {
+          if (hasRenderedContent()) {
+            setTimeout(function () {
+              requestAnimationFrame(notifyRendered);
+            }, 120);
+            return true;
+          }
+          return false;
+        }
+        if (!checkAndNotify()) {
+          try {
+            var rootEl = document.getElementById('root') || document.body || document.documentElement;
+            var obs = new MutationObserver(function () {
+              if (checkAndNotify()) obs.disconnect();
+            });
+            if (rootEl) obs.observe(rootEl, { childList: true, subtree: true });
+          } catch {}
+          window.addEventListener('load', function () {
+            setTimeout(checkAndNotify, 150);
+          });
+        }
+      })();
+    </script>
   </body>
 </html>`;
-  }, [bundleResult, clickToEditActive, projectName, showWatermark]);
+  }, [bundleResult, clickToEditActive, isGenerating, projectName, showWatermark]);
 
   const buildErrors = bundleResult && !bundleResult.success ? bundleResult.errors ?? [] : [];
   const combinedErrorText =
@@ -399,14 +461,19 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
           )}
         </div>
 
-        {/* Tamper-Proof Viral Watermark Badge on Free/Low-tier (< $25 Pro) Previews */}
-        {showWatermark && bundleResult?.success && (
-          <SelvixWatermarkBadge
-            key={`${refreshTick}-${bundleResult.code?.length ?? 0}`}
-            studioUrl={studioUrl || getClientDomainConfig().studioUrl}
-            onRequestUpgrade={onRequestUpgrade}
-          />
-        )}
+        {/* Tamper-Proof Viral Watermark Badge shown only once website build, compile, and render finish cleanly */}
+        {showWatermark &&
+          !isGenerating &&
+          !bundling &&
+          !combinedErrorText &&
+          bundleResult?.success &&
+          iframeRendered && (
+            <SelvixWatermarkBadge
+              key={`${refreshTick}-${bundleResult?.code?.length ?? 0}`}
+              studioUrl={studioUrl || getClientDomainConfig().studioUrl}
+              onRequestUpgrade={onRequestUpgrade}
+            />
+          )}
       </div>
     </div>
   );

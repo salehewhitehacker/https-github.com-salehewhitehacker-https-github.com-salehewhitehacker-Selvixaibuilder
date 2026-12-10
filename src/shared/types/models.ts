@@ -952,3 +952,20 @@ export interface SolutionPageDTO {
   updatedAt?: string | null;
 }
 
+export interface LandingMarqueeBrandDTO {
+  id: string;
+  name: string;
+  glyph: string;
+  logoUrl: string;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface LandingMarqueeConfigDTO {
+  heading: string;
+  brands: LandingMarqueeBrandDTO[];
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+

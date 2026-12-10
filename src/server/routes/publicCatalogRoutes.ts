@@ -8,6 +8,7 @@ import {
 } from '../services/admin/platformCatalogService.ts';
 import { createGeminiClientWithKey } from '../services/ai/geminiClient.ts';
 import { getPublicLegalDocuments } from '../services/admin/legalDocumentsService.ts';
+import { getPublicLandingMarquee } from '../services/admin/landingMarqueeService.ts';
 import { getPublicSolutionsPages } from '../services/admin/solutionsService.ts';
 import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
 
@@ -78,6 +79,17 @@ publicCatalogRouter.get('/solutions', async (_req, res) => {
   } catch (err) {
     console.error('[Public Solutions Error]', err);
     res.status(500).json({ error: 'Failed to load solutions pages.' });
+  }
+});
+
+publicCatalogRouter.get('/marquee', async (_req, res) => {
+  try {
+    const marquee = await getPublicLandingMarquee();
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.json({ marquee });
+  } catch (err) {
+    console.error('[Public Marquee Error]', err);
+    res.status(500).json({ error: 'Failed to load marquee companies.' });
   }
 });
 
