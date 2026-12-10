@@ -15,6 +15,7 @@ import type {
   GatewayCapabilityConfig,
   GeneratedFile,
   ProjectValidationSummary,
+  SolutionPageDTO,
 } from '../shared/types/models.ts';
 
 export const users = pgTable(
@@ -862,6 +863,33 @@ export const projectInvitations = pgTable(
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
   () => []
+);
+
+export const solutionPages = pgTable(
+  'solution_pages',
+  {
+    slug: text('slug').primaryKey(),
+    menuLabel: text('menu_label').notNull(),
+    menuDescription: text('menu_description').notNull().default(''),
+    isActive: boolean('is_active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    payloadJson: jsonb('payload_json').$type<SolutionPageDTO>().notNull(),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('solution_pages_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap'])`,
+    }),
+    pgPolicy('solution_pages_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
 );
 
 export const usersRelations = relations(users, ({ one }) => ({

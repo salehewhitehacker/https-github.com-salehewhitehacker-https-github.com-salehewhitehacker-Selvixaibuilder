@@ -270,6 +270,7 @@ export type AppRoute =
   | 'profile'
   | 'privacy'
   | 'terms'
+  | 'solutions'
   | 'verify-invite'
   | 'admin-login'
   | 'admin';
@@ -882,3 +883,72 @@ export interface ProjectInvitationDTO {
   verifiedAt?: string | null;
   createdAt: string;
 }
+
+export type SolutionMockupVariant =
+  | 'renewal-radar'
+  | 'feedback-hub'
+  | 'design-system'
+  | 'commerce-pos'
+  | 'ops-metrics'
+  | 'portal-records';
+
+export interface SolutionShowcaseCardDTO {
+  id: string;
+  title: string;
+  description: string;
+  imageUrl: string;
+  promptTemplate?: string;
+  mockupVariant?: SolutionMockupVariant;
+}
+
+export interface SolutionTrustedCompanyDTO {
+  id: string;
+  name: string;
+  logoUrl?: string;
+  glyph?: string;
+}
+
+export interface SolutionSecurityItemDTO {
+  id: string;
+  icon: 'lock' | 'shield' | 'database' | 'key';
+  title: string;
+  description: string;
+  imageUrl?: string;
+}
+
+export interface SolutionPageDTO {
+  slug: string;
+  menuLabel: string;
+  menuDescription: string;
+  isActive: boolean;
+  sortOrder: number;
+  heroBadge: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  primaryCtaText: string;
+  secondaryCtaText: string;
+  heroImageUrl: string;
+  heroLeftTopImageUrl?: string;
+  heroLeftBottomImageUrl?: string;
+  heroRightTopImageUrl?: string;
+  heroRightBottomImageUrl?: string;
+  trustedHeading: string;
+  trustedCompanies: SolutionTrustedCompanyDTO[];
+  showcaseCards: SolutionShowcaseCardDTO[];
+  workflowBuildTitle: string;
+  workflowBuildDescription: string;
+  workflowBuildPromptPlaceholder: string;
+  workflowBuildImageUrl: string;
+  workflowRunTitle: string;
+  workflowRunDescription: string;
+  workflowGovernTitle: string;
+  workflowGovernDescription: string;
+  connectorsHeading: string;
+  connectorsCtaText: string;
+  connectorsImageUrl: string;
+  securityHeading: string;
+  securityItems: SolutionSecurityItemDTO[];
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+

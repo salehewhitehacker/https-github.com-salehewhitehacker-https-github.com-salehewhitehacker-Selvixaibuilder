@@ -21,6 +21,7 @@ import {
   Globe,
   Image as ImageIcon,
   KeyRound,
+  Layers,
   LayoutTemplate,
   Loader2,
   LogOut,
@@ -78,6 +79,11 @@ import type {
   PlatformTemplateSummary,
   ReferralRecordDTO,
   ReferralSettingsDTO,
+  SolutionMockupVariant,
+  SolutionPageDTO,
+  SolutionSecurityItemDTO,
+  SolutionShowcaseCardDTO,
+  SolutionTrustedCompanyDTO,
   WatermarkOverride,
   WorkspaceIntegrationAuthType,
   WorkspaceIntegrationCatalogItemDTO,
@@ -87,6 +93,7 @@ import {
   DEFAULT_LEGAL_DOCUMENTS,
   interpolateLegalDocument,
 } from '../../shared/config/legalDefaults.ts';
+import { DEFAULT_SOLUTIONS_PAGES } from '../../shared/config/solutionsDefaults.ts';
 import {
   DEFAULT_GATEWAY_RULES,
   GATEWAY_METADATA,
@@ -103,6 +110,7 @@ import {
   createAdminTemplate,
   createAdminUser,
   deleteAdminCustomerStoryApi,
+  deleteAdminSolutionPageApi,
   deleteAdminTemplate,
   deleteAdminWorkspaceIntegrationApi,
   deleteAllAdminTemplates,
@@ -120,6 +128,7 @@ import {
   fetchAdminPlans,
   fetchAdminProjects,
   fetchAdminReferrals,
+  fetchAdminSolutions,
   fetchAdminTemplates,
   fetchAdminTransactions,
   fetchAdminUsers,
@@ -128,9 +137,11 @@ import {
   moderateAdminDeployment,
   resetAdminLegalDocument,
   restoreAdminCustomerStoriesApi,
+  restoreAdminSolutionsApi,
   restoreAdminWorkspaceIntegrationsApi,
   restoreDefaultAdminTemplates,
   saveAdminCustomerStoryApi,
+  saveAdminSolutionPageApi,
   saveAdminWorkspaceIntegrationApi,
   setupTwoFactor,
   testAdminAIConfig,
@@ -165,6 +176,7 @@ type AdminTab =
   | 'referrals'
   | 'templates'
   | 'stories'
+  | 'solutions'
   | 'plans'
   | 'api-vault'
   | 'ai'
@@ -180,6 +192,7 @@ interface AdminDashboardPageProps {
   onBackToApp: () => void;
   onCatalogUpdated: () => void;
   onPreviewLegal?: (doc: LegalDocumentId) => void;
+  onPreviewSolution?: (slug: string) => void;
 }
 
 const ROLE_LABELS: Record<PlatformRole, string> = {
@@ -299,6 +312,57 @@ function compressBrandLogoImage(file: File): Promise<string> {
   });
 }
 
+function cloneSolutionDraft(page: SolutionPageDTO): SolutionPageDTO {
+  return {
+    ...page,
+    heroImageUrl: page.heroImageUrl || '',
+    heroLeftTopImageUrl: page.heroLeftTopImageUrl || '',
+    heroLeftBottomImageUrl: page.heroLeftBottomImageUrl || '',
+    heroRightTopImageUrl: page.heroRightTopImageUrl || '',
+    heroRightBottomImageUrl: page.heroRightBottomImageUrl || '',
+    workflowBuildImageUrl: page.workflowBuildImageUrl || '',
+    connectorsImageUrl: page.connectorsImageUrl || '',
+    trustedCompanies: (page.trustedCompanies || []).map((c) => ({
+      ...c,
+      logoUrl: c.logoUrl || '',
+      glyph: c.glyph || '',
+    })),
+    showcaseCards: (page.showcaseCards || []).map((card) => ({
+      ...card,
+      imageUrl: card.imageUrl || '',
+      promptTemplate: card.promptTemplate || '',
+      mockupVariant: card.mockupVariant || 'renewal-radar',
+    })),
+    securityItems: (page.securityItems || []).map((sec) => ({
+      ...sec,
+      icon: sec.icon || 'lock',
+      imageUrl: sec.imageUrl || '',
+    })),
+  };
+}
+
+function createEmptySolutionDraft(sortOrder: number): SolutionPageDTO {
+  const base = cloneSolutionDraft(DEFAULT_SOLUTIONS_PAGES[0]);
+  return {
+    ...base,
+    slug: '',
+    menuLabel: '',
+    menuDescription: '',
+    sortOrder,
+    isActive: true,
+    heroBadge: 'Selvix Solutions',
+    heroTitle: '',
+    heroSubtitle: '',
+    heroImageUrl: '',
+    heroLeftTopImageUrl: '',
+    heroLeftBottomImageUrl: '',
+    heroRightTopImageUrl: '',
+    heroRightBottomImageUrl: '',
+    workflowBuildImageUrl: '',
+    connectorsImageUrl: '',
+  };
+}
+
 export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   token,
   initialUser,
@@ -306,6 +370,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   onBackToApp,
   onCatalogUpdated,
   onPreviewLegal,
+  onPreviewSolution,
 }) => {
   const defaultDomains = useMemo(() => getEnvDomainDefaults(), []);
   const [adminUser, setAdminUser] = useState<AdminSessionInfo>(initialUser);
@@ -623,6 +688,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [deletingWsIntId, setDeletingWsIntId] = useState<string | null>(null);
   const [restoringWsInt, setRestoringWsInt] = useState(false);
 
+  // Solutions Pages CMS state
+  const [solutionsList, setSolutionsList] = useState<SolutionPageDTO[]>([]);
+  const [editingSolutionSlug, setEditingSolutionSlug] = useState<string | null>(null);
+  const [solutionForm, setSolutionForm] = useState<SolutionPageDTO>(() =>
+    cloneSolutionDraft(DEFAULT_SOLUTIONS_PAGES[0])
+  );
+  const [savingSolution, setSavingSolution] = useState(false);
+  const [deletingSolutionSlug, setDeletingSolutionSlug] = useState<string | null>(null);
+  const [restoringSolutions, setRestoringSolutions] = useState(false);
+
   const notify = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
     if (type === 'ok') {
@@ -655,6 +730,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         legalBundle,
         storiesData,
         wsIntegrationsData,
+        solutionsData,
       ] = await Promise.all([
         fetchAdminOverview(token),
         fetchAdminUsers(token),
@@ -672,6 +748,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         fetchAdminLegalDocuments(token).catch(() => DEFAULT_LEGAL_DOCUMENTS),
         fetchAdminCustomerStories(token).catch(() => [] as CustomerStoryDTO[]),
         fetchAdminWorkspaceIntegrations(token).catch(() => [] as WorkspaceIntegrationCatalogItemDTO[]),
+        fetchAdminSolutions(token).catch(() => [] as SolutionPageDTO[]),
       ]);
 
       setOverview(ov);
@@ -771,6 +848,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       }
       setStoriesList(storiesData);
       setWorkspaceIntList(wsIntegrationsData);
+      setSolutionsList(solutionsData);
+      if (solutionsData.length > 0) {
+        setEditingSolutionSlug((prev) => {
+          const match = prev ? solutionsData.find((p) => p.slug === prev) : solutionsData[0];
+          const chosen = match || solutionsData[0];
+          setSolutionForm(cloneSolutionDraft(chosen));
+          return chosen.slug;
+        });
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Session expired.';
       if (msg.toLowerCase().includes('unauthorized') || msg.toLowerCase().includes('forbidden')) {
@@ -1754,6 +1840,141 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const resetSolutionEditor = () => {
+    setEditingSolutionSlug(null);
+    setSolutionForm(createEmptySolutionDraft(solutionsList.length));
+  };
+
+  const startEditSolution = (page: SolutionPageDTO) => {
+    setEditingSolutionSlug(page.slug);
+    setSolutionForm(cloneSolutionDraft(page));
+  };
+
+  const handleSolutionImageUpload = async (
+    file: File,
+    onDone: (dataUrl: string) => void,
+    logoMode = false
+  ) => {
+    try {
+      const dataUrl = logoMode
+        ? await compressBrandLogoImage(file)
+        : await compressTemplateImage(file);
+      onDone(dataUrl);
+      notify('ok', 'Solution image uploaded cleanly. Remember to save page changes.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Solution image upload failed.');
+    }
+  };
+
+  const handleSaveSolution = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!solutionForm.menuLabel.trim() || !solutionForm.heroTitle.trim()) {
+      notify('err', 'Menu label and Hero title are required.');
+      return;
+    }
+    setSavingSolution(true);
+    try {
+      const payload: SolutionPageDTO = {
+        ...solutionForm,
+        slug:
+          solutionForm.slug.trim() ||
+          solutionForm.menuLabel
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/^-+|-+$/g, '') ||
+          `solution-${Date.now().toString(36)}`,
+        menuLabel: solutionForm.menuLabel.trim(),
+        menuDescription: solutionForm.menuDescription.trim(),
+        heroBadge: solutionForm.heroBadge.trim(),
+        heroTitle: solutionForm.heroTitle.trim(),
+        heroSubtitle: solutionForm.heroSubtitle.trim(),
+        primaryCtaText: solutionForm.primaryCtaText.trim() || 'Get started',
+        secondaryCtaText: solutionForm.secondaryCtaText.trim() || 'Book a demo',
+        trustedHeading: solutionForm.trustedHeading.trim(),
+        trustedCompanies: solutionForm.trustedCompanies
+          .map((c, idx) => ({
+            id: c.id || `c-${idx + 1}`,
+            name: c.name.trim(),
+            glyph: (c.glyph || '').trim(),
+            logoUrl: (c.logoUrl || '').trim(),
+          }))
+          .filter((c) => c.name || c.logoUrl),
+        showcaseCards: solutionForm.showcaseCards
+          .map((card, idx) => ({
+            id: card.id || `card-${idx + 1}`,
+            title: card.title.trim(),
+            description: card.description.trim(),
+            imageUrl: (card.imageUrl || '').trim(),
+            promptTemplate: (card.promptTemplate || '').trim(),
+            mockupVariant: card.mockupVariant || 'renewal-radar',
+          }))
+          .filter((card) => card.title),
+        securityItems: solutionForm.securityItems
+          .map((sec, idx) => ({
+            id: sec.id || `sec-${idx + 1}`,
+            icon: sec.icon || 'lock',
+            title: sec.title.trim(),
+            description: sec.description.trim(),
+            imageUrl: (sec.imageUrl || '').trim(),
+          }))
+          .filter((sec) => sec.title),
+      };
+      const saved = await saveAdminSolutionPageApi(
+        token,
+        payload,
+        editingSolutionSlug || undefined
+      );
+      const updated = await fetchAdminSolutions(token);
+      setSolutionsList(updated);
+      startEditSolution(saved);
+      onCatalogUpdated();
+      notify('ok', `Solution page "${saved.menuLabel}" saved and published.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to save solution page.');
+    } finally {
+      setSavingSolution(false);
+    }
+  };
+
+  const handleDeleteSolution = async (page: SolutionPageDTO) => {
+    setDeletingSolutionSlug(page.slug);
+    try {
+      await deleteAdminSolutionPageApi(token, page.slug);
+      const updated = await fetchAdminSolutions(token);
+      setSolutionsList(updated);
+      if (editingSolutionSlug === page.slug) {
+        if (updated.length > 0) {
+          startEditSolution(updated[0]);
+        } else {
+          resetSolutionEditor();
+        }
+      }
+      onCatalogUpdated();
+      notify('ok', `Solution page "${page.menuLabel}" deleted.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to delete solution page.');
+    } finally {
+      setDeletingSolutionSlug(null);
+    }
+  };
+
+  const handleRestoreDefaultSolutions = async () => {
+    setRestoringSolutions(true);
+    try {
+      const restored = await restoreAdminSolutionsApi(token);
+      setSolutionsList(restored);
+      if (restored.length > 0) {
+        startEditSolution(restored[0]);
+      }
+      onCatalogUpdated();
+      notify('ok', 'Default Solutions pages restored.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to restore default Solutions pages.');
+    } finally {
+      setRestoringSolutions(false);
+    }
+  };
+
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
@@ -1765,6 +1986,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'referrals', label: 'Referrals & Offers', icon: Gift },
     { id: 'templates', label: 'Templates & Images', icon: LayoutTemplate },
     { id: 'stories', label: 'Proof & Stories', icon: BookOpen },
+    { id: 'solutions', label: 'Solutions Pages', icon: Layers },
     { id: 'plans', label: 'Plans & Features', icon: CreditCard },
     { id: 'api-vault', label: 'All APIs & Vault', icon: KeyRound },
     { id: 'ai', label: 'Multi-Agent AI & Keys', icon: Cpu },
@@ -7680,6 +7902,1355 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               <CheckCircle2 className="w-3.5 h-3.5" />
                             )}
                             <span>{editingWsIntId ? 'Save Connector' : 'Add Connector'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {/* SOLUTIONS PAGES CMS TAB */}
+              {activeTab === 'solutions' && (
+                <div className="max-w-7xl space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Solutions Pages &amp; Visual Showcase CMS
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Manage dedicated pages linked from the Solutions menu (/solutions/slug). Edit copy, upload hero banners, company logos, department showcase screenshots, workflow banners, connectors artwork, and security cards.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {editingSolutionSlug && onPreviewSolution && (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewSolution(editingSolutionSlug)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Preview Live Page</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={resetSolutionEditor}
+                        disabled={!canEditCatalog}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Solution Page</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={restoringSolutions || !canEditCatalog}
+                        onClick={handleRestoreDefaultSolutions}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-50"
+                      >
+                        {restoringSolutions ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        )}
+                        <span>Restore Defaults</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid lg:grid-cols-12 gap-6 items-start">
+                    {/* Left Column: Existing Solution Pages */}
+                    <div className="lg:col-span-4 space-y-2.5">
+                      {solutionsList.map((page) => {
+                        const isSelected = editingSolutionSlug === page.slug;
+                        return (
+                          <div
+                            key={page.slug}
+                            onClick={() => startEditSolution(page)}
+                            className={`cursor-pointer rounded-2xl border p-4 transition-all ${
+                              isSelected
+                                ? 'border-[#0B57D0] bg-[#0B57D0]/5 dark:bg-[#0B57D0]/10 shadow-sm'
+                                : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] hover:border-slate-300 dark:hover:border-white/20'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-display font-bold text-sm text-slate-900 dark:text-white truncate">
+                                    {page.menuLabel}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                      page.isActive
+                                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    {page.isActive ? 'Live' : 'Draft'}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] font-mono text-[#0B57D0] dark:text-[#60A5FA] mt-0.5 truncate">
+                                  /solutions/{page.slug}
+                                </div>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-1">
+                                  {page.menuDescription || page.heroSubtitle}
+                                </p>
+                              </div>
+
+                              {canEditCatalog && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteSolution(page);
+                                  }}
+                                  disabled={deletingSolutionSlug === page.slug}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors shrink-0"
+                                  title="Delete solution page"
+                                >
+                                  {deletingSolutionSlug === page.slug ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-white/10 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                              <span>
+                                {page.showcaseCards.length} showcase · {page.trustedCompanies.length} logos
+                              </span>
+                              {onPreviewSolution && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onPreviewSolution(page.slug);
+                                  }}
+                                  className="inline-flex items-center gap-1 font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline"
+                                >
+                                  <span>Open</span>
+                                  <ArrowUpRight className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {solutionsList.length === 0 && (
+                        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-white/15 p-6 text-center text-xs text-slate-500">
+                          No solution pages found. Click Restore Defaults or Add Solution Page.
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Right Column: Complete Editor Form */}
+                    <form
+                      onSubmit={handleSaveSolution}
+                      className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 sm:p-6 space-y-6"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-white/10">
+                        <div>
+                          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                            {editingSolutionSlug
+                              ? `Editing: ${solutionForm.menuLabel || editingSolutionSlug}`
+                              : 'Create New Solution Page'}
+                          </h2>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Changes go live immediately across the Solutions navbar dropdown, mobile drawer, footer, and /solutions/{solutionForm.slug || 'slug'}.
+                          </p>
+                        </div>
+
+                        {canEditCatalog && (
+                          <button
+                            type="submit"
+                            disabled={savingSolution}
+                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-60 transition-colors"
+                          >
+                            {savingSolution ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{editingSolutionSlug ? 'Save Solution Page' : 'Publish Solution Page'}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* 1. Menu & Routing Metadata */}
+                      <div className="space-y-3">
+                        <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          1. Menu &amp; Route Settings
+                        </div>
+                        <div className="grid sm:grid-cols-3 gap-3">
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Menu Label
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.menuLabel}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({ ...p, menuLabel: e.target.value }))
+                              }
+                              placeholder="Selvix for Work"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              URL Slug (/solutions/...)
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.slug}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'),
+                                }))
+                              }
+                              placeholder="for-work"
+                              className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Sort Order &amp; Visibility
+                            </label>
+                            <div className="flex items-center gap-3">
+                              <input
+                                type="number"
+                                min={0}
+                                max={999}
+                                value={solutionForm.sortOrder}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setSolutionForm((p) => ({
+                                    ...p,
+                                    sortOrder: Number(e.target.value) || 0,
+                                  }))
+                                }
+                                className="w-20 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                              />
+                              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={solutionForm.isActive}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setSolutionForm((p) => ({ ...p, isActive: e.target.checked }))
+                                  }
+                                  className="rounded border-slate-300 text-[#0B57D0]"
+                                />
+                                <span>Live</span>
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Dropdown Subtitle
+                          </label>
+                          <input
+                            type="text"
+                            value={solutionForm.menuDescription}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setSolutionForm((p) => ({ ...p, menuDescription: e.target.value }))
+                            }
+                            placeholder="Build internal tools, customer portals, and business software."
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+
+                      {/* 2. Hero Section & Hero Images */}
+                      <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-white/10">
+                        <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          2. Hero Headline, Buttons &amp; Visuals
+                        </div>
+
+                        <div className="grid sm:grid-cols-3 gap-3">
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Hero Eyebrow Badge
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.heroBadge}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({ ...p, heroBadge: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Primary Button
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.primaryCtaText}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({ ...p, primaryCtaText: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Secondary Button
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.secondaryCtaText}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({ ...p, secondaryCtaText: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Hero Main Title
+                          </label>
+                          <input
+                            type="text"
+                            value={solutionForm.heroTitle}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setSolutionForm((p) => ({ ...p, heroTitle: e.target.value }))
+                            }
+                            placeholder="Build the software that runs your business"
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Hero Subtitle
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={solutionForm.heroSubtitle}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setSolutionForm((p) => ({ ...p, heroSubtitle: e.target.value }))
+                            }
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        {/* Hero Center Image Upload */}
+                        <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-3.5 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Hero Main Showcase Image (leave empty for built-in gradient showcase)
+                            </span>
+                            {canEditCatalog && (
+                              <div className="flex items-center gap-2">
+                                {solutionForm.heroImageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSolutionForm((p) => ({ ...p, heroImageUrl: '' }))
+                                    }
+                                    className="text-[11px] font-semibold text-red-500 hover:underline"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B57D0] text-white text-[11px] font-semibold cursor-pointer hover:bg-blue-600">
+                                  <Upload className="w-3 h-3" />
+                                  <span>Upload Image</span>
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp"
+                                    className="sr-only"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) {
+                                        handleSolutionImageUpload(file, (url) =>
+                                          setSolutionForm((p) => ({ ...p, heroImageUrl: url }))
+                                        );
+                                      }
+                                      e.currentTarget.value = '';
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            )}
+                          </div>
+                          {solutionForm.heroImageUrl && (
+                            <img
+                              src={solutionForm.heroImageUrl}
+                              alt="Hero preview"
+                              className="w-full max-h-44 object-cover rounded-lg border border-slate-200 dark:border-white/10"
+                            />
+                          )}
+                          <input
+                            type="text"
+                            value={solutionForm.heroImageUrl}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setSolutionForm((p) => ({ ...p, heroImageUrl: e.target.value }))
+                            }
+                            placeholder="https://... or upload PNG/JPG/WEBP above"
+                            className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        {/* Optional Flanking Mini Card Images */}
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          {(
+                            [
+                              ['heroLeftTopImageUrl', 'Left Top Card Image (optional)'],
+                              ['heroLeftBottomImageUrl', 'Left Bottom Card Image (optional)'],
+                              ['heroRightTopImageUrl', 'Right Top Card Image (optional)'],
+                              ['heroRightBottomImageUrl', 'Right Bottom Card Image (optional)'],
+                            ] as const
+                          ).map(([fieldKey, label]) => (
+                            <div
+                              key={fieldKey}
+                              className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-3 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                                  {label}
+                                </span>
+                                {canEditCatalog && (
+                                  <div className="flex items-center gap-2">
+                                    {solutionForm[fieldKey] && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setSolutionForm((p) => ({ ...p, [fieldKey]: '' }))
+                                        }
+                                        className="text-[10px] font-semibold text-red-500"
+                                      >
+                                        Clear
+                                      </button>
+                                    )}
+                                    <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-[10px] font-semibold cursor-pointer">
+                                      <Upload className="w-2.5 h-2.5" />
+                                      <span>Upload</span>
+                                      <input
+                                        type="file"
+                                        accept="image/png,image/jpeg,image/webp"
+                                        className="sr-only"
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0];
+                                          if (file) {
+                                            handleSolutionImageUpload(file, (url) =>
+                                              setSolutionForm((p) => ({ ...p, [fieldKey]: url }))
+                                            );
+                                          }
+                                          e.currentTarget.value = '';
+                                        }}
+                                      />
+                                    </label>
+                                  </div>
+                                )}
+                              </div>
+                              {solutionForm[fieldKey] && (
+                                <img
+                                  src={solutionForm[fieldKey]}
+                                  alt={label}
+                                  className="w-full h-20 object-cover rounded-lg border border-slate-200 dark:border-white/10"
+                                />
+                              )}
+                              <input
+                                type="text"
+                                value={solutionForm[fieldKey] || ''}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setSolutionForm((p) => ({ ...p, [fieldKey]: e.target.value }))
+                                }
+                                placeholder="Image URL or upload"
+                                className="w-full px-2.5 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 3. Trusted Companies Logos Grid */}
+                      <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-white/10">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            3. Trusted Companies Logos
+                          </div>
+                          {canEditCatalog && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  trustedCompanies: [
+                                    ...p.trustedCompanies,
+                                    {
+                                      id: `c-${Date.now().toString(36)}`,
+                                      name: 'Partner',
+                                      glyph: 'partner',
+                                      logoUrl: '',
+                                    },
+                                  ],
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/15 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add Company</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Section Heading
+                          </label>
+                          <input
+                            type="text"
+                            value={solutionForm.trustedHeading}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setSolutionForm((p) => ({ ...p, trustedHeading: e.target.value }))
+                            }
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="grid sm:grid-cols-2 gap-2.5">
+                          {solutionForm.trustedCompanies.map((company, idx) => (
+                            <div
+                              key={company.id || idx}
+                              className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-3 space-y-2"
+                            >
+                              <div className="flex items-center gap-2">
+                                {company.logoUrl ? (
+                                  <img
+                                    src={company.logoUrl}
+                                    alt={company.name}
+                                    className="w-7 h-7 object-contain rounded bg-white p-0.5 border border-slate-200"
+                                  />
+                                ) : (
+                                  <BrandMarkSvg
+                                    id={company.glyph || company.id}
+                                    name={company.name}
+                                    size={20}
+                                  />
+                                )}
+                                <input
+                                  type="text"
+                                  value={company.name}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setSolutionForm((p) => ({
+                                      ...p,
+                                      trustedCompanies: p.trustedCompanies.map((item, i) =>
+                                        i === idx ? { ...item, name: e.target.value } : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Company name"
+                                  className="flex-1 px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                />
+                                {canEditCatalog && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSolutionForm((p) => ({
+                                        ...p,
+                                        trustedCompanies: p.trustedCompanies.filter(
+                                          (_, i) => i !== idx
+                                        ),
+                                      }))
+                                    }
+                                    className="p-1 text-slate-400 hover:text-red-500"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={company.logoUrl || ''}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setSolutionForm((p) => ({
+                                      ...p,
+                                      trustedCompanies: p.trustedCompanies.map((item, i) =>
+                                        i === idx ? { ...item, logoUrl: e.target.value } : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Logo URL or upload SVG/PNG"
+                                  className="flex-1 px-2.5 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                />
+                                {canEditCatalog && (
+                                  <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#0B57D0] text-white text-[10px] font-semibold cursor-pointer shrink-0">
+                                    <Upload className="w-2.5 h-2.5" />
+                                    <span>Logo</span>
+                                    <input
+                                      type="file"
+                                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                      className="sr-only"
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (file) {
+                                          handleSolutionImageUpload(
+                                            file,
+                                            (url) =>
+                                              setSolutionForm((p) => ({
+                                                ...p,
+                                                trustedCompanies: p.trustedCompanies.map(
+                                                  (item, i) =>
+                                                    i === idx ? { ...item, logoUrl: url } : item
+                                                ),
+                                              })),
+                                            true
+                                          );
+                                        }
+                                        e.currentTarget.value = '';
+                                      }}
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 4. Department / Use-Case Showcase Cards */}
+                      <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-white/10">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            4. Department &amp; Use-Case Showcase Cards
+                          </div>
+                          {canEditCatalog && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  showcaseCards: [
+                                    ...p.showcaseCards,
+                                    {
+                                      id: `card-${Date.now().toString(36)}`,
+                                      title: 'New Use Case',
+                                      description: 'Describe what teams build in minutes.',
+                                      imageUrl: '',
+                                      mockupVariant: 'renewal-radar',
+                                      promptTemplate: '',
+                                    },
+                                  ],
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/15 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add Showcase Card</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-3">
+                          {solutionForm.showcaseCards.map((card, idx) => (
+                            <div
+                              key={card.id || idx}
+                              className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-4 space-y-3"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-slate-800 dark:text-white">
+                                  Card #{idx + 1}: {card.title || 'Untitled'}
+                                </span>
+                                {canEditCatalog && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSolutionForm((p) => ({
+                                        ...p,
+                                        showcaseCards: p.showcaseCards.filter((_, i) => i !== idx),
+                                      }))
+                                    }
+                                    className="text-[11px] font-semibold text-red-500 hover:underline inline-flex items-center gap-1"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Remove</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="grid sm:grid-cols-2 gap-3">
+                                <div className="space-y-1">
+                                  <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                    Card Title
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={card.title}
+                                    disabled={!canEditCatalog}
+                                    onChange={(e) =>
+                                      setSolutionForm((p) => ({
+                                        ...p,
+                                        showcaseCards: p.showcaseCards.map((c, i) =>
+                                          i === idx ? { ...c, title: e.target.value } : c
+                                        ),
+                                      }))
+                                    }
+                                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                    Built-In Interactive Fallback Layout
+                                  </label>
+                                  <select
+                                    value={card.mockupVariant || 'renewal-radar'}
+                                    disabled={!canEditCatalog}
+                                    onChange={(e) =>
+                                      setSolutionForm((p) => ({
+                                        ...p,
+                                        showcaseCards: p.showcaseCards.map((c, i) =>
+                                          i === idx
+                                            ? {
+                                                ...c,
+                                                mockupVariant: e.target
+                                                  .value as SolutionMockupVariant,
+                                              }
+                                            : c
+                                        ),
+                                      }))
+                                    }
+                                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                  >
+                                    <option value="renewal-radar">Customer Success / Renewal Radar</option>
+                                    <option value="feedback-hub">Product Feedback Hub</option>
+                                    <option value="design-system">Design System Showcase</option>
+                                    <option value="commerce-pos">Commerce &amp; POS Orders</option>
+                                    <option value="ops-metrics">Operations Metrics</option>
+                                    <option value="portal-records">Records Portal</option>
+                                  </select>
+                                </div>
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                  Description
+                                </label>
+                                <input
+                                  type="text"
+                                  value={card.description}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setSolutionForm((p) => ({
+                                      ...p,
+                                      showcaseCards: p.showcaseCards.map((c, i) =>
+                                        i === idx ? { ...c, description: e.target.value } : c
+                                      ),
+                                    }))
+                                  }
+                                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                />
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                  Builder Prompt Template (launches Builder when user clicks card)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={card.promptTemplate || ''}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setSolutionForm((p) => ({
+                                      ...p,
+                                      showcaseCards: p.showcaseCards.map((c, i) =>
+                                        i === idx ? { ...c, promptTemplate: e.target.value } : c
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Build a Customer Success Renewal Radar dashboard..."
+                                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                />
+                              </div>
+
+                              <div className="space-y-2 pt-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                    Custom Card Screenshot / Photo (overrides interactive mockup when set)
+                                  </span>
+                                  {canEditCatalog && (
+                                    <div className="flex items-center gap-2">
+                                      {card.imageUrl && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setSolutionForm((p) => ({
+                                              ...p,
+                                              showcaseCards: p.showcaseCards.map((c, i) =>
+                                                i === idx ? { ...c, imageUrl: '' } : c
+                                              ),
+                                            }))
+                                          }
+                                          className="text-[10px] font-semibold text-red-500"
+                                        >
+                                          Use Mockup Instead
+                                        </button>
+                                      )}
+                                      <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B57D0] text-white text-[10px] font-semibold cursor-pointer">
+                                        <Upload className="w-2.5 h-2.5" />
+                                        <span>Upload Card Image</span>
+                                        <input
+                                          type="file"
+                                          accept="image/png,image/jpeg,image/webp"
+                                          className="sr-only"
+                                          onChange={(e) => {
+                                            const file = e.target.files?.[0];
+                                            if (file) {
+                                              handleSolutionImageUpload(file, (url) =>
+                                                setSolutionForm((p) => ({
+                                                  ...p,
+                                                  showcaseCards: p.showcaseCards.map((c, i) =>
+                                                    i === idx ? { ...c, imageUrl: url } : c
+                                                  ),
+                                                }))
+                                              );
+                                            }
+                                            e.currentTarget.value = '';
+                                          }}
+                                        />
+                                      </label>
+                                    </div>
+                                  )}
+                                </div>
+                                {card.imageUrl && (
+                                  <img
+                                    src={card.imageUrl}
+                                    alt={card.title}
+                                    className="w-full max-h-40 object-cover rounded-lg border border-slate-200 dark:border-white/10"
+                                  />
+                                )}
+                                <input
+                                  type="text"
+                                  value={card.imageUrl}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setSolutionForm((p) => ({
+                                      ...p,
+                                      showcaseCards: p.showcaseCards.map((c, i) =>
+                                        i === idx ? { ...c, imageUrl: e.target.value } : c
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="https://... or upload PNG/JPG/WEBP above"
+                                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 5. Build / Run / Govern Workflow Trio */}
+                      <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-white/10">
+                        <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          5. Build / Run / Govern Workflow Section
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Build Card Title
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.workflowBuildTitle}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  workflowBuildTitle: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Build Prompt Placeholder
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.workflowBuildPromptPlaceholder}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  workflowBuildPromptPlaceholder: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Build Card Description
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={solutionForm.workflowBuildDescription}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setSolutionForm((p) => ({
+                                ...p,
+                                workflowBuildDescription: e.target.value,
+                              }))
+                            }
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Build Card Background Image (optional, replaces gradient)
+                            </span>
+                            {canEditCatalog && (
+                              <div className="flex items-center gap-2">
+                                {solutionForm.workflowBuildImageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSolutionForm((p) => ({ ...p, workflowBuildImageUrl: '' }))
+                                    }
+                                    className="text-[11px] font-semibold text-red-500"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                                <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B57D0] text-white text-[11px] font-semibold cursor-pointer">
+                                  <Upload className="w-3 h-3" />
+                                  <span>Upload</span>
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp"
+                                    className="sr-only"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) {
+                                        handleSolutionImageUpload(file, (url) =>
+                                          setSolutionForm((p) => ({
+                                            ...p,
+                                            workflowBuildImageUrl: url,
+                                          }))
+                                        );
+                                      }
+                                      e.currentTarget.value = '';
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            )}
+                          </div>
+                          {solutionForm.workflowBuildImageUrl && (
+                            <img
+                              src={solutionForm.workflowBuildImageUrl}
+                              alt="Workflow Build"
+                              className="w-full max-h-32 object-cover rounded-lg border border-slate-200 dark:border-white/10"
+                            />
+                          )}
+                          <input
+                            type="text"
+                            value={solutionForm.workflowBuildImageUrl}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setSolutionForm((p) => ({
+                                ...p,
+                                workflowBuildImageUrl: e.target.value,
+                              }))
+                            }
+                            placeholder="https://... or upload image"
+                            className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Run Card Title &amp; Copy
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.workflowRunTitle}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  workflowRunTitle: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white mb-1.5"
+                            />
+                            <textarea
+                              rows={2}
+                              value={solutionForm.workflowRunDescription}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  workflowRunDescription: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Govern Card Title &amp; Copy
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.workflowGovernTitle}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  workflowGovernTitle: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white mb-1.5"
+                            />
+                            <textarea
+                              rows={2}
+                              value={solutionForm.workflowGovernDescription}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  workflowGovernDescription: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 6. Dark MCP Connectors Hub & Security Built In */}
+                      <div className="space-y-4 pt-4 border-t border-slate-100 dark:border-white/10">
+                        <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          6. Connectors Hub &amp; Security Controls
+                        </div>
+
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Connectors Heading
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.connectorsHeading}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  connectorsHeading: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Connectors CTA Button
+                            </label>
+                            <input
+                              type="text"
+                              value={solutionForm.connectorsCtaText}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setSolutionForm((p) => ({
+                                  ...p,
+                                  connectorsCtaText: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Connectors Artwork Image (leave empty for built-in MCP hub grid)
+                            </span>
+                            {canEditCatalog && (
+                              <div className="flex items-center gap-2">
+                                {solutionForm.connectorsImageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSolutionForm((p) => ({ ...p, connectorsImageUrl: '' }))
+                                    }
+                                    className="text-[11px] font-semibold text-red-500"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                                <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B57D0] text-white text-[11px] font-semibold cursor-pointer">
+                                  <Upload className="w-3 h-3" />
+                                  <span>Upload</span>
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp"
+                                    className="sr-only"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) {
+                                        handleSolutionImageUpload(file, (url) =>
+                                          setSolutionForm((p) => ({
+                                            ...p,
+                                            connectorsImageUrl: url,
+                                          }))
+                                        );
+                                      }
+                                      e.currentTarget.value = '';
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            )}
+                          </div>
+                          {solutionForm.connectorsImageUrl && (
+                            <img
+                              src={solutionForm.connectorsImageUrl}
+                              alt="Connectors banner"
+                              className="w-full max-h-36 object-cover rounded-lg border border-slate-200 dark:border-white/10"
+                            />
+                          )}
+                          <input
+                            type="text"
+                            value={solutionForm.connectorsImageUrl}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setSolutionForm((p) => ({
+                                ...p,
+                                connectorsImageUrl: e.target.value,
+                              }))
+                            }
+                            placeholder="https://... or upload image"
+                            className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Security Section Heading
+                          </label>
+                          <input
+                            type="text"
+                            value={solutionForm.securityHeading}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setSolutionForm((p) => ({ ...p, securityHeading: e.target.value }))
+                            }
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Security Cards
+                            </span>
+                            {canEditCatalog && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSolutionForm((p) => ({
+                                    ...p,
+                                    securityItems: [
+                                      ...p.securityItems,
+                                      {
+                                        id: `sec-${Date.now().toString(36)}`,
+                                        icon: 'shield',
+                                        title: 'New control',
+                                        description: 'Describe your workspace security guarantee.',
+                                        imageUrl: '',
+                                      },
+                                    ],
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/15 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Add Security Card</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {solutionForm.securityItems.map((sec, idx) => (
+                            <div
+                              key={sec.id || idx}
+                              className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-3 space-y-2"
+                            >
+                              <div className="grid sm:grid-cols-3 gap-2">
+                                <select
+                                  value={sec.icon}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setSolutionForm((p) => ({
+                                      ...p,
+                                      securityItems: p.securityItems.map((item, i) =>
+                                        i === idx
+                                          ? {
+                                              ...item,
+                                              icon: e.target.value as SolutionSecurityItemDTO['icon'],
+                                            }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                >
+                                  <option value="lock">Lock Icon</option>
+                                  <option value="shield">Shield Icon</option>
+                                  <option value="database">Database Icon</option>
+                                  <option value="key">Key Icon</option>
+                                </select>
+                                <input
+                                  type="text"
+                                  value={sec.title}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setSolutionForm((p) => ({
+                                      ...p,
+                                      securityItems: p.securityItems.map((item, i) =>
+                                        i === idx ? { ...item, title: e.target.value } : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Title"
+                                  className="sm:col-span-2 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                />
+                              </div>
+
+                              <textarea
+                                rows={2}
+                                value={sec.description}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setSolutionForm((p) => ({
+                                    ...p,
+                                    securityItems: p.securityItems.map((item, i) =>
+                                      i === idx ? { ...item, description: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                placeholder="Security guarantee details..."
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                              />
+
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 flex-1">
+                                  <input
+                                    type="text"
+                                    value={sec.imageUrl || ''}
+                                    disabled={!canEditCatalog}
+                                    onChange={(e) =>
+                                      setSolutionForm((p) => ({
+                                        ...p,
+                                        securityItems: p.securityItems.map((item, i) =>
+                                          i === idx ? { ...item, imageUrl: e.target.value } : item
+                                        ),
+                                      }))
+                                    }
+                                    placeholder="Optional custom icon URL"
+                                    className="flex-1 px-2.5 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-900 dark:text-white"
+                                  />
+                                  {canEditCatalog && (
+                                    <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-[10px] font-semibold cursor-pointer">
+                                      <Upload className="w-2.5 h-2.5" />
+                                      <span>Icon</span>
+                                      <input
+                                        type="file"
+                                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                        className="sr-only"
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0];
+                                          if (file) {
+                                            handleSolutionImageUpload(
+                                              file,
+                                              (url) =>
+                                                setSolutionForm((p) => ({
+                                                  ...p,
+                                                  securityItems: p.securityItems.map((item, i) =>
+                                                    i === idx ? { ...item, imageUrl: url } : item
+                                                  ),
+                                                })),
+                                              true
+                                            );
+                                          }
+                                          e.currentTarget.value = '';
+                                        }}
+                                      />
+                                    </label>
+                                  )}
+                                </div>
+                                {canEditCatalog && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSolutionForm((p) => ({
+                                        ...p,
+                                        securityItems: p.securityItems.filter((_, i) => i !== idx),
+                                      }))
+                                    }
+                                    className="p-1 text-slate-400 hover:text-red-500"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {canEditCatalog && (
+                        <div className="pt-4 border-t border-slate-100 dark:border-white/10 flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={savingSolution}
+                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-60 transition-colors"
+                          >
+                            {savingSolution ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {editingSolutionSlug ? 'Save Solution Page' : 'Publish Solution Page'}
+                            </span>
                           </button>
                         </div>
                       )}

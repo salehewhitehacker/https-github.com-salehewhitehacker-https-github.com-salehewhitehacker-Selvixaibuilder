@@ -24,12 +24,14 @@ import type {
   PlanConfigDTO,
   PlatformTemplateSummary,
   PublicPaymentMethodsDTO,
+  SolutionPageDTO,
   WatermarkEntitlementDTO,
   WatermarkOverride,
 } from '../../../shared/types/models.ts';
 import { decryptSecret, maskApiKey } from './cryptoSecurity.ts';
 import { getPublicCustomerStories } from './customerStoriesService.ts';
 import { getPublicLegalDocuments } from './legalDocumentsService.ts';
+import { getPublicSolutionsPages } from './solutionsService.ts';
 import { getEffectiveDomainConfig } from '../deployment/domainManagementService.ts';
 import {
   getAdminHostingSummary,
@@ -482,6 +484,7 @@ interface PublicCatalogPayload {
   domains: DomainConfigDTO;
   legalDocuments: LegalDocumentsBundleDTO;
   customerStories: CustomerStoryDTO[];
+  solutionsPages: SolutionPageDTO[];
 }
 
 const PUBLIC_CATALOG_CACHE_TTL_MS = 30_000;
@@ -498,10 +501,11 @@ export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalog
 
   await ensurePlatformCatalogSeeded();
   const starterById = new Map(STARTER_TEMPLATES.map((t) => [t.id, t]));
-  const [domains, legalDocs, stories] = await Promise.all([
+  const [domains, legalDocs, stories, solutions] = await Promise.all([
     getEffectiveDomainConfig(),
     getPublicLegalDocuments(),
     getPublicCustomerStories(),
+    getPublicSolutionsPages(),
   ]);
   const payload = await withRlsContext(
     ownerUid || 'public',
@@ -578,6 +582,7 @@ export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalog
         domains,
         legalDocuments: legalDocs,
         customerStories: stories,
+        solutionsPages: solutions,
       };
     }
   );

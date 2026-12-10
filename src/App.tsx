@@ -18,10 +18,12 @@ import type {
   PlatformTemplateSummary,
   PromptAttachment,
   ReferralSettingsDTO,
+  SolutionPageDTO,
   TemplateDefinition,
 } from './shared/types/models.ts';
 import { getEnvDomainDefaults } from './shared/config/domainConfig.ts';
 import { DEFAULT_LEGAL_DOCUMENTS } from './shared/config/legalDefaults.ts';
+import { DEFAULT_SOLUTIONS_PAGES } from './shared/config/solutionsDefaults.ts';
 import { setClientDomainConfig } from './client/services/domainRuntime.ts';
 import { useTheme } from './client/hooks/useTheme.ts';
 import { useProjects } from './client/hooks/useProjects.ts';
@@ -111,6 +113,9 @@ const AuthPage = lazy(() =>
 const LegalPage = lazy(() =>
   import('./client/pages/LegalPage.tsx').then((m) => ({ default: m.LegalPage }))
 );
+const SolutionsPage = lazy(() =>
+  import('./client/pages/SolutionsPage.tsx').then((m) => ({ default: m.SolutionsPage }))
+);
 const VerifyInvitePage = lazy(() =>
   import('./client/pages/VerifyInvitePage.tsx').then((m) => ({ default: m.VerifyInvitePage }))
 );
@@ -179,6 +184,14 @@ function resolveInitialShareInviteToken(): string | null {
   return null;
 }
 
+function resolveSolutionSlugFromPath(): string | null {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/solutions') return 'for-work';
+  const match = path.match(/^\/solutions\/([a-z0-9-]+)$/i);
+  return match?.[1]?.toLowerCase() ?? null;
+}
+
 function resolveInitialRoute(): AppRoute {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -190,6 +203,7 @@ function resolveInitialRoute(): AppRoute {
   if (path === '/help') return 'help';
   if (path === '/privacy') return 'privacy';
   if (path === '/terms') return 'terms';
+  if (path === '/solutions' || path.startsWith('/solutions/')) return 'solutions';
   const inviteMatch = path.match(/^\/invite\/([A-Za-z0-9_-]{3,32})$/);
   if (inviteMatch?.[1]) {
     try {
@@ -261,6 +275,10 @@ export default function App() {
   const [legalDocuments, setLegalDocuments] = useState<LegalDocumentsBundleDTO>(
     DEFAULT_LEGAL_DOCUMENTS
   );
+  const [solutionsPages, setSolutionsPages] = useState<SolutionPageDTO[]>(DEFAULT_SOLUTIONS_PAGES);
+  const [selectedSolutionSlug, setSelectedSolutionSlug] = useState<string>(
+    () => resolveSolutionSlugFromPath() ?? 'for-work'
+  );
   const [referralOffer, setReferralOffer] = useState<ReferralSettingsDTO>({
     enabled: true,
     referrerRewardCredits: 100,
@@ -306,6 +324,9 @@ export default function App() {
         }
         if (catalog.legalDocuments) {
           setLegalDocuments(catalog.legalDocuments);
+        }
+        if (Array.isArray(catalog.solutionsPages) && catalog.solutionsPages.length > 0) {
+          setSolutionsPages(catalog.solutionsPages);
         }
       })
       .catch(() => {});
@@ -520,6 +541,10 @@ export default function App() {
         const tok = resolveInitialShareInviteToken();
         if (tok) setPendingShareInviteToken(tok);
       }
+      if (nextRoute === 'solutions') {
+        const slug = resolveSolutionSlugFromPath();
+        if (slug) setSelectedSolutionSlug(slug);
+      }
       setRoute(nextRoute);
     };
     window.addEventListener('popstate', onPopState);
@@ -527,7 +552,7 @@ export default function App() {
   }, []);
 
   const syncUrlForRoute = useCallback(
-    (nextRoute: AppRoute) => {
+    (nextRoute: AppRoute, explicitSolutionSlug?: string) => {
       if (typeof window === 'undefined') return;
       const targetUrl =
         nextRoute === 'admin-login' || nextRoute === 'admin'
@@ -542,13 +567,15 @@ export default function App() {
           ? '/privacy'
           : nextRoute === 'terms'
           ? '/terms'
+          : nextRoute === 'solutions'
+          ? `/solutions/${encodeURIComponent(explicitSolutionSlug || selectedSolutionSlug || 'for-work')}`
           : '/';
       const currentFull = `${window.location.pathname}${window.location.search}`;
       if (currentFull !== targetUrl) {
         window.history.pushState({}, '', targetUrl);
       }
     },
-    [pendingShareInviteToken]
+    [pendingShareInviteToken, selectedSolutionSlug]
   );
 
   // Enforce backend session verification whenever entering hidden Admin route
@@ -608,9 +635,25 @@ export default function App() {
     [publicAuthScreen, route, syncUrlForRoute]
   );
 
+  const openSolutionPage = useCallback(
+    (slug: string, explicitPublicScreen?: 'landing' | 'signup' | 'login') => {
+      const normalized = slug.trim().toLowerCase() || 'for-work';
+      setLegalReturnTarget((prev) => ({
+        route: route === 'solutions' ? prev.route : route,
+        publicScreen: explicitPublicScreen ?? publicAuthScreen,
+      }));
+      setSelectedSolutionSlug(normalized);
+      setRoute('solutions');
+      syncUrlForRoute('solutions', normalized);
+    },
+    [publicAuthScreen, route, syncUrlForRoute]
+  );
+
   const handleCloseLegalPage = useCallback(() => {
     const returnRoute =
-      legalReturnTarget.route === 'privacy' || legalReturnTarget.route === 'terms'
+      legalReturnTarget.route === 'privacy' ||
+      legalReturnTarget.route === 'terms' ||
+      legalReturnTarget.route === 'solutions'
         ? 'dashboard'
         : legalReturnTarget.route;
     if (!isAuthenticated) {
@@ -807,6 +850,49 @@ export default function App() {
           onBackToApp={() => handleNavigate('dashboard')}
           onCatalogUpdated={refreshCatalog}
           onPreviewLegal={(doc) => openLegalPage(doc)}
+          onPreviewSolution={(slug) => openSolutionPage(slug)}
+        />
+      </Suspense>
+    );
+  }
+
+  // Dedicated Solutions Showcase Pages (/solutions/:slug)
+  if (route === 'solutions') {
+    return (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <SolutionsPage
+          slug={selectedSolutionSlug}
+          solutionsPages={solutionsPages}
+          domainConfig={domainConfig}
+          isAuthenticated={isAuthenticated}
+          onSelectSolution={(slug) => openSolutionPage(slug)}
+          onBackHome={handleCloseLegalPage}
+          onOpenAuth={(mode) => {
+            if (isAuthenticated) {
+              setRoute('dashboard');
+              syncUrlForRoute('dashboard');
+            } else {
+              setPublicAuthScreen(mode);
+              setRoute('dashboard');
+              syncUrlForRoute('dashboard');
+            }
+          }}
+          onStartWithPrompt={(prompt, mode) => {
+            if (isAuthenticated) {
+              handleStartFromPrompt(prompt, mode);
+            } else {
+              setPendingPrompt({ prompt, mode });
+              setPendingLandingTemplate(null);
+              setPublicAuthScreen('signup');
+              setRoute('dashboard');
+              syncUrlForRoute('dashboard');
+            }
+          }}
+          onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+          onOpenIntegrations={() => {
+            setRoute('integrations');
+            syncUrlForRoute('integrations');
+          }}
         />
       </Suspense>
     );
@@ -917,8 +1003,10 @@ export default function App() {
         templatesCatalog={templatesCatalog}
         plansCatalog={plansCatalog}
         customerStories={customerStories}
+        solutionsPages={solutionsPages}
         onOpenAuth={(mode) => setPublicAuthScreen(mode)}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+        onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
         onStartWithPrompt={(prompt, mode) => {
           setPendingPrompt({ prompt, mode });
           setPendingLandingTemplate(null);

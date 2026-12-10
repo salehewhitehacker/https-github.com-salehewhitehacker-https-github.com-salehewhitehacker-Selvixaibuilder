@@ -23,6 +23,7 @@ import type {
   PlatformTemplateSummary,
   ReferralRecordDTO,
   ReferralSettingsDTO,
+  SolutionPageDTO,
   WatermarkOverride,
   WorkspaceIntegrationAuthType,
   WorkspaceIntegrationCatalogItemDTO,
@@ -35,11 +36,30 @@ export async function fetchPublicCatalog(uid?: string): Promise<{
   domains?: DomainConfigDTO;
   legalDocuments?: LegalDocumentsBundleDTO;
   customerStories?: CustomerStoryDTO[];
+  solutionsPages?: SolutionPageDTO[];
 }> {
   const qs = uid ? `?uid=${encodeURIComponent(uid)}` : '';
   const res = await fetch(`/api/public/catalog${qs}`);
   if (!res.ok) throw new Error('Failed to load platform catalog.');
   return res.json();
+}
+
+export async function submitPublicDemoRequest(payload: {
+  fullName: string;
+  email: string;
+  company?: string;
+  teamSize?: string;
+  notes?: string;
+  solutionSlug?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch('/api/public/demo-request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to submit demo request.');
+  return data;
 }
 
 export async function fetchPublicLegalDocuments(): Promise<{
@@ -967,3 +987,54 @@ export async function restoreAdminWorkspaceIntegrationsApi(
   if (!res.ok) throw new Error(data.error || 'Failed to restore default integrations.');
   return data.integrations ?? [];
 }
+
+export async function fetchAdminSolutions(token: string): Promise<SolutionPageDTO[]> {
+  const res = await fetch('/api/admin/solutions', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load solutions pages.');
+  return data.pages ?? [];
+}
+
+export async function saveAdminSolutionPageApi(
+  token: string,
+  payload: SolutionPageDTO,
+  targetSlug?: string
+): Promise<SolutionPageDTO> {
+  const url = targetSlug
+    ? `/api/admin/solutions/${encodeURIComponent(targetSlug)}`
+    : '/api/admin/solutions';
+  const method = targetSlug ? 'PUT' : 'POST';
+  const res = await fetch(url, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save solution page.');
+  return data.page;
+}
+
+export async function deleteAdminSolutionPageApi(token: string, slug: string): Promise<void> {
+  const res = await fetch(`/api/admin/solutions/${encodeURIComponent(slug)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete solution page.');
+}
+
+export async function restoreAdminSolutionsApi(token: string): Promise<SolutionPageDTO[]> {
+  const res = await fetch('/api/admin/solutions/restore-defaults', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to restore default solutions pages.');
+  return data.pages ?? [];
+}
+

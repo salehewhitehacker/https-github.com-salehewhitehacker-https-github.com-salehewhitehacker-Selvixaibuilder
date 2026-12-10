@@ -35,7 +35,8 @@ export async function recordAuditLog(
     | 'watermark'
     | 'legal_document'
     | 'customer_story'
-    | 'workspace_integration',
+    | 'workspace_integration'
+    | 'solution_page',
   targetId: string,
   details: Record<string, unknown>,
   ipAddress?: string | null

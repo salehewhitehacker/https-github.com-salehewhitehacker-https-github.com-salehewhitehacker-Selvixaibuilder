@@ -83,6 +83,12 @@ import {
   restoreDefaultWorkspaceIntegrations,
   saveAdminWorkspaceIntegration,
 } from '../services/admin/workspaceIntegrationsService.ts';
+import {
+  deleteAdminSolutionPage,
+  getAdminSolutionsPages,
+  restoreDefaultSolutionsPages,
+  saveAdminSolutionPage,
+} from '../services/admin/solutionsService.ts';
 
 export const adminRouter = Router();
 
@@ -3056,5 +3062,163 @@ adminRouter.post(
     }
   }
 );
+
+/**
+ * GET /api/admin/solutions
+ * Returns all editable Solutions pages & menu items.
+ */
+adminRouter.get('/solutions', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const pages = await getAdminSolutionsPages(actor.uid, actor.role);
+    res.json({ pages });
+  } catch (err) {
+    console.error('[Admin Solutions Fetch Error]', err);
+    res.status(500).json({ error: 'Failed to load solutions pages.' });
+  }
+});
+
+/**
+ * POST /api/admin/solutions
+ * Create a new Solution page & navigation item.
+ */
+adminRouter.post(
+  '/solutions',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const page = await saveAdminSolutionPage({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        payload: body,
+      });
+
+      await recordAuditLog(
+        actor,
+        'SOLUTION_PAGE_CREATED',
+        'solution_page',
+        page.slug,
+        { menuLabel: page.menuLabel, isActive: page.isActive },
+        actor.ipAddress
+      );
+
+      invalidatePublicCatalogCache();
+      res.json({ ok: true, page });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create solution page.';
+      res
+        .status(msg.includes('must ') || msg.includes('exceeds') ? 400 : 500)
+        .json({ error: msg });
+    }
+  }
+);
+
+/**
+ * PUT /api/admin/solutions/:slug
+ * Update an existing Solution page (or rename its slug).
+ */
+adminRouter.put(
+  '/solutions/:slug',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const page = await saveAdminSolutionPage({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        targetSlug: req.params.slug,
+        payload: body,
+      });
+
+      await recordAuditLog(
+        actor,
+        'SOLUTION_PAGE_UPDATED',
+        'solution_page',
+        page.slug,
+        { menuLabel: page.menuLabel, isActive: page.isActive },
+        actor.ipAddress
+      );
+
+      invalidatePublicCatalogCache();
+      res.json({ ok: true, page });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update solution page.';
+      res
+        .status(msg.includes('must ') || msg.includes('exceeds') ? 400 : 500)
+        .json({ error: msg });
+    }
+  }
+);
+
+/**
+ * DELETE /api/admin/solutions/:slug
+ */
+adminRouter.delete(
+  '/solutions/:slug',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const deleted = await deleteAdminSolutionPage({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        slug: req.params.slug,
+      });
+      if (!deleted) {
+        res.status(404).json({ error: 'Solution page not found.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'SOLUTION_PAGE_DELETED',
+        'solution_page',
+        req.params.slug,
+        {},
+        actor.ipAddress
+      );
+
+      invalidatePublicCatalogCache();
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[Admin Solution Delete Error]', err);
+      res.status(500).json({ error: 'Failed to delete solution page.' });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/solutions/restore-defaults
+ */
+adminRouter.post(
+  '/solutions/restore-defaults',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const pages = await restoreDefaultSolutionsPages({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+      });
+      await recordAuditLog(
+        actor,
+        'SOLUTIONS_PAGES_RESTORED',
+        'solution_page',
+        'defaults',
+        { count: pages.length },
+        actor.ipAddress
+      );
+      invalidatePublicCatalogCache();
+      res.json({ ok: true, pages });
+    } catch (err) {
+      console.error('[Admin Solutions Restore Error]', err);
+      res.status(500).json({ error: 'Failed to restore default solutions pages.' });
+    }
+  }
+);
+
 
 

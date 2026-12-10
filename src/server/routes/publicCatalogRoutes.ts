@@ -8,6 +8,7 @@ import {
 } from '../services/admin/platformCatalogService.ts';
 import { createGeminiClientWithKey } from '../services/ai/geminiClient.ts';
 import { getPublicLegalDocuments } from '../services/admin/legalDocumentsService.ts';
+import { getPublicSolutionsPages } from '../services/admin/solutionsService.ts';
 import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
 
 export const publicCatalogRouter = Router();
@@ -67,6 +68,51 @@ publicCatalogRouter.get('/legal', async (_req, res) => {
     console.error('[Public Legal Error]', err);
     res.status(500).json({ error: 'Failed to load legal documents.' });
   }
+});
+
+publicCatalogRouter.get('/solutions', async (_req, res) => {
+  try {
+    const pages = await getPublicSolutionsPages();
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.json({ pages });
+  } catch (err) {
+    console.error('[Public Solutions Error]', err);
+    res.status(500).json({ error: 'Failed to load solutions pages.' });
+  }
+});
+
+publicCatalogRouter.post('/demo-request', translateRateLimiter, async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const fullName = typeof body.fullName === 'string' ? body.fullName.trim().slice(0, 120) : '';
+  const email = typeof body.email === 'string' ? body.email.trim().slice(0, 160) : '';
+  const company = typeof body.company === 'string' ? body.company.trim().slice(0, 140) : '';
+  const teamSize = typeof body.teamSize === 'string' ? body.teamSize.trim().slice(0, 40) : '';
+  const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 1200) : '';
+  const solutionSlug =
+    typeof body.solutionSlug === 'string' ? body.solutionSlug.trim().slice(0, 64) : 'for-work';
+
+  if (fullName.length < 2) {
+    res.status(400).json({ error: 'Please enter your full name.' });
+    return;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: 'Please enter a valid work email address.' });
+    return;
+  }
+
+  console.info('[Demo Request Received]', {
+    fullName,
+    email,
+    company,
+    teamSize,
+    solutionSlug,
+    hasNotes: notes.length > 0,
+  });
+
+  res.status(201).json({
+    ok: true,
+    message: 'Demo request received. Our Selvix solutions team will reach out shortly.',
+  });
 });
 
 publicCatalogRouter.post('/translate', translateRateLimiter, async (req, res) => {

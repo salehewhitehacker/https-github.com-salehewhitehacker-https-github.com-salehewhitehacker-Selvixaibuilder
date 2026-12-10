@@ -19,12 +19,14 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_CUSTOMER_STORIES } from '../../shared/config/storiesDefaults.ts';
+import { DEFAULT_SOLUTIONS_PAGES } from '../../shared/config/solutionsDefaults.ts';
 import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
 import type {
   CustomerStoryDTO,
   DomainConfigDTO,
   PlanConfigDTO,
   PlatformTemplateSummary,
+  SolutionPageDTO,
   TemplateDefinition,
 } from '../../shared/types/models.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
@@ -38,10 +40,12 @@ interface LandingPageProps {
   templatesCatalog?: PlatformTemplateSummary[] | null;
   plansCatalog?: PlanConfigDTO[];
   customerStories?: CustomerStoryDTO[];
+  solutionsPages?: SolutionPageDTO[];
   onOpenAuth: (mode: 'signup' | 'login') => void;
   onStartWithPrompt: (prompt: string, mode: 'build' | 'plan') => void;
   onStartWithTemplate: (template: TemplateDefinition) => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
+  onOpenSolution: (slug: string) => void;
 }
 
 const HERO_TYPING_PROMPTS = [
@@ -171,10 +175,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   templatesCatalog,
   plansCatalog,
   customerStories,
+  solutionsPages,
   onOpenAuth,
   onStartWithPrompt,
   onStartWithTemplate,
   onOpenLegal,
+  onOpenSolution,
 }) => {
   const { t } = useLanguage();
   const [heroPrompt, setHeroPrompt] = useState('');
@@ -185,6 +191,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [heroFocused, setHeroFocused] = useState(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [desktopSolutionsOpen, setDesktopSolutionsOpen] = useState(false);
   const [expandedMenuGroup, setExpandedMenuGroup] = useState<'solutions' | 'resources' | null>(null);
   const [miniCardDark, setMiniCardDark] = useState(true);
   const [expandedStoryId, setExpandedStoryId] = useState<string | null>(null);
@@ -192,6 +199,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
   const [activeStackIdx, setActiveStackIdx] = useState(0);
   const [stackPaused, setStackPaused] = useState(false);
+
+  const activeSolutionItems = useMemo(() => {
+    const active = (solutionsPages ?? []).filter((p) => p.isActive);
+    return active.length > 0 ? active : DEFAULT_SOLUTIONS_PAGES;
+  }, [solutionsPages]);
 
   // Animated placeholder
   const [typedPlaceholder, setTypedPlaceholder] = useState('');
@@ -365,13 +377,54 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {/* Zone 2: Clean Single-Line Nav Links (Desktop) */}
           <nav className="hidden lg:flex items-center gap-7 text-[13px] font-medium text-slate-600 dark:text-slate-300">
-            <button
-              type="button"
-              onClick={() => scrollToSection(solutionsRef)}
-              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Solutions
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setDesktopSolutionsOpen((v) => !v)}
+                className="inline-flex items-center gap-1 hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-expanded={desktopSolutionsOpen}
+              >
+                <span>Solutions</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    desktopSolutionsOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {desktopSolutionsOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setDesktopSolutionsOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="absolute left-0 top-10 z-40 w-80 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] shadow-2xl p-2 space-y-1">
+                    {activeSolutionItems.map((sol) => (
+                      <button
+                        key={sol.slug}
+                        type="button"
+                        onClick={() => {
+                          setDesktopSolutionsOpen(false);
+                          onOpenSolution(sol.slug);
+                        }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                      >
+                        <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center justify-between gap-2">
+                          <span>{sol.menuLabel}</span>
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        </div>
+                        {sol.menuDescription && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+                            {sol.menuDescription}
+                          </p>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => scrollToSection(capabilitiesRef)}
@@ -522,36 +575,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       className="overflow-hidden"
                     >
                       <div className="mt-2.5 pl-3 space-y-2 border-l border-slate-200 dark:border-white/10">
-                        {[
-                          {
-                            label: 'Online Stores & M-Pesa Checkout',
-                            prompt:
-                              'Build an e-commerce store with product catalog, cart, and M-Pesa checkout',
-                          },
-                          {
-                            label: 'SaaS Dashboards & Internal Tools',
-                            prompt:
-                              'Create a SaaS operations dashboard with role-based access and analytics',
-                          },
-                          {
-                            label: 'Corporate & Agency Websites',
-                            prompt: 'Create a modern consulting and corporate services website',
-                          },
-                          {
-                            label: 'School & Clinic Portals',
-                            prompt: 'Build a clinic & student portal with schedules and fee receipts',
-                          },
-                        ].map((item) => (
+                        {activeSolutionItems.map((item) => (
                           <button
-                            key={item.label}
+                            key={item.slug}
                             type="button"
                             onClick={() => {
                               setMenuOpen(false);
-                              onStartWithPrompt(item.prompt, 'build');
+                              onOpenSolution(item.slug);
                             }}
                             className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
                           >
-                            {item.label}
+                            {item.menuLabel}
                           </button>
                         ))}
                       </div>
@@ -2028,26 +2062,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="space-y-3">
               <div className="font-bold text-white">Solutions</div>
               <ul className="space-y-2 text-slate-400">
-                <li>
-                  <button type="button" onClick={() => scrollToSection(solutionsRef)} className="hover:text-white cursor-pointer">
-                    Online Stores
-                  </button>
-                </li>
-                <li>
-                  <button type="button" onClick={() => scrollToSection(solutionsRef)} className="hover:text-white cursor-pointer">
-                    Fintech Portals
-                  </button>
-                </li>
-                <li>
-                  <button type="button" onClick={() => scrollToSection(solutionsRef)} className="hover:text-white cursor-pointer">
-                    Agencies &amp; Teams
-                  </button>
-                </li>
-                <li>
-                  <button type="button" onClick={() => scrollToSection(solutionsRef)} className="hover:text-white cursor-pointer">
-                    Internal Tools
-                  </button>
-                </li>
+                {activeSolutionItems.map((item) => (
+                  <li key={item.slug}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenSolution(item.slug)}
+                      className="hover:text-white text-left cursor-pointer"
+                    >
+                      {item.menuLabel}
+                    </button>
+                  </li>
+                ))}
               </ul>
             </div>
 

@@ -412,6 +412,18 @@ CREATE TABLE IF NOT EXISTS workspace_integrations_catalog (
   updated_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
+-- 22B. Solutions Pages CMS
+CREATE TABLE IF NOT EXISTS solution_pages (
+  slug TEXT PRIMARY KEY,
+  menu_label TEXT NOT NULL,
+  menu_description TEXT NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  payload_json JSONB NOT NULL,
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
 -- 23. User Integration Connections
 CREATE TABLE IF NOT EXISTS user_integration_connections (
   id TEXT PRIMARY KEY,
@@ -537,6 +549,7 @@ ALTER TABLE user_integration_connections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_auth_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE password_reset_otps ENABLE ROW LEVEL SECURITY;
 ALTER TABLE project_invitations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE solution_pages ENABLE ROW LEVEL SECURITY;
 
 -- ============================================================================
 -- Row Level Security Policies
@@ -872,3 +885,15 @@ CREATE POLICY project_invitations_write_policy ON project_invitations
   FOR ALL TO public
   USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)))
   WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+-- solution_pages
+DROP POLICY IF EXISTS solution_pages_select_policy ON solution_pages;
+CREATE POLICY solution_pages_select_policy ON solution_pages
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth','owner_bootstrap']));
+
+DROP POLICY IF EXISTS solution_pages_write_policy ON solution_pages;
+CREATE POLICY solution_pages_write_policy ON solution_pages
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
