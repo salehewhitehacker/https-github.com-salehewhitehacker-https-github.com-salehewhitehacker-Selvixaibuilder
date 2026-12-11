@@ -36,24 +36,53 @@ function getGoogleNamespace(): GoogleAccountsNamespace | undefined {
     ?.accounts;
 }
 
-export function getGoogleOAuthClientId(): string {
-  const envClientId = import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID?.trim();
-  if (envClientId) return envClientId;
-  const cfg = defaultFirebaseConfig as { oAuthClientId?: string };
-  return typeof cfg.oAuthClientId === 'string' ? cfg.oAuthClientId.trim() : '';
+export function normalizeGoogleOAuthClientId(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const cleaned = raw
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .trim();
+  if (!cleaned || /\s/.test(cleaned) || cleaned.includes('/')) {
+    return '';
+  }
+  return cleaned;
 }
 
-export function shouldUseGoogleIdentityPopup(): boolean {
-  const envGoogleId = import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID?.trim();
-  if (envGoogleId) return true;
-  const envFirebaseKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
-  if (envFirebaseKey) return false;
-  if (!getGoogleOAuthClientId()) return false;
+export function getGoogleOAuthClientId(): string {
+  const envClientId = normalizeGoogleOAuthClientId(import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID);
+  const cfg = defaultFirebaseConfig as { oAuthClientId?: string };
+  const cfgClientId = normalizeGoogleOAuthClientId(cfg.oAuthClientId);
 
   if (typeof window !== 'undefined') {
     const host = window.location.hostname.toLowerCase();
-    return host.endsWith('.run.app') || host === 'localhost' || host === '127.0.0.1';
+    const isAiStudioOrLocal =
+      host.endsWith('.run.app') || host === 'localhost' || host === '127.0.0.1';
+    if (isAiStudioOrLocal) {
+      return cfgClientId || envClientId;
+    }
   }
+
+  return envClientId || cfgClientId;
+}
+
+export function shouldUseGoogleIdentityPopup(): boolean {
+  const clientId = getGoogleOAuthClientId();
+  if (!clientId) return false;
+
+  const envGoogleId = normalizeGoogleOAuthClientId(import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID);
+  if (envGoogleId) return true;
+
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (host.endsWith('.run.app') || host === 'localhost' || host === '127.0.0.1') {
+      return true;
+    }
+  }
+
+  const envFirebaseKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
+  if (envFirebaseKey) return false;
 
   return true;
 }

@@ -72,11 +72,20 @@ function mapFirebaseAuthError(err: unknown, providerLabel?: string): string {
   return formatFirebaseAuthError(err, providerLabel);
 }
 
-function isAllowedPopupOrigin(origin: string): boolean {
+function isAllowedPopupOrigin(origin: string, studioDomain?: string): boolean {
   if (typeof window !== 'undefined' && origin === window.location.origin) return true;
   try {
     const parsed = new URL(origin);
     const host = parsed.hostname.toLowerCase();
+    const cleanStudio = (studioDomain || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .replace(/:\d+$/, '');
+    if (cleanStudio && (host === cleanStudio || host.endsWith(`.${cleanStudio}`))) {
+      return true;
+    }
     return (
       host.endsWith('.run.app') ||
       host === 'selvixtech.online' ||
@@ -130,7 +139,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
-      if (!isAllowedPopupOrigin(event.origin)) return;
+      if (!isAllowedPopupOrigin(event.origin, studioDomain)) return;
       const data = event.data as
         | {
             type?: string;
@@ -156,7 +165,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, []);
+  }, [studioDomain]);
 
   useEffect(() => {
     if (busyProvider !== 'github') return;

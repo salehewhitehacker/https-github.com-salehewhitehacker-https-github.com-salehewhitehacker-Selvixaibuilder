@@ -5252,7 +5252,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
                       <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
                         <div className="flex items-center justify-between text-xs font-bold">
-                          <span>GitHub OAuth Secret</span>
+                          <span>GitHub OAuth (ClientID:Secret)</span>
                           <span className="text-[10px] font-mono text-slate-400">GITHUB_OAUTH_SECRET</span>
                         </div>
                         <input
@@ -5265,10 +5265,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           placeholder={
                             integrations?.hasGithubOauth
                               ? `Saved: ${integrations.maskedGithubOauth}`
-                              : 'Paste GitHub OAuth Secret'
+                              : 'CLIENT_ID:CLIENT_SECRET or Secret'
                           }
                           className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                         />
+                        <p className="text-[10px] text-slate-400 font-mono break-all">
+                          Callback: https://{domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/auth/github/callback
+                        </p>
                         {isSuperAdmin && integrations?.keySources?.github === 'database' && (
                           <button
                             type="button"
@@ -5282,8 +5285,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                       <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
                         <div className="flex items-center justify-between text-xs font-bold">
-                          <span>Supabase OAuth Secret</span>
-                          <span className="text-[10px] font-mono text-slate-400">SUPABASE_OAUTH_SECRET</span>
+                          <span>Supabase Auth URL / Secret</span>
+                          <span className="text-[10px] font-mono text-slate-400">SUPABASE_URL</span>
                         </div>
                         <input
                           type="password"
@@ -5295,10 +5298,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           placeholder={
                             integrations?.hasSupabaseOauth
                               ? `Saved: ${integrations.maskedSupabaseOauth}`
-                              : 'Paste Supabase OAuth Secret'
+                              : 'https://xxxx.supabase.co/auth/v1/callback'
                           }
                           className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                         />
+                        <p className="text-[10px] text-slate-400 font-mono break-all">
+                          Redirect: https://{domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/auth/github/supabase-callback
+                        </p>
                         {isSuperAdmin && integrations?.keySources?.supabase === 'database' && (
                           <button
                             type="button"
@@ -6105,7 +6111,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
 
                         <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="block text-xs font-bold">GitHub OAuth Secret</label>
+                          <label className="block text-xs font-bold">GitHub OAuth (ClientID:Secret)</label>
                           <input
                             type="password"
                             value={intForm.githubOauthSecret}
@@ -6115,14 +6121,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             placeholder={
                               integrations?.hasGithubOauth
                                 ? `Saved: ${integrations.maskedGithubOauth}`
-                                : 'Paste GitHub OAuth Secret'
+                                : 'CLIENT_ID:CLIENT_SECRET or Secret'
                             }
                             className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                           />
                         </div>
 
                         <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="block text-xs font-bold">Supabase OAuth Secret</label>
+                          <label className="block text-xs font-bold">Supabase Auth URL / Secret</label>
                           <input
                             type="password"
                             value={intForm.supabaseOauthSecret}
@@ -6132,7 +6138,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             placeholder={
                               integrations?.hasSupabaseOauth
                                 ? `Saved: ${integrations.maskedSupabaseOauth}`
-                                : 'Paste Supabase Secret'
+                                : 'https://xxxx.supabase.co/auth/v1/callback'
                             }
                             className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                           />

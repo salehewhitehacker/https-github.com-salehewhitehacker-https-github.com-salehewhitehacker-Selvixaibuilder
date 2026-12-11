@@ -39,6 +39,7 @@ import {
   syncUserWithDefaultRole,
 } from '../middleware/adminAuth.ts';
 import { recordAuditLog } from '../services/admin/auditService.ts';
+import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
 import {
   getWatermarkEntitlements,
   syncUserProjectsMetadata,
@@ -218,100 +219,291 @@ function setPublicSessionCookie(req: Request, res: Response, token: string): voi
   });
 }
 
-function isAllowedOriginUrl(rawOrigin: string): boolean {
+function isLocalHostName(host: string): boolean {
+  const clean = host.trim().toLowerCase();
+  return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
+}
+
+function getRequestPublicOrigin(req: Request): string | null {
+  const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.get('host') || '')
+    .split(',')[0]
+    .trim();
+  if (!hostHeader) return null;
+  try {
+    const scheme = protoHeader === 'http' || protoHeader === 'https' ? protoHeader : 'https';
+    const parsed = new URL(`${scheme}://${hostHeader}`);
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+async function isAllowedOriginUrl(rawOrigin: string, req?: Request): Promise<boolean> {
   try {
     const parsed = new URL(rawOrigin);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
     const host = parsed.hostname.toLowerCase();
-    return (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
+    if (parsed.protocol === 'http:' && !isLocalHostName(host)) return false;
+
+    if (
+      isLocalHostName(host) ||
       host.endsWith('.run.app') ||
       host === 'selvixtech.online' ||
       host.endsWith('.selvixtech.online')
-    );
+    ) {
+      return true;
+    }
+
+    const reqOrigin = req ? getRequestPublicOrigin(req) : null;
+    if (reqOrigin) {
+      const reqHost = new URL(reqOrigin).hostname.toLowerCase();
+      if (reqHost === host) return true;
+    }
+
+    const envAppUrl = process.env.APP_URL?.trim();
+    if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
+      try {
+        const appHost = new URL(envAppUrl).hostname.toLowerCase();
+        if (appHost === host) return true;
+      } catch {
+        // Ignore invalid APP_URL
+      }
+    }
+
+    const domainCfg = await getEffectiveDomainConfig().catch(() => null);
+    if (domainCfg) {
+      const studio = domainCfg.studioDomain.toLowerCase();
+      const publish = domainCfg.publishDomain.toLowerCase();
+      if (
+        host === studio ||
+        host === publish ||
+        host.endsWith(`.${publish}`) ||
+        host.endsWith(`.${studio}`)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
   } catch {
     return false;
   }
 }
 
-function resolveGitHubCallbackUri(req: Request): { origin: string; redirectUri: string } {
+async function resolveGitHubCallbackUri(
+  req: Request
+): Promise<{ origin: string; redirectUri: string; supabaseRedirectUri: string }> {
+  let resolvedOrigin = '';
+
+  // 1. Prefer explicit browser origin sent by client when valid & non-local (or local dev)
+  const queryOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
+  if (queryOrigin && (await isAllowedOriginUrl(queryOrigin, req))) {
+    const parsedQuery = new URL(queryOrigin);
+    if (!isLocalHostName(parsedQuery.hostname)) {
+      resolvedOrigin = parsedQuery.origin;
+    }
+  }
+
+  // 2. Next prefer actual public request host headers (x-forwarded-host / Host)
+  if (!resolvedOrigin) {
+    const reqOrigin = getRequestPublicOrigin(req);
+    if (reqOrigin) {
+      const parsedReq = new URL(reqOrigin);
+      if (!isLocalHostName(parsedReq.hostname)) {
+        resolvedOrigin = parsedReq.origin;
+      }
+    }
+  }
+
+  // 3. Next prefer configured public APP_URL (non-local)
+  if (!resolvedOrigin) {
+    const envAppUrl = process.env.APP_URL?.trim();
+    if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
+      try {
+        const parsedApp = new URL(envAppUrl);
+        if (!isLocalHostName(parsedApp.hostname)) {
+          resolvedOrigin = parsedApp.origin;
+        }
+      } catch {
+        // Ignore invalid APP_URL
+      }
+    }
+  }
+
+  // 4. Next prefer Admin-configured Studio Domain (never falling back to localhost if a domain is configured)
+  if (!resolvedOrigin) {
+    const domainCfg = await getEffectiveDomainConfig().catch(() => null);
+    if (domainCfg?.studioUrl && !isLocalHostName(domainCfg.studioDomain)) {
+      resolvedOrigin = domainCfg.studioUrl;
+    }
+  }
+
+  // 5. Localhost fallback ONLY when truly running locally with no public domain
+  if (!resolvedOrigin) {
+    const reqOrigin = getRequestPublicOrigin(req);
+    resolvedOrigin = reqOrigin || 'http://localhost:3000';
+  }
+
+  // Optional explicit override (only when non-localhost and not Firebase handler)
   const explicitCallback = process.env.GITHUB_REDIRECT_URI?.trim();
   if (explicitCallback && !explicitCallback.includes('/__/auth/handler')) {
     try {
-      const parsed = new URL(explicitCallback);
-      return {
-        origin: parsed.origin,
-        redirectUri: explicitCallback,
-      };
+      const parsedExplicit = new URL(explicitCallback);
+      if (
+        !isLocalHostName(parsedExplicit.hostname) &&
+        parsedExplicit.origin === resolvedOrigin
+      ) {
+        return {
+          origin: resolvedOrigin,
+          redirectUri: explicitCallback,
+          supabaseRedirectUri: `${resolvedOrigin}/api/auth/github/supabase-callback`,
+        };
+      }
     } catch {
-      // ignore invalid override
+      // Ignore invalid override
     }
   }
 
-  const envAppUrl = process.env.APP_URL?.trim();
-  if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
-    try {
-      const parsed = new URL(envAppUrl);
-      const normalizedOrigin = parsed.origin;
-      return {
-        origin: normalizedOrigin,
-        redirectUri: `${normalizedOrigin}/api/auth/github/callback`,
-      };
-    } catch {
-      // ignore invalid APP_URL
-    }
-  }
-
-  const queryOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
-  if (queryOrigin && isAllowedOriginUrl(queryOrigin)) {
-    const normalized = new URL(queryOrigin).origin;
-    return {
-      origin: normalized,
-      redirectUri: `${normalized}/api/auth/github/callback`,
-    };
-  }
-
-  const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
-    .split(',')[0]
-    .trim();
-  const hostHeader = String(req.headers['x-forwarded-host'] || req.get('host') || '')
-    .split(',')[0]
-    .trim();
-  const origin = hostHeader ? `${protoHeader}://${hostHeader}` : 'http://localhost:3000';
   return {
-    origin,
-    redirectUri: `${origin}/api/auth/github/callback`,
+    origin: resolvedOrigin,
+    redirectUri: `${resolvedOrigin}/api/auth/github/callback`,
+    supabaseRedirectUri: `${resolvedOrigin}/api/auth/github/supabase-callback`,
   };
 }
 
-async function resolveGitHubOAuthCredentials(): Promise<{
+function isLikelyValidGitHubClientId(raw: string): boolean {
+  const cleaned = raw.trim();
+  if (!cleaned) return false;
+  // Reject domain names (e.g. "builder.selvixtech.online") or URLs mistakenly entered as Client ID
+  if (cleaned.includes('.') || cleaned.includes('/') || cleaned.includes(':')) return false;
+  return /^[A-Za-z0-9_-]{12,64}$/.test(cleaned);
+}
+
+function normalizeSupabaseProjectUrl(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  let trimmed = raw.trim().replace(/^['"]+|['"]+$/g, '');
+  if (!trimmed) return '';
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { url?: unknown; supabaseUrl?: unknown };
+      const inner =
+        typeof parsed.url === 'string'
+          ? parsed.url
+          : typeof parsed.supabaseUrl === 'string'
+          ? parsed.supabaseUrl
+          : '';
+      trimmed = inner.trim();
+    } catch {
+      return '';
+    }
+  }
+  if (!/^https:\/\//i.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname.endsWith('.supabase.co') && !parsed.hostname.includes('.')) {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+const DEFAULT_SUPABASE_AUTH_URL = 'https://rkfvhumbxrxblpthnshc.supabase.co';
+
+async function resolveGitHubAuthConfig(): Promise<{
+  mode: 'direct_github' | 'supabase_oauth';
   clientId: string;
   clientSecret: string;
+  supabaseUrl: string;
+  supabaseAnonKey: string;
 }> {
-  const envClientId = process.env.GITHUB_CLIENT_ID?.trim() || '';
+  const rawEnvClientId = process.env.GITHUB_CLIENT_ID?.trim() || '';
+  const envClientId = isLikelyValidGitHubClientId(rawEnvClientId) ? rawEnvClientId : '';
   const envSecret = process.env.GITHUB_OAUTH_SECRET?.trim() || '';
 
-  if (envClientId && envSecret) {
-    return { clientId: envClientId, clientSecret: envSecret };
-  }
-
-  const dbSecret = await withRlsContext('system', 'system_auth', async (tx) => {
+  const dbSecrets = await withRlsContext('system', 'system_auth', async (tx) => {
     const rows = await tx
       .select()
       .from(platformIntegrations)
       .where(eq(platformIntegrations.id, 'default'));
-    return rows[0]?.githubOauthEncrypted ? decryptSecret(rows[0].githubOauthEncrypted) ?? '' : '';
-  }).catch(() => '');
+    const row = rows[0];
+    return {
+      githubRaw: row?.githubOauthEncrypted ? decryptSecret(row.githubOauthEncrypted) ?? '' : '',
+      supabaseRaw: row?.supabaseOauthEncrypted ? decryptSecret(row.supabaseOauthEncrypted) ?? '' : '',
+    };
+  }).catch(() => ({ githubRaw: '', supabaseRaw: '' }));
+
+  let dbGithubClientId = '';
+  let dbGithubSecret = dbSecrets.githubRaw.trim();
+  if (dbGithubSecret.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(dbGithubSecret) as { clientId?: unknown; clientSecret?: unknown };
+      if (typeof parsed.clientId === 'string' && isLikelyValidGitHubClientId(parsed.clientId)) {
+        dbGithubClientId = parsed.clientId.trim();
+      }
+      if (typeof parsed.clientSecret === 'string') {
+        dbGithubSecret = parsed.clientSecret.trim();
+      }
+    } catch {
+      // Keep raw secret
+    }
+  } else if (dbGithubSecret.includes(':') && !dbGithubSecret.startsWith('http')) {
+    const idx = dbGithubSecret.indexOf(':');
+    const maybeId = dbGithubSecret.slice(0, idx).trim();
+    const maybeSec = dbGithubSecret.slice(idx + 1).trim();
+    if (isLikelyValidGitHubClientId(maybeId) && maybeSec) {
+      dbGithubClientId = maybeId;
+      dbGithubSecret = maybeSec;
+    }
+  }
+
+  const effectiveClientId = envClientId || dbGithubClientId;
+  const effectiveSecret = envSecret || dbGithubSecret;
+
+  const supabaseUrl =
+    normalizeSupabaseProjectUrl(process.env.SUPABASE_URL) ||
+    normalizeSupabaseProjectUrl(process.env.VITE_SUPABASE_URL) ||
+    normalizeSupabaseProjectUrl(process.env.SUPABASE_AUTH_URL) ||
+    normalizeSupabaseProjectUrl(process.env.SUPABASE_OAUTH_CALLBACK_URL) ||
+    normalizeSupabaseProjectUrl(dbSecrets.supabaseRaw) ||
+    DEFAULT_SUPABASE_AUTH_URL;
+
+  let supabaseAnonKey =
+    process.env.SUPABASE_ANON_KEY?.trim() ||
+    process.env.VITE_SUPABASE_ANON_KEY?.trim() ||
+    '';
+  if (!supabaseAnonKey && dbSecrets.supabaseRaw.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(dbSecrets.supabaseRaw) as { anonKey?: unknown };
+      if (typeof parsed.anonKey === 'string') {
+        supabaseAnonKey = parsed.anonKey.trim();
+      }
+    } catch {
+      // Ignore
+    }
+  }
 
   return {
-    clientId: envClientId,
-    clientSecret: envSecret || dbSecret,
+    mode: effectiveClientId && effectiveSecret ? 'direct_github' : 'supabase_oauth',
+    clientId: effectiveClientId,
+    clientSecret: effectiveSecret,
+    supabaseUrl,
+    supabaseAnonKey,
   };
 }
 
-function renderOAuthPopupHtml(messagePayload: Record<string, unknown>, title: string): string {
+function renderOAuthPopupHtml(
+  messagePayload: Record<string, unknown>,
+  title: string,
+  targetOrigin?: string
+): string {
   const safeJson = JSON.stringify(messagePayload).replace(/</g, '\\u003c');
+  const safeOrigin = JSON.stringify(targetOrigin || '').replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -331,9 +523,14 @@ function renderOAuthPopupHtml(messagePayload: Record<string, unknown>, title: st
   <script>
     (function() {
       var payload = ${safeJson};
+      var expectedOrigin = ${safeOrigin} || window.location.origin;
       try {
         if (window.opener) {
-          window.opener.postMessage(payload, '*');
+          try {
+            window.opener.postMessage(payload, expectedOrigin);
+          } catch (originErr) {
+            window.opener.postMessage(payload, '*');
+          }
           window.close();
           return;
         }
@@ -460,11 +657,29 @@ publicAuthRouter.get(['/oauth-sdk.js', '/gsi-client.js'], async (_req, res) => {
   }
 });
 
-function resolveExpectedGoogleOAuthClientId(): string {
-  const explicit =
-    process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() ||
-    process.env.VITE_GOOGLE_OAUTH_CLIENT_ID?.trim();
-  if (explicit) return explicit;
+function normalizeGoogleOAuthClientId(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const cleaned = raw
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .trim();
+  if (!cleaned || /\s/.test(cleaned) || cleaned.includes('/')) {
+    return '';
+  }
+  return cleaned;
+}
+
+function resolveAllowedGoogleOAuthClientIds(): string[] {
+  const ids = new Set<string>();
+  const addId = (raw?: unknown) => {
+    const normalized = typeof raw === 'string' ? normalizeGoogleOAuthClientId(raw) : '';
+    if (normalized) ids.add(normalized);
+  };
+
+  addId(process.env.GOOGLE_OAUTH_CLIENT_ID);
+  addId(process.env.VITE_GOOGLE_OAUTH_CLIENT_ID);
 
   const candidatePaths = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
@@ -479,15 +694,13 @@ function resolveExpectedGoogleOAuthClientId(): string {
         const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
           oAuthClientId?: unknown;
         };
-        if (typeof parsed.oAuthClientId === 'string' && parsed.oAuthClientId.trim()) {
-          return parsed.oAuthClientId.trim();
-        }
+        addId(parsed.oAuthClientId);
       }
     } catch {
       // Ignore unreadable config and continue lookup
     }
   }
-  return '';
+  return Array.from(ids);
 }
 
 interface VerifiedGoogleTokenResult {
@@ -519,11 +732,11 @@ async function verifyGoogleOAuthAccessToken(
     expires_in?: string | number;
   };
 
-  const expectedClientId = resolveExpectedGoogleOAuthClientId();
-  if (expectedClientId) {
-    const tokenAud = (tokenInfo.aud || '').trim();
-    const tokenAzp = (tokenInfo.azp || '').trim();
-    if (tokenAud !== expectedClientId && tokenAzp !== expectedClientId) {
+  const allowedClientIds = resolveAllowedGoogleOAuthClientIds();
+  if (allowedClientIds.length > 0) {
+    const tokenAud = normalizeGoogleOAuthClientId(tokenInfo.aud);
+    const tokenAzp = normalizeGoogleOAuthClientId(tokenInfo.azp);
+    if (!allowedClientIds.includes(tokenAud) && !allowedClientIds.includes(tokenAzp)) {
       throw new Error('Google authentication token was not issued for this application.');
     }
   }
@@ -1025,38 +1238,507 @@ publicAuthRouter.post('/logout', (_req, res) => {
   res.json({ ok: true });
 });
 
+async function syncAndIssueGitHubStyleSession(params: {
+  req: Request;
+  res: Response;
+  candidateUid: string;
+  email: string;
+  fullName: string;
+  githubId: string | null;
+  githubUsername: string | null;
+  avatarUrl: string | null;
+  studioOrigin?: string;
+}): Promise<{
+  token: string;
+  user: ReturnType<typeof formatPublicUserDto>;
+}> {
+  const email = params.email.trim().toLowerCase();
+  const fullName = params.fullName.trim() || email.split('@')[0];
+
+  const synced = await syncUserWithDefaultRole({
+    uid: params.candidateUid,
+    email,
+    fullName,
+    workspaceName: `${fullName.split(' ')[0]} Studio`,
+    allowOwnerBootstrap: false,
+  });
+
+  const { userRecord, authRow, isFirstSignup } = await withRlsContext(
+    synced.uid,
+    'system_auth',
+    async (tx) => {
+      const uRows = await tx.select().from(users).where(eq(users.uid, synced.uid));
+      const existingAuthRows = await tx
+        .select()
+        .from(userAuthAccounts)
+        .where(eq(userAuthAccounts.email, email));
+      const existingAuth = existingAuthRows[0];
+
+      const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
+      providers.add('github');
+
+      let savedAuth: typeof userAuthAccounts.$inferSelect | null = existingAuth ?? null;
+      if (existingAuth) {
+        const updated = await tx
+          .update(userAuthAccounts)
+          .set({
+            uid: synced.uid,
+            authProvidersJson: Array.from(providers),
+            githubId: params.githubId ?? existingAuth.githubId,
+            githubUsername: params.githubUsername ?? existingAuth.githubUsername,
+            avatarUrl: existingAuth.avatarUrl ?? params.avatarUrl ?? null,
+            emailVerified: true,
+            updatedAt: new Date(),
+          })
+          .where(eq(userAuthAccounts.id, existingAuth.id))
+          .returning();
+        savedAuth = updated[0] ?? existingAuth;
+      } else {
+        const inserted = await tx
+          .insert(userAuthAccounts)
+          .values({
+            uid: synced.uid,
+            email,
+            authProvidersJson: Array.from(providers),
+            githubId: params.githubId,
+            githubUsername: params.githubUsername,
+            avatarUrl: params.avatarUrl,
+            emailVerified: true,
+          })
+          .returning();
+        savedAuth = inserted[0] ?? null;
+      }
+
+      return {
+        userRecord: uRows[0] ?? null,
+        authRow: savedAuth,
+        isFirstSignup: !existingAuth?.welcomeEmailSentAt,
+      };
+    }
+  );
+
+  if (userRecord?.status === 'suspended') {
+    throw new Error('Akaunti yako imesitishwa kwa muda. Wasiliana na msaada wa Selvix.');
+  }
+
+  if (isFirstSignup) {
+    sendWelcomeEmail({
+      toEmail: email,
+      fullName,
+      loginProvider: 'github',
+      studioUrl: params.studioOrigin,
+    })
+      .then(async (mailRes) => {
+        if (mailRes.sent) {
+          await withRlsContext(synced.uid, 'system_auth', async (tx) => {
+            await tx
+              .update(userAuthAccounts)
+              .set({ welcomeEmailSentAt: new Date() })
+              .where(eq(userAuthAccounts.email, email));
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+
+  const sessionToken = issuePublicSessionToken({
+    uid: synced.uid,
+    email,
+    role: synced.role,
+    provider: 'github',
+  });
+  setPublicSessionCookie(params.req, params.res, sessionToken);
+
+  return {
+    token: sessionToken,
+    user: formatPublicUserDto(
+      userRecord,
+      {
+        uid: synced.uid,
+        email,
+        fullName: userRecord?.fullName ?? fullName,
+        role: synced.role,
+      },
+      authRow
+    ),
+  };
+}
+
+let cachedSupabaseJwks: {
+  url: string;
+  keys: Array<Record<string, unknown> & { kid?: string; alg?: string; kty?: string }>;
+  expiresAt: number;
+} | null = null;
+
+async function fetchSupabaseJwks(
+  supabaseUrl: string,
+  forceRefresh = false
+): Promise<Array<Record<string, unknown> & { kid?: string; alg?: string; kty?: string }>> {
+  const jwksUrl = `${supabaseUrl}/auth/v1/.well-known/jwks.json`;
+  if (
+    !forceRefresh &&
+    cachedSupabaseJwks &&
+    cachedSupabaseJwks.url === jwksUrl &&
+    Date.now() < cachedSupabaseJwks.expiresAt
+  ) {
+    return cachedSupabaseJwks.keys;
+  }
+
+  const res = await fetch(jwksUrl, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Supabase JWKS (HTTP ${res.status}).`);
+  }
+  const data = (await res.json()) as {
+    keys?: Array<Record<string, unknown> & { kid?: string; alg?: string; kty?: string }>;
+  };
+  const keys = Array.isArray(data.keys) ? data.keys : [];
+  cachedSupabaseJwks = {
+    url: jwksUrl,
+    keys,
+    expiresAt: Date.now() + 10 * 60 * 1000,
+  };
+  return keys;
+}
+
+async function verifySupabaseOAuthJwt(
+  accessToken: string,
+  supabaseUrl: string
+): Promise<{
+  sub: string;
+  email: string;
+  fullName: string;
+  githubId: string | null;
+  githubUsername: string | null;
+  avatarUrl: string | null;
+}> {
+  const parts = accessToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Invalid Supabase authentication token format.');
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) {
+    throw new Error('Malformed Supabase authentication token.');
+  }
+
+  let header: { alg?: string; kid?: string };
+  let payload: {
+    iss?: string;
+    sub?: string;
+    aud?: string | string[];
+    exp?: number;
+    email?: string;
+    app_metadata?: { provider?: string; providers?: string[] };
+    user_metadata?: {
+      sub?: string;
+      provider_id?: string;
+      email?: string;
+      email_verified?: boolean;
+      full_name?: string;
+      name?: string;
+      user_name?: string;
+      preferred_username?: string;
+      avatar_url?: string;
+    };
+  };
+
+  try {
+    header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    throw new Error('Unable to decode Supabase authentication token.');
+  }
+
+  const expectedIss = `${supabaseUrl}/auth/v1`;
+  if (!payload.iss || payload.iss.replace(/\/+$/, '') !== expectedIss) {
+    throw new Error('Supabase token issuer mismatch.');
+  }
+
+  if (!payload.exp || Number(payload.exp) * 1000 <= Date.now()) {
+    throw new Error('Supabase authentication session has expired. Please try again.');
+  }
+
+  const audList = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+  if (!audList.includes('authenticated')) {
+    throw new Error('Supabase token audience is invalid.');
+  }
+
+  let keys = await fetchSupabaseJwks(supabaseUrl, false);
+  let matchedJwk = keys.find((k) => (!header.kid || k.kid === header.kid));
+  if (!matchedJwk && header.kid) {
+    keys = await fetchSupabaseJwks(supabaseUrl, true);
+    matchedJwk = keys.find((k) => k.kid === header.kid);
+  }
+  if (!matchedJwk) {
+    throw new Error('Matching Supabase signing key was not found.');
+  }
+
+  const publicKey = crypto.createPublicKey({
+    key: matchedJwk as crypto.JsonWebKey,
+    format: 'jwk',
+  });
+  const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, 'utf8');
+  const signature = Buffer.from(sigB64, 'base64url');
+
+  let signatureValid = false;
+  if (header.alg === 'ES256') {
+    signatureValid = crypto.verify(
+      'sha256',
+      signingInput,
+      { key: publicKey, dsaEncoding: 'ieee-p1363' },
+      signature
+    );
+  } else if (header.alg === 'RS256') {
+    signatureValid = crypto.verify('sha256', signingInput, publicKey, signature);
+  } else {
+    throw new Error(`Unsupported Supabase token signing algorithm (${header.alg || 'unknown'}).`);
+  }
+
+  if (!signatureValid) {
+    throw new Error('Supabase token signature verification failed.');
+  }
+
+  const meta = payload.user_metadata ?? {};
+  const email = (payload.email || meta.email || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) {
+    throw new Error(
+      'Akaunti yako ya GitHub haina barua pepe iliyothibitishwa. Tafadhali weka barua pepe kwenye GitHub kisha ujaribu tena.'
+    );
+  }
+  if (meta.email_verified === false) {
+    throw new Error('Barua pepe ya akaunti yako haijathibitishwa bado.');
+  }
+
+  const githubId =
+    (typeof meta.provider_id === 'string' && meta.provider_id.trim()) ||
+    (typeof meta.sub === 'string' && meta.sub.trim()) ||
+    null;
+  const githubUsername =
+    (typeof meta.user_name === 'string' && meta.user_name.trim()) ||
+    (typeof meta.preferred_username === 'string' && meta.preferred_username.trim()) ||
+    null;
+  const fullName =
+    (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
+    (typeof meta.name === 'string' && meta.name.trim()) ||
+    githubUsername ||
+    email.split('@')[0];
+  const avatarUrl =
+    typeof meta.avatar_url === 'string' && meta.avatar_url.startsWith('https://')
+      ? meta.avatar_url
+      : null;
+
+  return {
+    sub: payload.sub || githubId || email,
+    email,
+    fullName,
+    githubId,
+    githubUsername,
+    avatarUrl,
+  };
+}
+
 /**
  * GET /api/auth/github/url
- * Returns the direct GitHub OAuth authorize URL for popup login (oauth-integration skill).
+ * Returns either Direct GitHub OAuth URL or Supabase GitHub OAuth URL,
+ * dynamically anchored to the active hosted/configured domain (never forced to localhost).
  */
 publicAuthRouter.get('/github/url', async (req, res) => {
   try {
-    const { clientId, clientSecret } = await resolveGitHubOAuthCredentials();
-    if (!clientId || !clientSecret) {
-      res.status(400).json({
-        error:
-          'GitHub OAuth haijawashwa bado: weka GITHUB_CLIENT_ID na GITHUB_OAUTH_SECRET kwenye Secrets / .env za seva.',
+    const authCfg = await resolveGitHubAuthConfig();
+    const { origin, redirectUri, supabaseRedirectUri } = await resolveGitHubCallbackUri(req);
+
+    if (authCfg.mode === 'direct_github') {
+      const state = issueGitHubStateToken({ origin, redirectUri });
+      const params = new URLSearchParams({
+        client_id: authCfg.clientId,
+        redirect_uri: redirectUri,
+        scope: 'read:user user:email',
+        state,
+      });
+
+      res.json({
+        url: `https://github.com/login/oauth/authorize?${params.toString()}`,
+        redirectUri,
+        mode: 'direct_github',
       });
       return;
     }
 
-    const { origin, redirectUri } = resolveGitHubCallbackUri(req);
-    const state = issueGitHubStateToken({ origin, redirectUri });
+    if (authCfg.supabaseUrl) {
+      const params = new URLSearchParams({
+        provider: 'github',
+        redirect_to: supabaseRedirectUri,
+        scopes: 'read:user user:email',
+      });
 
-    const params = new URLSearchParams({
-      client_id: clientId,
-      redirect_uri: redirectUri,
-      scope: 'read:user user:email',
-      state,
-    });
+      res.json({
+        url: `${authCfg.supabaseUrl}/auth/v1/authorize?${params.toString()}`,
+        redirectUri: supabaseRedirectUri,
+        mode: 'supabase_oauth',
+      });
+      return;
+    }
 
-    res.json({
-      url: `https://github.com/login/oauth/authorize?${params.toString()}`,
-      redirectUri,
+    res.status(400).json({
+      error:
+        'GitHub OAuth haijawashwa bado: weka GITHUB_CLIENT_ID & GITHUB_OAUTH_SECRET au SUPABASE_URL kwenye Secrets / .env za seva.',
     });
   } catch (err) {
     console.error('[GitHub OAuth URL Error]', err);
     res.status(500).json({ error: 'Failed to prepare GitHub sign-in URL.' });
+  }
+});
+
+/**
+ * GET /api/auth/github/supabase-callback (and trailing slash)
+ * Handles Supabase OAuth redirect (#access_token=... or ?error=...) inside the popup,
+ * verifies the Supabase JWT via POST /api/auth/supabase-verify, and notifies window.opener.
+ */
+publicAuthRouter.get(['/github/supabase-callback', '/github/supabase-callback/'], (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Completing GitHub Sign-In</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #070B14; color: #F8FAFC; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+    .card { padding: 24px 28px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12); background: #0D1322; max-width: 400px; text-align: center; }
+    p { font-size: 14px; color: #CBD5E1; margin: 8px 0 0; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <strong id="title">SELVIX GitHub Sign-In</strong>
+    <p id="status">Inathibitisha akaunti yako ya GitHub...</p>
+  </div>
+  <script>
+    (function() {
+      var hashStr = (window.location.hash || '').replace(/^#/, '');
+      var searchStr = (window.location.search || '').replace(/^\\?/, '');
+      var hashParams = new URLSearchParams(hashStr);
+      var queryParams = new URLSearchParams(searchStr);
+
+      function notifyAndClose(payload) {
+        try {
+          if (window.opener) {
+            try {
+              window.opener.postMessage(payload, window.location.origin);
+            } catch (e) {
+              window.opener.postMessage(payload, '*');
+            }
+            window.close();
+            return;
+          }
+        } catch (e) {}
+        if (payload.type === 'SELVIX_GITHUB_AUTH_SUCCESS') {
+          window.location.replace('/');
+        }
+      }
+
+      var errMsg =
+        hashParams.get('error_description') ||
+        queryParams.get('error_description') ||
+        hashParams.get('error') ||
+        queryParams.get('error');
+      if (errMsg) {
+        document.getElementById('status').textContent = errMsg;
+        notifyAndClose({ type: 'SELVIX_GITHUB_AUTH_ERROR', error: errMsg });
+        return;
+      }
+
+      var accessToken = hashParams.get('access_token') || queryParams.get('access_token') || '';
+      if (!accessToken) {
+        var missingMsg = 'GitHub sign-in did not return an authentication token. Check Supabase Redirect URLs for this domain.';
+        document.getElementById('status').textContent = missingMsg;
+        notifyAndClose({ type: 'SELVIX_GITHUB_AUTH_ERROR', error: missingMsg });
+        return;
+      }
+
+      fetch('/api/auth/supabase-verify', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + accessToken
+        },
+        body: JSON.stringify({ accessToken: accessToken })
+      })
+        .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+        .then(function(res) {
+          if (!res.ok || !res.data || !res.data.token || !res.data.user) {
+            var msg = (res.data && res.data.error) || 'Failed to verify GitHub session.';
+            document.getElementById('status').textContent = msg;
+            notifyAndClose({ type: 'SELVIX_GITHUB_AUTH_ERROR', error: msg });
+            return;
+          }
+          document.getElementById('status').textContent = 'Imefanikiwa! Inaingia...';
+          notifyAndClose({
+            type: 'SELVIX_GITHUB_AUTH_SUCCESS',
+            token: res.data.token,
+            user: res.data.user
+          });
+        })
+        .catch(function() {
+          var netErr = 'Imeshindwa kuwasiliana na seva kuthibitisha GitHub.';
+          document.getElementById('status').textContent = netErr;
+          notifyAndClose({ type: 'SELVIX_GITHUB_AUTH_ERROR', error: netErr });
+        });
+    })();
+  </script>
+</body>
+</html>`);
+});
+
+/**
+ * POST /api/auth/supabase-verify
+ * Verifies a Supabase Auth JWT from GitHub OAuth against the project's JWKS,
+ * syncs the PostgreSQL workspace account, and issues a Selvix public session cookie + token.
+ */
+publicAuthRouter.post('/supabase-verify', async (req, res) => {
+  const authHeader = req.headers.authorization;
+  const accessToken =
+    authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : typeof req.body?.accessToken === 'string'
+      ? req.body.accessToken.trim()
+      : '';
+
+  if (!accessToken) {
+    res.status(401).json({ error: 'Missing Supabase authentication token.' });
+    return;
+  }
+
+  try {
+    const authCfg = await resolveGitHubAuthConfig();
+    const verified = await verifySupabaseOAuthJwt(accessToken, authCfg.supabaseUrl);
+    const reqOrigin = getRequestPublicOrigin(req) || undefined;
+    const candidateUid = verified.githubId ? `gh_${verified.githubId}` : `sb_${verified.sub}`;
+
+    const sessionResult = await syncAndIssueGitHubStyleSession({
+      req,
+      res,
+      candidateUid,
+      email: verified.email,
+      fullName: verified.fullName,
+      githubId: verified.githubId,
+      githubUsername: verified.githubUsername,
+      avatarUrl: verified.avatarUrl,
+      studioOrigin: reqOrigin,
+    });
+
+    res.json({
+      ok: true,
+      token: sessionResult.token,
+      user: sessionResult.user,
+    });
+  } catch (err) {
+    console.error('[Supabase GitHub Verify Error]', err);
+    res.status(401).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Imeshindwa kuthibitisha kuingia kupitia GitHub.',
+    });
   }
 });
 
@@ -1100,15 +1782,16 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
   }
 
   try {
-    const { clientId, clientSecret } = await resolveGitHubOAuthCredentials();
-    if (!clientId || !clientSecret) {
+    const authCfg = await resolveGitHubAuthConfig();
+    if (authCfg.mode !== 'direct_github' || !authCfg.clientId || !authCfg.clientSecret) {
       res.status(500).send(
         renderOAuthPopupHtml(
           {
             type: 'SELVIX_GITHUB_AUTH_ERROR',
             error: 'GitHub OAuth credentials are not configured on the server.',
           },
-          'GitHub Sign-In Failed'
+          'GitHub Sign-In Failed',
+          parsedState.origin
         )
       );
       return;
@@ -1121,8 +1804,8 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        client_id: clientId,
-        client_secret: clientSecret,
+        client_id: authCfg.clientId,
+        client_secret: authCfg.clientSecret,
         code,
         redirect_uri: parsedState.redirectUri,
       }),
@@ -1144,7 +1827,8 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
               tokenJson.error ||
               'Failed to exchange GitHub authorization code.',
           },
-          'GitHub Sign-In Failed'
+          'GitHub Sign-In Failed',
+          parsedState.origin
         )
       );
       return;
@@ -1168,7 +1852,8 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
             type: 'SELVIX_GITHUB_AUTH_ERROR',
             error: 'Could not read your GitHub profile.',
           },
-          'GitHub Sign-In Failed'
+          'GitHub Sign-In Failed',
+          parsedState.origin
         )
       );
       return;
@@ -1203,7 +1888,8 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
             error:
               'Akaunti yako ya GitHub haina barua pepe iliyothibitishwa. Tafadhali thibitisha barua pepe yako kwenye GitHub kisha ujaribu tena.',
           },
-          'Email Required'
+          'Email Required',
+          parsedState.origin
         )
       );
       return;
@@ -1213,113 +1899,27 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
     const fullName = (ghUser.name || ghUser.login || email.split('@')[0]).trim();
     const candidateUid = `gh_${ghUser.id}`;
 
-    const synced = await syncUserWithDefaultRole({
-      uid: candidateUid,
+    const sessionResult = await syncAndIssueGitHubStyleSession({
+      req,
+      res,
+      candidateUid,
       email,
       fullName,
-      workspaceName: `${fullName.split(' ')[0]} Studio`,
-      allowOwnerBootstrap: false,
+      githubId: String(ghUser.id),
+      githubUsername: ghUser.login,
+      avatarUrl: ghUser.avatar_url ?? null,
+      studioOrigin: parsedState.origin,
     });
-
-    const { userRecord, authRow, isFirstSignup } = await withRlsContext(
-      synced.uid,
-      'system_auth',
-      async (tx) => {
-        const uRows = await tx.select().from(users).where(eq(users.uid, synced.uid));
-        const existingAuthRows = await tx
-          .select()
-          .from(userAuthAccounts)
-          .where(eq(userAuthAccounts.email, email));
-        const existingAuth = existingAuthRows[0];
-
-        const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
-        providers.add('github');
-
-        let savedAuth: typeof userAuthAccounts.$inferSelect | null = existingAuth ?? null;
-        if (existingAuth) {
-          const updated = await tx
-            .update(userAuthAccounts)
-            .set({
-              uid: synced.uid,
-              authProvidersJson: Array.from(providers),
-              githubId: String(ghUser.id),
-              githubUsername: ghUser.login,
-              avatarUrl: existingAuth.avatarUrl ?? ghUser.avatar_url ?? null,
-              emailVerified: true,
-              updatedAt: new Date(),
-            })
-            .where(eq(userAuthAccounts.id, existingAuth.id))
-            .returning();
-          savedAuth = updated[0] ?? existingAuth;
-        } else {
-          const inserted = await tx
-            .insert(userAuthAccounts)
-            .values({
-              uid: synced.uid,
-              email,
-              authProvidersJson: Array.from(providers),
-              githubId: String(ghUser.id),
-              githubUsername: ghUser.login,
-              avatarUrl: ghUser.avatar_url ?? null,
-              emailVerified: true,
-            })
-            .returning();
-          savedAuth = inserted[0] ?? null;
-        }
-
-        return {
-          userRecord: uRows[0] ?? null,
-          authRow: savedAuth,
-          isFirstSignup: !existingAuth?.welcomeEmailSentAt,
-        };
-      }
-    );
-
-    if (isFirstSignup) {
-      sendWelcomeEmail({
-        toEmail: email,
-        fullName,
-        loginProvider: 'github',
-        studioUrl: parsedState.origin,
-      })
-        .then(async (mailRes) => {
-          if (mailRes.sent) {
-            await withRlsContext(synced.uid, 'system_auth', async (tx) => {
-              await tx
-                .update(userAuthAccounts)
-                .set({ welcomeEmailSentAt: new Date() })
-                .where(eq(userAuthAccounts.email, email));
-            }).catch(() => {});
-          }
-        })
-        .catch(() => {});
-    }
-
-    const sessionToken = issuePublicSessionToken({
-      uid: synced.uid,
-      email,
-      role: synced.role,
-      provider: 'github',
-    });
-    setPublicSessionCookie(req, res, sessionToken);
 
     res.send(
       renderOAuthPopupHtml(
         {
           type: 'SELVIX_GITHUB_AUTH_SUCCESS',
-          token: sessionToken,
-          user: formatPublicUserDto(
-            userRecord,
-            {
-              uid: synced.uid,
-              email,
-              fullName,
-              role: synced.role,
-            },
-            authRow
-          ),
+          token: sessionResult.token,
+          user: sessionResult.user,
         },
-        'GitHub Sign-In Successful'
+        'GitHub Sign-In Successful',
+        parsedState.origin
       )
     );
   } catch (err) {
@@ -1328,9 +1928,13 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
       renderOAuthPopupHtml(
         {
           type: 'SELVIX_GITHUB_AUTH_ERROR',
-          error: 'Imeshindwa kukamilisha kuingia kupitia GitHub. Tafadhali jaribu tena.',
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Imeshindwa kukamilisha kuingia kupitia GitHub. Tafadhali jaribu tena.',
         },
-        'GitHub Sign-In Error'
+        'GitHub Sign-In Error',
+        parsedState.origin
       )
     );
   }

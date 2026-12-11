@@ -384,6 +384,29 @@ export async function verifyGoogleOAuthUserSession(
   return data.user as VerifiedPublicUserDTO;
 }
 
+export async function verifySupabaseOAuthSession(
+  accessToken: string
+): Promise<{ user: VerifiedPublicUserDTO; token: string }> {
+  const res = await fetch('/api/auth/supabase-verify', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ accessToken }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user || !data.token) {
+    throw new Error(data.error || 'Failed to verify GitHub sign-in session.');
+  }
+  setPublicSessionToken(data.token);
+  return {
+    user: data.user as VerifiedPublicUserDTO,
+    token: data.token as string,
+  };
+}
+
 export async function fetchUserProfileApi(): Promise<{
   user: VerifiedPublicUserDTO;
   projectsCount: number;

@@ -48,6 +48,7 @@ import {
   fetchWatermarkEntitlements,
   logoutPublicServerSession,
   syncUserProjectsToServer,
+  verifySupabaseOAuthSession,
   type VerifiedPublicUserDTO,
 } from './client/services/platformApi.ts';
 import { BrandLogo } from './client/components/BrandLogo.tsx';
@@ -373,6 +374,64 @@ export default function App() {
       void preloadGoogleIdentityScript().catch(() => {});
     }
   }, []);
+
+  // Complete Supabase GitHub OAuth if Supabase redirected to site root (#access_token=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const rawHash = window.location.hash.replace(/^#/, '');
+    if (!rawHash || !rawHash.includes('access_token=')) return;
+    const params = new URLSearchParams(rawHash);
+    const accessToken = params.get('access_token')?.trim() || '';
+    if (!accessToken) return;
+
+    window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+
+    verifySupabaseOAuthSession(accessToken)
+      .then(({ token, user }) => {
+        if (window.opener) {
+          try {
+            window.opener.postMessage(
+              { type: 'SELVIX_GITHUB_AUTH_SUCCESS', token, user },
+              window.location.origin
+            );
+            window.close();
+            return;
+          } catch {
+            // Fall through to authenticate current window
+          }
+        }
+        setUserProfile((prev) => ({
+          ...prev,
+          id: user.uid,
+          email: user.email,
+          fullName: user.fullName || prev.fullName,
+          workspaceName: user.workspaceName || prev.workspaceName,
+          region: user.region || prev.region,
+          planTier: (user.planTier as PlanTier) || prev.planTier,
+          monthlyCreditsLimit: user.monthlyCreditsLimit ?? prev.monthlyCreditsLimit,
+          topUpCredits: user.topUpCredits ?? prev.topUpCredits,
+          creditsBalance: user.creditsBalance ?? prev.creditsBalance,
+          templatesEnabled: Boolean(user.templatesEnabled),
+          role: user.role || prev.role,
+          avatarUrl: user.avatarUrl !== undefined ? user.avatarUrl : prev.avatarUrl,
+          authProviders: user.authProviders ?? prev.authProviders,
+          hasPassword: user.hasPassword ?? prev.hasPassword,
+          emailVerified: user.emailVerified ?? prev.emailVerified,
+          githubUsername:
+            user.githubUsername !== undefined ? user.githubUsername : prev.githubUsername,
+          status: user.status || prev.status,
+          createdAt: user.createdAt || prev.createdAt,
+        }));
+        const nextAuth: SavedPublicAuthState = {
+          signedIn: true,
+          lastUsedProvider: 'github',
+          uid: user.uid,
+        };
+        savePublicAuthState(nextAuth);
+        setSavedAuthState(nextAuth);
+      })
+      .catch(() => {});
+  }, [setUserProfile]);
 
   // Refresh latest legal documents from Cloud SQL whenever opening /privacy or /terms
   useEffect(() => {
