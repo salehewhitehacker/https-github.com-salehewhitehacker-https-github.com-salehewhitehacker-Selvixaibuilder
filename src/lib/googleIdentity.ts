@@ -48,7 +48,14 @@ export function shouldUseGoogleIdentityPopup(): boolean {
   if (envGoogleId) return true;
   const envFirebaseKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
   if (envFirebaseKey) return false;
-  return Boolean(getGoogleOAuthClientId());
+  if (!getGoogleOAuthClientId()) return false;
+
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    return host.endsWith('.run.app') || host === 'localhost' || host === '127.0.0.1';
+  }
+
+  return true;
 }
 
 let scriptLoadPromise: Promise<void> | null = null;
