@@ -87,7 +87,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               Display Language
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Choose the language used across Selvix AI Studio menus, buttons, and pages.
+              Choose the language used across Selvix AI Builder menus, buttons, and pages.
             </p>
           </div>
           <LanguageSelector variant="wide" />

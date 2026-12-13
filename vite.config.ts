@@ -26,10 +26,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Selvix AI Studio',
+          name: 'Selvix AI Builder',
           short_name: 'Selvix AI',
           description:
-            'Describe It. Build It. Launch It. Build, preview, and launch full-stack React and TypeScript applications with Selvix AI Studio.',
+            'Describe It. Build It. Launch It. Build, preview, and launch full-stack React and TypeScript applications with Selvix AI Builder.',
           theme_color: '#050B1A',
           background_color: '#050B1A',
           display: 'standalone',

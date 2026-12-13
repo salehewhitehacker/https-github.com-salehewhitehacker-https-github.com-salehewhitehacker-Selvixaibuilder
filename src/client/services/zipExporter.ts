@@ -136,7 +136,7 @@ export default defineConfig({
       'README.md',
       `# ${project.name}
 
-Generated with **SELVIX AI STUDIO** — *Describe It. Build It. Launch It.*
+Generated with **SELVIX AI BUILDER** — *Describe It. Build It. Launch It.*
 By Selvix Technology.
 
 ## Run Locally
@@ -328,7 +328,7 @@ echo json_encode([
     [
       `# ${project.name} — Universal Web Bundle`,
       '',
-      'Built with **Selvix AI Studio** (zero vendor lock-in). This archive is ready to upload anywhere:',
+      'Built with **Selvix AI Builder** (zero vendor lock-in). This archive is ready to upload anywhere:',
       '',
       '- **Static Hosts (Netlify / Cloudflare Pages / Vercel / GitHub Pages / AWS S3)**: Upload this folder or extract and deploy directly (_redirects, vercel.json, and 404.html are pre-included).',
       `- **Linux VPS / Nginx / Apache / Shared Hosting**: Extract into your web root (/var/www/${slug} or public_html/) — .htaccess and nginx.conf.example are included.`,

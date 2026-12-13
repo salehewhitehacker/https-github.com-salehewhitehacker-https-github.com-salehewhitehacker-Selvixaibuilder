@@ -57,9 +57,9 @@ const DEFAULT_BUSINESS_TIERS: CreditTierOption[] = [
 
 const FAQ_ITEMS: Array<{ question: string; answer: string }> = [
   {
-    question: 'What is Selvix AI Studio and how does it work?',
+    question: 'What is Selvix AI Builder and how does it work?',
     answer:
-      'Selvix AI Studio is an AI software engineer that helps teams and founders go from idea to full-stack web applications using natural language. Describe what you need and Selvix plans the database schema, writes modular React & TypeScript code, runs live previews, connects payments and auth, and deploys directly to custom domains.',
+      'Selvix AI Builder is an AI software engineer that helps teams and founders go from idea to full-stack web applications using natural language. Describe what you need and Selvix plans the database schema, writes modular React & TypeScript code, runs live previews, connects payments and auth, and deploys directly to custom domains.',
   },
   {
     question: 'What is a credit?',
@@ -67,7 +67,7 @@ const FAQ_ITEMS: Array<{ question: string; answer: string }> = [
       'Credits power AI code generation, multi-file refactoring, security audits, and automated UI updates inside the workspace. One prompt consumes credits proportionally to the scope of edits performed — and built-in Auto-Fix error recovery is free so syntax repairs never waste your balance.',
   },
   {
-    question: 'How do I use credits in Selvix AI Studio?',
+    question: 'How do I use credits in Selvix AI Builder?',
     answer:
       'Simply prompt the builder in Build or Plan mode, generate components, wire backend endpoints, or iterate on designs. Your remaining monthly quota and Pay-As-You-Go top-up balance are displayed transparently in real time inside your Usage view.',
   },
@@ -99,7 +99,7 @@ const FAQ_ITEMS: Array<{ question: string; answer: string }> = [
   {
     question: 'Do you charge per seat or per user?',
     answer:
-      'No — Selvix AI Studio includes unlimited collaborators across Free, Pro, Business, and Enterprise plans. You only pay for the shared AI credit capacity your organization needs, with optional per-member credit caps on Pro and above.',
+      'No — Selvix AI Builder includes unlimited collaborators across Free, Pro, Business, and Enterprise plans. You only pay for the shared AI credit capacity your organization needs, with optional per-member credit caps on Pro and above.',
   },
   {
     question: 'How much does it cost to run my app on Selvix?',
@@ -253,7 +253,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           >
             <BrandLogo size={28} className="shrink-0" />
             <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0">
-              Selvix AI Studio
+              Selvix AI Builder
             </span>
           </button>
 
@@ -408,7 +408,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                 >
                   <BrandLogo size={28} />
                   <span className="font-display text-base font-bold text-slate-950">
-                    Selvix AI Studio
+                    Selvix AI Builder
                   </span>
                 </button>
                 <div className="flex items-center gap-2.5">
@@ -646,7 +646,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                   {freePlan?.name || 'Free'}
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  {freePlan?.subtitle || 'Discover what Selvix AI Studio can do for you'}
+                  {freePlan?.subtitle || 'Discover what Selvix AI Builder can do for you'}
                 </p>
               </div>
 
@@ -1239,7 +1239,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             Frequently asked questions
           </h2>
           <p className="text-sm text-slate-600">
-            Everything you need to know about Selvix AI Studio credits, subscriptions, teams, and local Mobile Money billing.
+            Everything you need to know about Selvix AI Builder credits, subscriptions, teams, and local Mobile Money billing.
           </p>
         </div>
 
@@ -1295,7 +1295,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             >
               <BrandLogo size={30} />
               <span className="font-display font-bold text-base text-slate-950">
-                Selvix AI Studio
+                Selvix AI Builder
               </span>
             </button>
             <div data-no-translate="true" className="text-xs text-slate-500 font-mono">
@@ -1402,7 +1402,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           </div>
 
           <div className="pt-6 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-500">
-            <div>© {new Date().getFullYear()} Selvix AI Studio. Built for teams everywhere.</div>
+            <div>© {new Date().getFullYear()} Selvix AI Builder. Built for teams everywhere.</div>
             <LanguageSelector
               variant="compact"
               className="!bg-white !border-slate-300 !text-slate-800 hover:!bg-slate-100"

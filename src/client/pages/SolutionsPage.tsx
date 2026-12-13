@@ -58,7 +58,7 @@ const HUB_CONNECTOR_RINGS: Array<Array<{ id: string; name: string }>> = [
   [
     { id: 'figma', name: 'Figma' },
     { id: 'github', name: 'GitHub' },
-    { id: 'CENTER_LOGO', name: 'Selvix AI Studio' },
+    { id: 'CENTER_LOGO', name: 'Selvix AI Builder' },
     { id: 'supabase', name: 'Supabase' },
     { id: 'stripe', name: 'Stripe' },
   ],
@@ -442,7 +442,7 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
           >
             <BrandLogo size={28} className="shrink-0" />
             <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0">
-              Selvix AI Studio
+              Selvix AI Builder
             </span>
           </button>
 
@@ -595,7 +595,7 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
                 >
                   <BrandLogo size={28} />
                   <span className="font-display text-base font-bold text-slate-950 dark:text-white">
-                    Selvix AI Studio
+                    Selvix AI Builder
                   </span>
                 </button>
                 <button
@@ -617,7 +617,7 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
                   className="inline-flex items-center gap-2 text-sm font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
-                  <span>Back to Selvix AI Studio Home</span>
+                  <span>Back to Selvix AI Builder Home</span>
                 </button>
                 {onOpenPricing && (
                   <button
@@ -1171,7 +1171,7 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
             >
               <BrandLogo size={28} />
               <span className="font-display font-bold text-base text-white">
-                Selvix AI Studio
+                Selvix AI Builder
               </span>
             </button>
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
@@ -1201,7 +1201,7 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
               </button>
             </div>
             <span className="text-slate-500">
-              © {new Date().getFullYear()} Selvix AI Studio · {domainConfig.studioDomain}
+              © {new Date().getFullYear()} Selvix AI Builder · {domainConfig.studioDomain}
             </span>
           </div>
         </div>

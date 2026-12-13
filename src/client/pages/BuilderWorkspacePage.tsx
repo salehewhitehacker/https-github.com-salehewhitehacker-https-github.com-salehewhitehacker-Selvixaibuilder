@@ -440,8 +440,8 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             type="button"
             onClick={() => onNavigate?.('dashboard')}
             className="hidden sm:inline-flex items-center justify-center p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors shrink-0 cursor-pointer"
-            title="Selvix AI Studio Home"
-            aria-label="Go to Selvix AI Studio Home"
+            title="Selvix AI Builder Home"
+            aria-label="Go to Selvix AI Builder Home"
           >
             <BrandLogo size={22} />
           </button>

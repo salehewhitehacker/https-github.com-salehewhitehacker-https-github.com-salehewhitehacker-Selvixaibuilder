@@ -8,10 +8,10 @@ export const DEFAULT_PRIVACY_DOCUMENT: LegalDocumentDTO = {
   id: 'privacy',
   title: 'Privacy Policy',
   subtitle:
-    'How Selvix AI Studio collects, stores, secures, and uses your account, project, payment, and analytics information.',
+    'How Selvix AI Builder collects, stores, secures, and uses your account, project, payment, and analytics information.',
   lastUpdatedLabel: 'December 2026',
   contentMarkdown: `## 1. Overview & Data Controller
-Selvix AI Studio ("Selvix", "we", "our", or "us"), operating at {{STUDIO_DOMAIN}}, provides an AI-powered software creation, code preview, and application hosting workspace. This Privacy Policy explains how we handle personal and workspace data when you visit our website, sign up for an account, generate applications, or publish projects on *.{{PUBLISH_DOMAIN}} or custom domains.
+Selvix AI Builder ("Selvix", "we", "our", or "us"), operating at {{STUDIO_DOMAIN}}, provides an AI-powered software creation, code preview, and application hosting workspace. This Privacy Policy explains how we handle personal and workspace data when you visit our website, sign up for an account, generate applications, or publish projects on *.{{PUBLISH_DOMAIN}} or custom domains.
 
 ## 2. Information We Collect
 We collect only the information needed to deliver a reliable, secure builder and hosting platform:
@@ -34,7 +34,7 @@ We collect only the information needed to deliver a reliable, secure builder and
 - **Privacy-Preserving Analytics**: Live visitor analytics rotate visitor hashes daily with SHA-256 and never track sensitive keystrokes or private source code contents.
 
 ## 5. Ownership of Generated Code & Content
-You retain 100% ownership of the source code, designs, and exported ZIP bundles you create inside Selvix AI Studio. We process your prompts and generated files solely to render previews, deploy your sites when requested, and operate your workspace.
+You retain 100% ownership of the source code, designs, and exported ZIP bundles you create inside Selvix AI Builder. We process your prompts and generated files solely to render previews, deploy your sites when requested, and operate your workspace.
 
 ## 6. Third-Party Services & Subprocessors
 Depending on the features you use, data may be processed through:
@@ -46,7 +46,7 @@ Depending on the features you use, data may be processed through:
 You may access, update, export, or request deletion of your workspace profile and local project data at any time. To request account deletion, data export, or corrections to server-stored records, contact our privacy team at {{SUPPORT_EMAIL}}.
 
 ## 8. Cookies & Local Storage
-Selvix AI Studio uses minimal browser storage solely to remember your session state, theme preference, active projects, and selected UI language. We do not sell personal data or run third-party behavioral advertising trackers.
+Selvix AI Builder uses minimal browser storage solely to remember your session state, theme preference, active projects, and selected UI language. We do not sell personal data or run third-party behavioral advertising trackers.
 
 ## 9. Changes to This Policy & Contact
 We may update this Privacy Policy as our platform evolves, such as when new custom domain features or payment corridors are added. The latest revision date is displayed at the top of this page. If you have any questions about privacy or data protection, email {{SUPPORT_EMAIL}}.`,
@@ -58,10 +58,10 @@ export const DEFAULT_TERMS_DOCUMENT: LegalDocumentDTO = {
   id: 'terms',
   title: 'Terms of Service',
   subtitle:
-    'The rules, ownership guarantees, billing policies, and acceptable use terms governing Selvix AI Studio.',
+    'The rules, ownership guarantees, billing policies, and acceptable use terms governing Selvix AI Builder.',
   lastUpdatedLabel: 'December 2026',
   contentMarkdown: `## 1. Acceptance of Terms
-By accessing {{STUDIO_DOMAIN}}, creating an account, or using Selvix AI Studio to generate, preview, export, or publish applications, you agree to be bound by these Terms of Service ("Terms"). If you are using Selvix AI Studio on behalf of a company or organization, you confirm that you have authority to bind that organization to these Terms.
+By accessing {{STUDIO_DOMAIN}}, creating an account, or using Selvix AI Builder to generate, preview, export, or publish applications, you agree to be bound by these Terms of Service ("Terms"). If you are using Selvix AI Builder on behalf of a company or organization, you confirm that you have authority to bind that organization to these Terms.
 
 ## 2. Accounts, Access & Security
 - You are responsible for safeguarding your login credentials and for all activity carried out under your workspace account.
@@ -69,8 +69,8 @@ By accessing {{STUDIO_DOMAIN}}, creating an account, or using Selvix AI Studio t
 - Platform administrators reserve the right to suspend accounts or deployed sites that violate these Terms or pose security risks.
 
 ## 3. Ownership of Source Code & Exports
-- **Your Code Belongs to You**: You retain full intellectual property ownership of the applications, source code, and Universal Web (.zip) exports you create using Selvix AI Studio.
-- **Platform IP**: Selvix AI Studio's brand marks, platform architecture, multi-agent orchestration pipelines, and underlying infrastructure remain the property of Selvix AI Studio.
+- **Your Code Belongs to You**: You retain full intellectual property ownership of the applications, source code, and Universal Web (.zip) exports you create using Selvix AI Builder.
+- **Platform IP**: Selvix AI Builder's brand marks, platform architecture, multi-agent orchestration pipelines, and underlying infrastructure remain the property of Selvix AI Builder.
 
 ## 4. Credits, Subscriptions & Payment Gateways
 - **Starter & Free Tier Credits**: New accounts receive starter credits to build, preview, and export projects. Error auto-repair (Auto-Fix) and version rollback controls are provided at no extra credit charge unless explicitly stated.
@@ -92,10 +92,10 @@ You agree not to:
 - Use generated applications to distribute harmful software, spam, or abusive material.
 
 ## 8. AI Output & Service Disclaimers
-AI-generated code, layouts, and configurations are provided "as is" and "as available". While Selvix AI Studio includes automated validation, TypeScript checks, and sandbox verification, you remain responsible for reviewing, testing, and securing production code, payment flows, and regulatory compliance before launching to end users.
+AI-generated code, layouts, and configurations are provided "as is" and "as available". While Selvix AI Builder includes automated validation, TypeScript checks, and sandbox verification, you remain responsible for reviewing, testing, and securing production code, payment flows, and regulatory compliance before launching to end users.
 
 ## 9. Limitation of Liability
-To the maximum extent permitted by applicable law, Selvix AI Studio shall not be liable for indirect, incidental, special, or consequential damages, loss of profits, or business interruption arising from your use of generated code, third-party payment rails, or external hosting providers.
+To the maximum extent permitted by applicable law, Selvix AI Builder shall not be liable for indirect, incidental, special, or consequential damages, loss of profits, or business interruption arising from your use of generated code, third-party payment rails, or external hosting providers.
 
 ## 10. Amendments & Contact Information
 We may update these Terms of Service from time to time by publishing the revised version on this page and updating the effective date above. For legal notices, enterprise agreements, billing questions, or abuse reports, contact {{SUPPORT_EMAIL}}.`,

@@ -483,7 +483,7 @@ export async function provisionCloudflareDnsIfConfigured(params: {
         content: infra.vpsHost,
         ttl: 1,
         proxied: true,
-        comment: `Selvix AI Studio deployment (${safeSlug})`,
+        comment: `Selvix AI Builder deployment (${safeSlug})`,
       }),
     }
   );

@@ -102,7 +102,7 @@ const SECURITY_FAQS: Array<{ question: string; answer: string }> = [
       'No Business or Enterprise workspace code, prompts, or secrets are used to train foundation models. Free and Pro builders can also restrict model telemetry and opt out directly inside workspace privacy settings.',
   },
   {
-    question: 'Is Selvix AI Studio multi-tenant, and how is customer data isolated?',
+    question: 'Is Selvix AI Builder multi-tenant, and how is customer data isolated?',
     answer:
       'Yes. Every workspace and deployed project runs with strict logical tenant isolation, owner-scoped server queries, and row-level authorization policies so one organization can never read or modify another team’s data.',
   },
@@ -268,7 +268,7 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({
           >
             <BrandLogo size={28} className="shrink-0" />
             <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0">
-              Selvix AI Studio
+              Selvix AI Builder
             </span>
           </button>
 
@@ -415,7 +415,7 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({
                 >
                   <BrandLogo size={28} />
                   <span className="font-display text-base font-bold text-slate-950">
-                    Selvix AI Studio
+                    Selvix AI Builder
                   </span>
                 </button>
                 <button
@@ -561,7 +561,7 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({
             className="text-xs sm:text-sm font-semibold text-slate-600 flex items-center justify-center gap-2"
           >
             <ShieldCheck className="w-4 h-4 text-[#0B57D0]" />
-            <span>Security at Selvix AI Studio</span>
+            <span>Security at Selvix AI Builder</span>
           </motion.div>
 
           <motion.h1
@@ -580,7 +580,7 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({
             transition={{ duration: 0.48, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
             className="text-base sm:text-lg text-slate-600 max-w-xl mx-auto leading-relaxed"
           >
-            Selvix AI Studio brings together platform security, app-level controls, and encrypted data protections to help you or your team ship safely.
+            Selvix AI Builder brings together platform security, app-level controls, and encrypted data protections to help you or your team ship safely.
           </motion.p>
 
           <motion.div
@@ -794,7 +794,7 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({
                 Independently certified
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Selvix AI Studio aligns with AIUC-1 security principles designed specifically for AI coding agents, paired with SOC 2 Type II and ISO 27001 operational assurances.
+                Selvix AI Builder aligns with AIUC-1 security principles designed specifically for AI coding agents, paired with SOC 2 Type II and ISO 27001 operational assurances.
               </p>
             </div>
           </motion.article>
@@ -1294,7 +1294,7 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({
             >
               <BrandLogo size={30} />
               <span className="font-display font-bold text-base text-white">
-                Selvix AI Studio
+                Selvix AI Builder
               </span>
             </button>
             <div data-no-translate="true" className="text-xs text-slate-400 font-mono">
@@ -1395,7 +1395,7 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({
           </div>
 
           <div className="pt-6 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-500">
-            <div>© {new Date().getFullYear()} Selvix AI Studio. Engineered with security by default.</div>
+            <div>© {new Date().getFullYear()} Selvix AI Builder. Engineered with security by default.</div>
             <LanguageSelector variant="footer" />
           </div>
         </div>

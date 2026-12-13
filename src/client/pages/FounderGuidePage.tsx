@@ -265,7 +265,7 @@ export const FounderGuidePage: React.FC<FounderGuidePageProps> = ({
           >
             <BrandLogo size={28} className="shrink-0" />
             <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0">
-              Selvix AI Studio
+              Selvix AI Builder
             </span>
           </button>
 
@@ -412,7 +412,7 @@ export const FounderGuidePage: React.FC<FounderGuidePageProps> = ({
                 >
                   <BrandLogo size={28} />
                   <span className="font-display text-base font-bold text-slate-950">
-                    Selvix AI Studio
+                    Selvix AI Builder
                   </span>
                 </button>
                 <button
@@ -906,7 +906,7 @@ export const FounderGuidePage: React.FC<FounderGuidePageProps> = ({
             >
               <BrandLogo size={28} />
               <span className="font-display font-bold text-base text-white">
-                Selvix AI Studio
+                Selvix AI Builder
               </span>
             </button>
             <div className="flex flex-wrap items-center gap-5 text-xs text-slate-400">
@@ -926,7 +926,7 @@ export const FounderGuidePage: React.FC<FounderGuidePageProps> = ({
           </div>
 
           <div className="pt-6 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-500">
-            <div>© {new Date().getFullYear()} Selvix AI Studio · {domainConfig.studioDomain}</div>
+            <div>© {new Date().getFullYear()} Selvix AI Builder · {domainConfig.studioDomain}</div>
             <LanguageSelector variant="footer" />
           </div>
         </div>

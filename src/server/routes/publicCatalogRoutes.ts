@@ -189,7 +189,7 @@ publicCatalogRouter.post('/translate', translateRateLimiter, async (req, res) =>
                 text:
                   `Translate the following JSON array of UI strings from English into ${meta.name} (${meta.nativeName}, ISO code "${meta.code}"). ` +
                   `Return a JSON object with a "translations" array of the exact same length and order. ` +
-                  `Keep brand names ("Selvix", "Selvix AI Studio", "M-Pesa", "Mixx by Yas", "Stripe", "PayPal", "GitHub", "Google", "Apple"), URLs, emails, and placeholders unchanged.\n\n` +
+                  `Keep brand names ("Selvix", "Selvix AI Builder", "M-Pesa", "Mixx by Yas", "Stripe", "PayPal", "GitHub", "Google", "Apple"), URLs, emails, and placeholders unchanged.\n\n` +
                   JSON.stringify(uncached),
               },
             ],

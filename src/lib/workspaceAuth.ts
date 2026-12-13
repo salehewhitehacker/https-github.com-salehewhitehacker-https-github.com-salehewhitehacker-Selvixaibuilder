@@ -159,7 +159,7 @@ export async function sendGmailMessage(
   params: { to: string; subject: string; body: string }
 ): Promise<{ id: string }> {
   const to = params.to.trim();
-  const subject = params.subject.trim() || 'Message from Selvix AI Studio';
+  const subject = params.subject.trim() || 'Message from Selvix AI Builder';
   const body = params.body.trim();
   if (!to || !body) {
     throw new Error('Recipient email and message body are required.');

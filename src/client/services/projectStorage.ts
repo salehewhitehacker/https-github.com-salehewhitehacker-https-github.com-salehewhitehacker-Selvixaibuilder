@@ -41,7 +41,7 @@ const DEFAULT_PROFILE: UserProfile = {
   id: 'user-selvix-local',
   fullName: 'Selvix Builder',
   email: 'selvixtechnology@gmail.com',
-  workspaceName: 'Selvix Studio',
+  workspaceName: 'Selvix Builder',
   role: 'Founder & Product Architect',
   region: 'Africa · Global',
   planTier: 'Free',

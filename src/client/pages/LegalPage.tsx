@@ -175,7 +175,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({
             >
               <BrandLogo size={24} />
               <span className="font-display text-sm font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap">
-                Selvix AI Studio
+                Selvix AI Builder
               </span>
             </button>
           </div>
@@ -428,7 +428,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({
       </main>
 
       <footer className="border-t border-slate-200/80 dark:border-white/10 py-6 px-4 sm:px-8 text-center text-xs text-slate-500 dark:text-slate-400">
-        © {new Date().getFullYear()} Selvix AI Studio. All rights reserved.
+        © {new Date().getFullYear()} Selvix AI Builder. All rights reserved.
       </footer>
     </div>
   );

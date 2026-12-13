@@ -75,7 +75,7 @@ async function startServer() {
     const firebaseConfigured = isFirebaseAdminConfigured();
     res.status(dbHealth.connected ? 200 : 503).json({
       ok: dbHealth.connected,
-      service: 'SELVIX AI STUDIO',
+      service: 'SELVIX AI BUILDER',
       databaseConfigured: dbHealth.configured,
       databaseConnected: dbHealth.connected,
       ...(dbHealth.error ? { databaseError: dbHealth.error } : {}),
@@ -236,7 +236,7 @@ async function startServer() {
       ? rawPort
       : `http://0.0.0.0:${targetPort}`;
     console.log(
-      `SELVIX AI STUDIO listening on ${targetLabel} (${isProd ? 'production' : 'development'})`
+      `SELVIX AI BUILDER listening on ${targetLabel} (${isProd ? 'production' : 'development'})`
     );
   };
 
@@ -247,12 +247,12 @@ async function startServer() {
     : app.listen(targetPort, '0.0.0.0', onListening);
 
   httpServer.on('error', (err) => {
-    console.error('Failed to bind SELVIX AI STUDIO HTTP server:', err);
+    console.error('Failed to bind SELVIX AI BUILDER HTTP server:', err);
     process.exit(1);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start SELVIX AI STUDIO server:', err);
+  console.error('Failed to start SELVIX AI BUILDER server:', err);
   process.exit(1);
 });

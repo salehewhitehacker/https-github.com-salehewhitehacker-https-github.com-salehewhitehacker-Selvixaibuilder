@@ -655,7 +655,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {form.hasPassword
-                ? 'Update your Selvix AI Studio login password.'
+                ? 'Update your Selvix AI Builder login password.'
                 : 'You signed in via Google or GitHub. Set a password if you would also like to sign in with your email and password.'}
             </p>
           </div>

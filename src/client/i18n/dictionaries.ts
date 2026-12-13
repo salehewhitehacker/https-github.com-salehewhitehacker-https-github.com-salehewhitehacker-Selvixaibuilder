@@ -28,8 +28,8 @@ const SW_DICTIONARY: PhraseDict = {
 
   // Hero & Composer
   'Build something remarkable': 'Jenga kitu cha kipekee',
-  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Studio.':
-    'Leta bidhaa mpya, duka la mtandaoni, mfumo wa ndani, au lango zima la biashara maishani ukitumia Selvix AI Studio.',
+  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Builder.':
+    'Leta bidhaa mpya, duka la mtandaoni, mfumo wa ndani, au lango zima la biashara maishani ukitumia Selvix AI Builder.',
   'Describe the website or app you want to build...':
     'Eleza tovuti au programu unayotaka kuijenga...',
   'Pick a starter prompt': 'Chagua mfano wa maelezo',
@@ -86,8 +86,8 @@ const SW_DICTIONARY: PhraseDict = {
   'Every prompt runs through structured planning, clean TypeScript/React generation, live sandbox verification, and zero-cost error auto-fixing.':
     'Kila maelezo hupitia upangaji makini, uandishi safi wa TypeScript/React, uhakiki wa moja kwa moja, na urekebishaji hitilafu bila gharama.',
   'Try the Builder': 'Jaribu Kijenzi',
-  'Solo founders, agencies, and growing companies build with Selvix AI Studio.':
-    'Waanzilishi binafsi, mashirika, na kampuni zinazokua hujenga kupitia Selvix AI Studio.',
+  'Solo founders, agencies, and growing companies build with Selvix AI Builder.':
+    'Waanzilishi binafsi, mashirika, na kampuni zinazokua hujenga kupitia Selvix AI Builder.',
   'See customer stories': 'Soma hadithi za wateja',
   'Prompt to live app preview': 'Kutoka maelezo hadi tovuti mubashara',
   'Real React, Tailwind & TypeScript output': 'Msimbo halisi wa React, Tailwind na TypeScript',
@@ -105,15 +105,15 @@ const SW_DICTIONARY: PhraseDict = {
   'Hide details': 'Ficha maelezo',
   'Before Selvix': 'Kabla ya Selvix',
   'Production Outcome': 'Matokeo Halisi',
-  'How product teams ship client demos and payment portals 4x faster with Selvix AI Studio':
-    'Jinsi timu za bidhaa zinavyozindua tovuti na mifumo ya malipo kwa kasi mara 4 zaidi na Selvix AI Studio',
+  'How product teams ship client demos and payment portals 4x faster with Selvix AI Builder':
+    'Jinsi timu za bidhaa zinavyozindua tovuti na mifumo ya malipo kwa kasi mara 4 zaidi na Selvix AI Builder',
   'less time from brief to demo': 'muda mfupi zaidi kutoka wazo hadi hakikisho',
   'interactive apps built per week': 'programu shirikishi zinazojengwa kila wiki',
   'average first working build': 'wastani wa toleo la kwanza linalofanya kazi',
-  'Instead of wiring boilerplate layouts and payment forms from scratch before every client pitch, the team describes the workflow in Selvix AI Studio, iterates live with Click-to-Edit, and exports or publishes straight from the dashboard.':
-    'Badala ya kuunda miundo ya msingi na fomu za malipo kutoka mwanzo kila mara, timu hueleza mfumo katika Selvix AI Studio, hurekebisha moja kwa moja kwa Click-to-Edit, na kuchapisha au kupakua moja kwa moja kutoka dashibodi.',
-  'Replaced three disconnected SaaS subscriptions with a unified inventory and mobile money portal built in Selvix AI Studio.':
-    'Walibadilisha mifumo mitatu tofauti kwa mfumo mmoja wa hesabu za bidhaa na malipo ya simu uliojengwa katika Selvix AI Studio.',
+  'Instead of wiring boilerplate layouts and payment forms from scratch before every client pitch, the team describes the workflow in Selvix AI Builder, iterates live with Click-to-Edit, and exports or publishes straight from the dashboard.':
+    'Badala ya kuunda miundo ya msingi na fomu za malipo kutoka mwanzo kila mara, timu hueleza mfumo katika Selvix AI Builder, hurekebisha moja kwa moja kwa Click-to-Edit, na kuchapisha au kupakua moja kwa moja kutoka dashibodi.',
+  'Replaced three disconnected SaaS subscriptions with a unified inventory and mobile money portal built in Selvix AI Builder.':
+    'Walibadilisha mifumo mitatu tofauti kwa mfumo mmoja wa hesabu za bidhaa na malipo ya simu uliojengwa katika Selvix AI Builder.',
   'Manual WhatsApp orders and spreadsheet stock tracking across 4 branches.':
     'Oda za mikono kupitia WhatsApp na ufuatiliaji wa bidhaa kwenye majedwali katika matawi 4.',
   'Launched a custom React storefront + admin ledger in under 48 hours, saving $640/month.':
@@ -193,13 +193,13 @@ const SW_DICTIONARY: PhraseDict = {
   'Close': 'Funga',
   'Close templates gallery': 'Funga maktaba ya violezo',
   'Close legal dialog': 'Funga dirisha la sheria',
-  'Selvix AI Studio Starter Templates': 'Violezo vya Kuanzia vya Selvix AI Studio',
+  'Selvix AI Builder Starter Templates': 'Violezo vya Kuanzia vya Selvix AI Builder',
   'Pick any starter template to sign up and customize immediately.':
     'Chagua kiolezo chochote ili kujisajili na kukibadilisha mara moja.',
-  'Selvix AI Studio — Terms of Service': 'Selvix AI Studio — Masharti ya Huduma',
-  'Selvix AI Studio — Privacy Policy': 'Selvix AI Studio — Sera ya Faragha',
-  'Selvix AI Studio empowers you to build, edit, preview, export, and publish web applications. You retain ownership of all source code generated in your workspace.':
-    'Selvix AI Studio inakuwezesha kujenga, kuhariri, kuhakiki, kupakua, na kuchapisha programu za wavuti. Unabaki na umiliki wa msimbo wote unaotengenezwa kwenye eneo lako la kazi.',
+  'Selvix AI Builder — Terms of Service': 'Selvix AI Builder — Masharti ya Huduma',
+  'Selvix AI Builder — Privacy Policy': 'Selvix AI Builder — Sera ya Faragha',
+  'Selvix AI Builder empowers you to build, edit, preview, export, and publish web applications. You retain ownership of all source code generated in your workspace.':
+    'Selvix AI Builder inakuwezesha kujenga, kuhariri, kuhakiki, kupakua, na kuchapisha programu za wavuti. Unabaki na umiliki wa msimbo wote unaotengenezwa kwenye eneo lako la kazi.',
   'Free accounts include starter credits and display the Selvix watermark badge on published previews. Paid plans unlock higher monthly credits and white-label deployments.':
     'Akaunti za bure zinajumuisha salio la kuanzia na huonyesha alama ya Selvix kwenye hakikisho. Vifurushi vya kulipia hufungua salio kubwa na machapisho bila alama.',
   'User authentication tokens, project configurations, and secrets are protected using PostgreSQL Row-Level Security and encrypted credential storage.':
@@ -210,7 +210,7 @@ const SW_DICTIONARY: PhraseDict = {
   'Trusted across leading stacks & payment networks worldwide':
     'Inaaminika katika mifumo ya kisasa na mitandao ya malipo duniani kote',
   '4.9 Developer Experience': '4.9 Uzoefu wa Wasanidi',
-  'Instant Multi-Agent Studio': 'Studio ya Mawakala Wengi wa Papo Hapo',
+  'Instant Multi-Agent Builder': 'Kijenzi cha Mawakala Wengi wa Papo Hapo',
   'AI-powered tools to ship remarkably fast': 'Zana za AI zilizoundwa kuzindua miradi kwa kasi kubwa',
   'From simple storefronts to complex SaaS portals, plan, build, and deploy everything inside one cohesive Selvix workspace.':
     'Kuanzia maduka rahisi hadi mifumo mikubwa ya SaaS, panga, jenga, na uchapishe kila kitu ndani ya sehemu moja ya Selvix.',
@@ -237,13 +237,13 @@ const SW_DICTIONARY: PhraseDict = {
   'All languages': 'Lugha zote',
 
   // Auth Page
-  'Back to Selvix AI Studio': 'Rudi Selvix AI Studio',
+  'Back to Selvix AI Builder': 'Rudi Selvix AI Builder',
   'Create your account': 'Fungua akaunti yako',
   'Welcome back': 'Karibu tena',
-  'Start building full-stack apps and websites with Selvix AI Studio.':
-    'Anza kujenga programu na tovuti kamili ukitumia Selvix AI Studio.',
-  'Sign in to continue to your Selvix AI Studio projects.':
-    'Ingia ili kuendelea na miradi yako ya Selvix AI Studio.',
+  'Start building full-stack apps and websites with Selvix AI Builder.':
+    'Anza kujenga programu na tovuti kamili ukitumia Selvix AI Builder.',
+  'Sign in to continue to your Selvix AI Builder projects.':
+    'Ingia ili kuendelea na miradi yako ya Selvix AI Builder.',
   'Continue with Google': 'Endelea na Google',
   'Continue with GitHub': 'Endelea na GitHub',
   'Continue with Apple': 'Endelea na Apple',
@@ -264,7 +264,7 @@ const SW_DICTIONARY: PhraseDict = {
   'OR': 'AU',
   'Already have an account?': 'Tayari una akaunti?',
   "Don't have an account?": 'Huna akaunti bado?',
-  'New to Selvix AI Studio?': 'Mgeni katika Selvix AI Studio?',
+  'New to Selvix AI Builder?': 'Mgeni katika Selvix AI Builder?',
   'Create account': 'Fungua akaunti',
   'Create Account': 'Fungua Akaunti',
   'Sign up': 'Jisajili',
@@ -278,8 +278,8 @@ const SW_DICTIONARY: PhraseDict = {
   'SSO & RBAC are available on': 'SSO na RBAC zinapatikana kwenye vifurushi vya',
   'Business and Enterprise': 'Biashara na Enterprise',
   'plans': 'vifurushi',
-  'Selvix AI Studio lets you generate, edit, preview, export, and publish web applications. You retain ownership of the source code you generate and export from your workspace.':
-    'Selvix AI Studio inakuwezesha kuunda, kuhariri, kuhakiki, kupakua, na kuchapisha programu za wavuti. Unabaki na umiliki wa msimbo unaozalisha na kupakua.',
+  'Selvix AI Builder lets you generate, edit, preview, export, and publish web applications. You retain ownership of the source code you generate and export from your workspace.':
+    'Selvix AI Builder inakuwezesha kuunda, kuhariri, kuhakiki, kupakua, na kuchapisha programu za wavuti. Unabaki na umiliki wa msimbo unaozalisha na kupakua.',
   'Free accounts include starter credits and carry the Selvix badge on published previews. Upgrading to a paid tier removes the badge where configured.':
     'Akaunti za bure zinajumuisha salio la kuanzia na zina alama ya Selvix kwenye hakikisho. Kupanda kwenda kifurushi cha kulipia huondoa alama hiyo.',
   'Your authentication tokens, project configurations, and secrets are protected on the server with PostgreSQL Row-Level Security and encrypted credential storage.':
@@ -338,7 +338,7 @@ const SW_DICTIONARY: PhraseDict = {
   // Dashboard / Home
   'Describe It. Build It. Launch It.': 'Eleza. Jenga. Zindua.',
   'New': 'Mpya',
-  'Introducing Selvix AI Studio': 'Tunakuletea Selvix AI Studio',
+  'Introducing Selvix AI Builder': 'Tunakuletea Selvix AI Builder',
   'What should we build,': 'Tujenge nini,',
   'My projects': 'Miradi yangu',
   'Browse all': 'Tazama yote',
@@ -377,8 +377,8 @@ const SW_DICTIONARY: PhraseDict = {
   'Workspace Settings': 'Mipangilio ya Eneo la Kazi',
   'Back to Dashboard': 'Rudi Dashibodi',
   'Display Language': 'Lugha ya Tovuti',
-  'Choose the language used across Selvix AI Studio menus, buttons, and pages.':
-    'Chagua lugha inayotumika kwenye menyu, vitufe, na kurasa zote za Selvix AI Studio.',
+  'Choose the language used across Selvix AI Builder menus, buttons, and pages.':
+    'Chagua lugha inayotumika kwenye menyu, vitufe, na kurasa zote za Selvix AI Builder.',
   'Interface & Editor Preferences': 'Mapendeleo ya Kiolesura na Kihariri',
   'Auto-refresh Sandboxed Preview': 'Onyesha upya hakikisho kiotomatiki',
   'Automatically re-bundle when files are saved or updated by AI.':
@@ -628,8 +628,8 @@ const FR_DICTIONARY: PhraseDict = {
   'Get started': 'Commencer',
   'Resources': 'Ressources',
   'Build something remarkable': 'Créez quelque chose de remarquable',
-  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Studio.':
-    'Donnez vie à un nouveau produit, une boutique en ligne, un outil interne ou un portail complet avec Selvix AI Studio.',
+  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Builder.':
+    'Donnez vie à un nouveau produit, une boutique en ligne, un outil interne ou un portail complet avec Selvix AI Builder.',
   'Describe the website or app you want to build...': 'Décrivez le site ou l’application à créer...',
   'Build': 'Créer',
   'Plan': 'Planifier',
@@ -657,10 +657,10 @@ const FR_DICTIONARY: PhraseDict = {
   'Continue with Apple': 'Continuer avec Apple',
   'Continue': 'Continuer',
   'Already have an account?': 'Vous avez déjà un compte ?',
-  'New to Selvix AI Studio?': 'Nouveau sur Selvix AI Studio ?',
+  'New to Selvix AI Builder?': 'Nouveau sur Selvix AI Builder ?',
   'Create account': 'Créer un compte',
   'Create Account': 'Créer un compte',
-  'Back to Selvix AI Studio': 'Retour à Selvix AI Studio',
+  'Back to Selvix AI Builder': 'Retour à Selvix AI Builder',
   'Home': 'Accueil',
   'Analytics': 'Analytique',
   'Search': 'Rechercher',
@@ -702,8 +702,8 @@ const AR_DICTIONARY: PhraseDict = {
   'Get started': 'ابدأ الآن',
   'Resources': 'الموارد',
   'Build something remarkable': 'ابنِ شيئًا استثنائيًا',
-  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Studio.':
-    'أطلق منتجًا جديدًا أو متجرًا إلكترونيًا أو أداة داخلية أو بوابة أعمال متكاملة مع Selvix AI Studio.',
+  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Builder.':
+    'أطلق منتجًا جديدًا أو متجرًا إلكترونيًا أو أداة داخلية أو بوابة أعمال متكاملة مع Selvix AI Builder.',
   'Describe the website or app you want to build...': 'صف الموقع أو التطبيق الذي تريد بناءه...',
   'Build': 'بناء',
   'Plan': 'تخطيط',
@@ -731,7 +731,7 @@ const AR_DICTIONARY: PhraseDict = {
   'Continue with Apple': 'المتابعة باستخدام Apple',
   'Continue': 'متابعة',
   'Already have an account?': 'هل لديك حساب بالفعل؟',
-  'Back to Selvix AI Studio': 'العودة إلى Selvix AI Studio',
+  'Back to Selvix AI Builder': 'العودة إلى Selvix AI Builder',
   'Home': 'الرئيسية',
   'Analytics': 'التحليلات',
   'Search': 'بحث',
@@ -771,8 +771,8 @@ const ES_DICTIONARY: PhraseDict = {
   'Get started': 'Comenzar',
   'Resources': 'Recursos',
   'Build something remarkable': 'Construye algo extraordinario',
-  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Studio.':
-    'Da vida a un nuevo producto, tienda online, herramienta interna o portal empresarial completo con Selvix AI Studio.',
+  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Builder.':
+    'Da vida a un nuevo producto, tienda online, herramienta interna o portal empresarial completo con Selvix AI Builder.',
   'Describe the website or app you want to build...': 'Describe el sitio web o aplicación que quieres crear...',
   'Build': 'Construir',
   'Plan': 'Planificar',
@@ -794,7 +794,7 @@ const ES_DICTIONARY: PhraseDict = {
   'Continue with GitHub': 'Continuar con GitHub',
   'Continue with Apple': 'Continuar con Apple',
   'Continue': 'Continuar',
-  'Back to Selvix AI Studio': 'Volver a Selvix AI Studio',
+  'Back to Selvix AI Builder': 'Volver a Selvix AI Builder',
   'Home': 'Inicio',
   'Analytics': 'Analítica',
   'Search': 'Buscar',
@@ -833,8 +833,8 @@ const PT_DICTIONARY: PhraseDict = {
   'Get started': 'Começar',
   'Resources': 'Recursos',
   'Build something remarkable': 'Construa algo extraordinário',
-  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Studio.':
-    'Dê vida a um novo produto, loja online, ferramenta interna ou portal completo com o Selvix AI Studio.',
+  'Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Builder.':
+    'Dê vida a um novo produto, loja online, ferramenta interna ou portal completo com o Selvix AI Builder.',
   'Describe the website or app you want to build...': 'Descreva o site ou aplicativo que deseja criar...',
   'Build': 'Construir',
   'Plan': 'Planejar',
@@ -1192,7 +1192,7 @@ export function lookupLocalTranslation(sourceText: string, targetLang: string): 
   if (exact !== undefined) return exact;
 
   // Dynamic patterns (e.g. copyright line, project counts, chats/files, dynamic domain previews)
-  const copyrightMatch = trimmed.match(/^(©\s*\d{4}\s+Selvix AI Studio\.)\s+All rights reserved\.$/);
+  const copyrightMatch = trimmed.match(/^(©\s*\d{4}\s+Selvix AI Builder\.)\s+All rights reserved\.$/);
   if (copyrightMatch) {
     const tail = lookupLocalTranslation('All rights reserved.', targetLang);
     if (tail) return `${copyrightMatch[1]} ${tail}`;

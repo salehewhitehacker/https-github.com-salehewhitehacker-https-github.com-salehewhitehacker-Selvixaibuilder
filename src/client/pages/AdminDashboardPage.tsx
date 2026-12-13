@@ -1401,7 +1401,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         publishDomain: updated.config.publishDomain,
         supportEmail: updated.config.supportEmail,
       });
-      notify('ok', 'Selvix AI Studio & Published Projects domains updated live across platform.');
+      notify('ok', 'Selvix AI Builder & Published Projects domains updated live across platform.');
       onCatalogUpdated();
       await loadAllAdminData();
     } catch (err) {
@@ -3953,7 +3953,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   {confirmDeleteAllTpls && (
                     <div className="rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
                       <div className="text-xs text-red-800 dark:text-red-200 font-medium">
-                        Delete all {templatesList.length} template(s) from Selvix AI Studio? You can add new ones or restore starter defaults anytime.
+                        Delete all {templatesList.length} template(s) from Selvix AI Builder? You can add new ones or restore starter defaults anytime.
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -5378,7 +5378,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
 
                       <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                        <label className="block text-xs font-bold">Primary Studio Domain</label>
+                        <label className="block text-xs font-bold">Primary Builder Domain</label>
                         <input
                           type="text"
                           disabled={!isSuperAdmin}
@@ -6257,12 +6257,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         Domain Management
                       </h1>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Configure your main Selvix AI Studio domain and custom base domain for published user projects, inspect live DNS &amp; SSL certificates, and copy DNS setup records.
+                        Configure your main Selvix AI Builder domain and custom base domain for published user projects, inspect live DNS &amp; SSL certificates, and copy DNS setup records.
                       </p>
                     </div>
                     <div className="flex items-center gap-2 text-[11px] font-mono">
                       <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] text-slate-600 dark:text-slate-300">
-                        Studio: {activeStudioDomain}
+                        Builder: {activeStudioDomain}
                       </span>
                       <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] text-slate-600 dark:text-slate-300">
                         Apps: *.{activePublishDomain}
@@ -6270,7 +6270,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Studio & Published Domain Settings Form */}
+                  {/* Builder & Published Domain Settings Form */}
                   <form
                     onSubmit={handleSaveDomainSettings}
                     className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-5"
@@ -6278,7 +6278,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                          Studio &amp; Published Project Domains
+                          Builder &amp; Published Project Domains
                         </h2>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                           Updates propagate dynamically across watermark badges, live preview URLs, ZIP exports, and AI project prompts without rebuilding the app.
@@ -6294,7 +6294,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <div className="grid md:grid-cols-3 gap-4">
                       <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
                         <label className="block text-xs font-bold text-slate-800 dark:text-slate-100">
-                          Main Studio Domain
+                          Main Builder Domain
                         </label>
                         <input
                           type="text"
@@ -6443,7 +6443,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 <div className="min-w-0">
                                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                                     {chk.role === 'studio'
-                                      ? 'Main Studio Domain'
+                                      ? 'Main Builder Domain'
                                       : chk.role === 'publish'
                                       ? 'Published Projects Domain'
                                       : 'Custom Domain Test'}

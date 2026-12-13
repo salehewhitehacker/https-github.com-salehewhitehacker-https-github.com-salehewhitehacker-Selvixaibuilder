@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="public/selvix-favicon.svg" alt="SELVIX AI STUDIO Logo" width="72" height="72" />
+  <img src="public/selvix-favicon.svg" alt="SELVIX AI BUILDER Logo" width="72" height="72" />
 </p>
 
-<h1 align="center">SELVIX AI STUDIO</h1>
+<h1 align="center">SELVIX AI BUILDER</h1>
 
 <p align="center">
   AI-powered full-stack React &amp; TypeScript application builder with live browser sandbox preview, multi-agent code generation, team project sharing, deployments, and cPanel / Passenger Node.js 22 hosting support.

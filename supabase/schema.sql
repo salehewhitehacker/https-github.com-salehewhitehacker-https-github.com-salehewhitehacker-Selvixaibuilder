@@ -1,5 +1,5 @@
 -- ============================================================================
--- SELVIX AI STUDIO — Supabase PostgreSQL Schema & Row Level Security (RLS)
+-- SELVIX AI BUILDER — Supabase PostgreSQL Schema & Row Level Security (RLS)
 -- Paste and execute this entire script inside Supabase Dashboard -> SQL Editor.
 -- All statements are idempotent (safe to re-run without dropping existing data).
 -- ============================================================================

@@ -68,7 +68,7 @@ function formatPublicUserDto(
     uid: fallback.uid,
     email: userRow?.email ?? fallback.email,
     fullName: userRow?.fullName ?? fallback.fullName,
-    workspaceName: userRow?.workspaceName ?? `${(fallback.fullName || 'Selvix').split(' ')[0]} Studio`,
+    workspaceName: userRow?.workspaceName ?? `${(fallback.fullName || 'Selvix').split(' ')[0]} Builder`,
     region: userRow?.region ?? 'Africa / Global',
     planTier: userRow?.planTier ?? 'Free',
     monthlyCreditsLimit: userRow?.monthlyCreditsLimit ?? 30,
@@ -1837,7 +1837,7 @@ async function handleGitHubOAuthCallback(req: Request, res: Response): Promise<v
     const ghHeaders = {
       Authorization: `Bearer ${tokenJson.access_token}`,
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'SELVIX-AI-STUDIO',
+      'User-Agent': 'SELVIX-AI-BUILDER',
     };
 
     const [ghUserRes, ghEmailsRes] = await Promise.all([

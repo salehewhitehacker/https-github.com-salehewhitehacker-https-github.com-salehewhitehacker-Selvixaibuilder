@@ -218,7 +218,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <div className="flex items-center gap-2">
               <BrandLogo size={20} className="shrink-0" />
               <span className="font-semibold tracking-wide text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                SELVIX AI STUDIO
+                SELVIX AI BUILDER
               </span>
             </div>
             <div className="flex items-center gap-3 shrink-0">
@@ -253,7 +253,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   New
                 </span>
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                  Introducing Selvix AI Studio
+                  Introducing Selvix AI Builder
                 </span>
                 <ArrowRight className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
               </button>

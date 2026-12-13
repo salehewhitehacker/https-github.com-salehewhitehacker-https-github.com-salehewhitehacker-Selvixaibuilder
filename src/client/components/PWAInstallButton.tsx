@@ -43,7 +43,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         type="button"
         onClick={() => void install()}
         className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border border-slate-300/90 dark:border-white/15 bg-white/90 dark:bg-white/[0.06] text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        title="Install Selvix AI Studio app"
+        title="Install Selvix AI Builder app"
       >
         <Download className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
         <span>Install App</span>
@@ -73,7 +73,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             type="button"
             onClick={() => setShowIOSGuide(true)}
             className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full border border-slate-300/90 dark:border-white/15 bg-white/90 dark:bg-white/[0.06] text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Install Selvix AI Studio on iPhone or iPad"
+            title="Install Selvix AI Builder on iPhone or iPad"
           >
             <Smartphone className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
             <span className="hidden xs:inline">Install App</span>
@@ -94,7 +94,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   <BrandLogo size={28} />
                   <div>
                     <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                      Install Selvix AI Studio
+                      Install Selvix AI Builder
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       Add to your iPhone or iPad Home Screen

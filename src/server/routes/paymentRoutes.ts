@@ -288,7 +288,7 @@ paymentRouter.post('/checkout', async (req, res) => {
           success_url: `${origin}/?payment_ref=${reference}`,
           cancel_url: `${origin}/?payment_cancelled=${reference}`,
           'line_items[0][price_data][currency]': currency.toLowerCase(),
-          'line_items[0][price_data][product_data][name]': `Selvix AI Studio — ${planTier} (+${creditsAdded} credits)`,
+          'line_items[0][price_data][product_data][name]': `Selvix AI Builder — ${planTier} (+${creditsAdded} credits)`,
           'line_items[0][price_data][unit_amount]': String(
             currency === 'USD' || currency === 'EUR' ? amount * 100 : amount * 100
           ),
@@ -338,7 +338,7 @@ paymentRouter.post('/checkout', async (req, res) => {
               name: userEmail.split('@')[0],
             },
             customizations: {
-              title: 'Selvix AI Studio',
+              title: 'Selvix AI Builder',
               description: `${planTier} (+${creditsAdded} AI credits)`,
             },
           }),

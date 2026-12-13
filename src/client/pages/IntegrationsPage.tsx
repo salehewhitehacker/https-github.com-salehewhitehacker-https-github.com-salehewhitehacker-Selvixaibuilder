@@ -1479,7 +1479,7 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
               <div>
                 <span className="text-slate-500">Subject:</span>{' '}
                 <span className="font-semibold text-slate-900 dark:text-white">
-                  {mailSubject || 'Message from Selvix AI Studio'}
+                  {mailSubject || 'Message from Selvix AI Builder'}
                 </span>
               </div>
               <div className="pt-1 border-t border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 whitespace-pre-wrap max-h-28 overflow-y-auto">

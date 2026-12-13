@@ -181,8 +181,8 @@ export async function buildDnsInstructions(config: DomainConfigDTO): Promise<{
       ttl: 'Auto / 300',
       note:
         studioParsed.hostLabel === '@'
-          ? `Points root domain ${config.studioDomain} to your Selvix AI Studio server.`
-          : `Points subdomain ${config.studioDomain} to your Selvix AI Studio server.`,
+          ? `Points root domain ${config.studioDomain} to your Selvix AI Builder server.`
+          : `Points subdomain ${config.studioDomain} to your Selvix AI Builder server.`,
     },
     {
       id: 'publish-root',

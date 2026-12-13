@@ -546,7 +546,7 @@ publicAppRouter.get('/:slug', async (req, res) => {
       <div class="text-xs font-mono uppercase tracking-widest text-orange-400">404 · SELVIX HOSTING</div>
       <h1 class="text-2xl font-bold">Deployment Not Found</h1>
       <p class="text-sm text-slate-400">No deployment exists at <span class="font-mono text-white">/app/${escapeHtml(slug)}</span> (future domain: <span class="font-mono text-orange-300">${escapeHtml(slug)}.${escapeHtml(baseDomain)}</span>).</p>
-      <a href="/" class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#155EEF] hover:bg-blue-600 text-sm font-semibold">Open Selvix AI Studio</a>
+      <a href="/" class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#155EEF] hover:bg-blue-600 text-sm font-semibold">Open Selvix AI Builder</a>
     </div>
   </body>
 </html>`);
@@ -567,7 +567,7 @@ publicAppRouter.get('/:slug', async (req, res) => {
       <div class="text-xs font-mono uppercase tracking-widest text-red-400">403 · SELVIX MODERATION</div>
       <h1 class="text-2xl font-bold">Site Suspended</h1>
       <p class="text-sm text-slate-400"><span class="font-mono text-white">${escapeHtml(slug)}.${escapeHtml(baseDomain)}</span> has been suspended by Selvix administration.</p>
-      <a href="/" class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#155EEF] hover:bg-blue-600 text-sm font-semibold">Visit Selvix AI Studio</a>
+      <a href="/" class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#155EEF] hover:bg-blue-600 text-sm font-semibold">Visit Selvix AI Builder</a>
     </div>
   </body>
 </html>`);

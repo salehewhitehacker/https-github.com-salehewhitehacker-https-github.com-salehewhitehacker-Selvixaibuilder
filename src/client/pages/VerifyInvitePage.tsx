@@ -123,7 +123,7 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
           className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1222] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06]"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Selvix AI Studio</span>
+          <span>Back to Selvix AI Builder</span>
         </button>
       </header>
 

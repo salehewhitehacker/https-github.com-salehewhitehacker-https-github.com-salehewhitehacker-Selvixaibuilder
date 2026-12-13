@@ -125,7 +125,7 @@ export const HelpSupportPage: React.FC<HelpSupportPageProps> = ({
                 Legal &amp; Platform Policies
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Review the full Privacy Policy and Terms of Service governing Selvix AI Studio.
+                Review the full Privacy Policy and Terms of Service governing Selvix AI Builder.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">

@@ -1,4 +1,4 @@
-# Selvix AI Studio — cPanel Apache / LiteSpeed Fast Hosting & SPA Rules
+# Selvix AI Builder — cPanel Apache / LiteSpeed Fast Hosting & SPA Rules
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /

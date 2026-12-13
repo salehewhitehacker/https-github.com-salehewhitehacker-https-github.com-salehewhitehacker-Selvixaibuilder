@@ -52,7 +52,7 @@ function readSmtpConfig(supportEmail: string): SmtpRuntimeConfig | null {
   const secure =
     secureEnv === 'true' ? true : secureEnv === 'false' ? false : port === 465;
   const rawFrom = process.env.SMTP_FROM?.trim() || user || supportEmail;
-  const from = rawFrom.includes('<') ? rawFrom : `SELVIX AI STUDIO <${rawFrom}>`;
+  const from = rawFrom.includes('<') ? rawFrom : `SELVIX AI BUILDER <${rawFrom}>`;
 
   return { host, port, secure, user, pass, from };
 }
@@ -78,7 +78,7 @@ export async function getEmailDeliveryStatus(): Promise<{
     return {
       configured: true,
       provider: 'resend',
-      fromAddress: `SELVIX AI STUDIO <${domainCfg.supportEmail}>`,
+      fromAddress: `SELVIX AI BUILDER <${domainCfg.supportEmail}>`,
     };
   }
   return { configured: false, provider: 'none', fromAddress: domainCfg.supportEmail };
@@ -142,7 +142,7 @@ async function deliverEmail(params: {
   if (tokens.resendKey) {
     try {
       const fromEmail = process.env.SMTP_FROM?.trim() || domainCfg.supportEmail;
-      const from = fromEmail.includes('<') ? fromEmail : `SELVIX AI STUDIO <${fromEmail}>`;
+      const from = fromEmail.includes('<') ? fromEmail : `SELVIX AI BUILDER <${fromEmail}>`;
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -203,7 +203,7 @@ function buildBrandedShell(params: {
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#FFFFFF;border-radius:18px;border:1px solid #E2E8F0;overflow:hidden;">
           <tr>
             <td style="background:#0B1F4A;padding:24px 28px;color:#FFFFFF;">
-              <div style="font-size:12px;font-weight:700;letter-spacing:1.8px;color:#60A5FA;text-transform:uppercase;">SELVIX AI STUDIO</div>
+              <div style="font-size:12px;font-weight:700;letter-spacing:1.8px;color:#60A5FA;text-transform:uppercase;">SELVIX AI BUILDER</div>
               <h1 style="margin:8px 0 0;font-size:22px;line-height:1.3;font-weight:700;color:#FFFFFF;">${escapeHtml(params.heading)}</h1>
             </td>
           </tr>
@@ -245,12 +245,12 @@ export async function sendWelcomeEmail(params: {
       : 'Email & Password';
 
   const html = buildBrandedShell({
-    preheader: `Karibu Selvix AI Studio, ${params.fullName}!`,
-    heading: `Karibu Selvix AI Studio, ${params.fullName || 'Builder'}!`,
+    preheader: `Karibu Selvix AI Builder, ${params.fullName}!`,
+    heading: `Karibu Selvix AI Builder, ${params.fullName || 'Builder'}!`,
     footerSupportEmail: domainCfg.supportEmail,
     bodyHtml: `
       <p style="margin:0 0 14px;">Habari <strong>${safeName}</strong>,</p>
-      <p style="margin:0 0 14px;">Akaunti yako ya <strong>Selvix AI Studio</strong> imefunguliwa kikamilifu kupitia <strong>${escapeHtml(providerLabel)}</strong>. Sasa unaweza kuunda tovuti, maduka ya mtandaoni yenye M-Pesa, na mifumo ya biashara kwa dakika chache.</p>
+      <p style="margin:0 0 14px;">Akaunti yako ya <strong>Selvix AI Builder</strong> imefunguliwa kikamilifu kupitia <strong>${escapeHtml(providerLabel)}</strong>. Sasa unaweza kuunda tovuti, maduka ya mtandaoni yenye M-Pesa, na mifumo ya biashara kwa dakika chache.</p>
       <div style="margin:22px 0;">
         <a href="${escapeHtml(safeStudioUrl)}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#0B57D0;color:#FFFFFF;font-weight:700;font-size:14px;text-decoration:none;">Fungua Workspace Yako</a>
       </div>
@@ -258,11 +258,11 @@ export async function sendWelcomeEmail(params: {
     `,
   });
 
-  const text = `Habari ${params.fullName || 'Builder'},\n\nKaribu SELVIX AI STUDIO! Akaunti yako imefunguliwa kikamilifu kupitia ${providerLabel}.\n\nFungua workspace yako hapa: ${safeStudioUrl}\n\nMsaada: ${domainCfg.supportEmail}`;
+  const text = `Habari ${params.fullName || 'Builder'},\n\nKaribu SELVIX AI BUILDER! Akaunti yako imefunguliwa kikamilifu kupitia ${providerLabel}.\n\nFungua workspace yako hapa: ${safeStudioUrl}\n\nMsaada: ${domainCfg.supportEmail}`;
 
   return deliverEmail({
     toEmail: params.toEmail,
-    subject: 'Karibu SELVIX AI STUDIO — Akaunti yako iko tayari!',
+    subject: 'Karibu SELVIX AI BUILDER — Akaunti yako iko tayari!',
     text,
     html,
   });
@@ -287,7 +287,7 @@ export async function sendPasswordResetOtpEmail(params: {
     footerSupportEmail: domainCfg.supportEmail,
     bodyHtml: `
       <p style="margin:0 0 14px;">Habari <strong>${safeName}</strong>,</p>
-      <p style="margin:0 0 16px;">Tumepokea ombi la kubadilisha nenosiri la akaunti yako ya <strong>Selvix AI Studio</strong>. Tumia namba hii ya tarakimu 6 (OTP) kuthibitisha:</p>
+      <p style="margin:0 0 16px;">Tumepokea ombi la kubadilisha nenosiri la akaunti yako ya <strong>Selvix AI Builder</strong>. Tumia namba hii ya tarakimu 6 (OTP) kuthibitisha:</p>
       <div style="margin:20px 0;padding:18px;border-radius:14px;background:#F1F5F9;border:1px solid #CBD5E1;text-align:center;">
         <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:8px;color:#0B1F4A;">${safeCode}</span>
       </div>
@@ -296,11 +296,11 @@ export async function sendPasswordResetOtpEmail(params: {
     `,
   });
 
-  const text = `Habari ${params.fullName || 'Builder'},\n\nNamba yako ya OTP ya kubadilisha nenosiri katika SELVIX AI STUDIO ni: ${params.otpCode}\nInatumika kwa dakika ${ttl}.\n\nKama hukuomba hili, puuza barua pepe hii.`;
+  const text = `Habari ${params.fullName || 'Builder'},\n\nNamba yako ya OTP ya kubadilisha nenosiri katika SELVIX AI BUILDER ni: ${params.otpCode}\nInatumika kwa dakika ${ttl}.\n\nKama hukuomba hili, puuza barua pepe hii.`;
 
   return deliverEmail({
     toEmail: params.toEmail,
-    subject: `${params.otpCode} — Namba ya OTP ya SELVIX AI STUDIO`,
+    subject: `${params.otpCode} — Namba ya OTP ya SELVIX AI BUILDER`,
     text,
     html,
   });
@@ -348,7 +348,7 @@ export async function sendProjectInviteVerificationEmail(params: {
     `,
   });
 
-  const text = `Habari ${params.inviteeName || params.toEmail},\n\n${params.ownerName} (${params.ownerEmail}) amekualika kwenye mradi "${params.projectName}" (${roleLabel}) katika SELVIX AI STUDIO.\n\nThibitisha mwaliko wako hapa ili uone mradi kwenye akaunti yako:\n${safeVerifyUrl}\n`;
+  const text = `Habari ${params.inviteeName || params.toEmail},\n\n${params.ownerName} (${params.ownerEmail}) amekualika kwenye mradi "${params.projectName}" (${roleLabel}) katika SELVIX AI BUILDER.\n\nThibitisha mwaliko wako hapa ili uone mradi kwenye akaunti yako:\n${safeVerifyUrl}\n`;
 
   return deliverEmail({
     toEmail: params.toEmail,

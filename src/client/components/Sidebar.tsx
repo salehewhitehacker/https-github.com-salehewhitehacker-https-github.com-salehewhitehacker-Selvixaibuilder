@@ -99,7 +99,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           onClick={() => handleNav('dashboard')}
           className="flex items-center gap-2 min-w-0 focus:outline-none"
-          title="Selvix AI Studio Home"
+          title="Selvix AI Builder Home"
         >
           <BrandLogo size={28} className="shrink-0" />
           {!collapsed && (
@@ -108,7 +108,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 SELVIX
               </span>
               <span className="text-[9px] font-semibold tracking-[0.16em] text-[#0B57D0] dark:text-[#60A5FA] whitespace-nowrap">
-                AI STUDIO
+                AI BUILDER
               </span>
             </div>
           )}

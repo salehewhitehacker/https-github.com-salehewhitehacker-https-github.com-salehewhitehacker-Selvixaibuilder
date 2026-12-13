@@ -66,14 +66,14 @@ class RootErrorBoundary extends React.Component<
           <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 text-center space-y-4 shadow-sm">
             <h1 className="font-display text-lg font-bold">Application update ready</h1>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              A newer version of Selvix AI Studio was loaded on the server. Reload once to sync your browser tab.
+              A newer version of Selvix AI Builder was loaded on the server. Reload once to sync your browser tab.
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
               className="px-4 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors cursor-pointer"
             >
-              Reload Selvix AI Studio
+              Reload Selvix AI Builder
             </button>
           </div>
         </div>

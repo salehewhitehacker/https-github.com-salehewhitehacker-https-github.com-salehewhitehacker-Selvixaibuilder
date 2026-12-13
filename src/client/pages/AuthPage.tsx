@@ -472,7 +472,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <BrandLogo size={18} className="shrink-0" />
-          <span>Back to Selvix AI Studio</span>
+          <span>Back to Selvix AI Builder</span>
         </button>
 
         <div className="flex items-center gap-3">
@@ -494,7 +494,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <div className="flex flex-col items-center gap-1.5">
               <BrandLogo size={54} className="drop-shadow-[0_6px_18px_rgba(11,87,208,0.22)]" />
               <span className="text-[10px] font-bold tracking-[0.2em] uppercase text-[#0B57D0] dark:text-[#60A5FA]">
-                Selvix AI Studio
+                Selvix AI Builder
               </span>
             </div>
             <div className="space-y-1">
@@ -509,8 +509,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 {step === 'otp-reset'
                   ? 'Enter the 6-digit numeric OTP sent to your email and set a new password.'
                   : mode === 'signup'
-                  ? 'Start building full-stack apps and websites with Selvix AI Studio.'
-                  : 'Sign in to continue to your Selvix AI Studio projects.'}
+                  ? 'Start building full-stack apps and websites with Selvix AI Builder.'
+                  : 'Sign in to continue to your Selvix AI Builder projects.'}
               </p>
             </div>
           </div>
@@ -866,7 +866,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </>
               ) : (
                 <>
-                  New to Selvix AI Studio?{' '}
+                  New to Selvix AI Builder?{' '}
                   <button
                     type="button"
                     onClick={() => switchMode('signup')}

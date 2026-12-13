@@ -400,7 +400,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           >
             <BrandLogo size={28} className="shrink-0" />
             <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0">
-              Selvix AI Studio
+              Selvix AI Builder
             </span>
           </button>
 
@@ -541,7 +541,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="flex items-center gap-2.5 min-w-0 shrink-0">
                   <BrandLogo size={28} className="shrink-0" />
                   <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap">
-                    Selvix AI Studio
+                    Selvix AI Builder
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5 shrink-0">
@@ -839,7 +839,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Build something remarkable
             </h1>
             <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
-              Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Studio.
+              Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Builder.
             </p>
           </div>
 
@@ -1120,11 +1120,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {/* Center Content & Animated Cascading Workflow Stack */}
           <div className="relative z-10 max-w-2xl mx-auto text-center space-y-6">
-            {/* Unboxed Rating & Studio Proof Line */}
+            {/* Unboxed Rating & Builder Proof Line */}
             <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-medium text-slate-600 dark:text-slate-300">
               <span>4.9 Developer Experience</span>
               <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-              <span>Instant Multi-Agent Studio</span>
+              <span>Instant Multi-Agent Builder</span>
             </div>
 
             <div className="space-y-3">
@@ -1588,7 +1588,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             className="font-display font-bold tracking-tight text-slate-950 dark:text-white leading-tight"
             style={{ fontSize: 'clamp(1.5rem, 3vw, 2.25rem)', textWrap: 'balance' }}
           >
-            Solo founders, agencies, and growing companies build with Selvix AI Studio.
+            Solo founders, agencies, and growing companies build with Selvix AI Builder.
           </h2>
           <button
             type="button"
@@ -2073,7 +2073,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex items-center gap-2.5">
               <BrandLogo size={32} />
               <span className="font-display font-bold text-base text-white">
-                Selvix AI Studio
+                Selvix AI Builder
               </span>
             </div>
             <div data-no-translate="true" className="text-xs text-slate-400 font-mono">
@@ -2171,7 +2171,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="pt-8 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-[11px] text-slate-400">
             <LanguageSelector variant="footer" />
             <span className="text-slate-500">
-              © {new Date().getFullYear()} Selvix AI Studio. All rights reserved.
+              © {new Date().getFullYear()} Selvix AI Builder. All rights reserved.
             </span>
           </div>
         </div>
@@ -2190,7 +2190,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="px-6 py-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between">
               <div>
                 <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
-                  Selvix AI Studio Starter Templates
+                  Selvix AI Builder Starter Templates
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Pick any starter template to sign up and customize immediately.

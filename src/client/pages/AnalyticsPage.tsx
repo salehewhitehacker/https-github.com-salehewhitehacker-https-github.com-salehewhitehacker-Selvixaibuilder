@@ -928,7 +928,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 </span>
                 <div className="min-w-0">
                   <div className="text-xs font-bold tracking-wide truncate">
-                    {userProfile.workspaceName || 'SELVIX STUDIO'}
+                    {userProfile.workspaceName || 'SELVIX BUILDER'}
                   </div>
                   <div className="text-[11px] text-slate-300">Workspace Summary</div>
                 </div>

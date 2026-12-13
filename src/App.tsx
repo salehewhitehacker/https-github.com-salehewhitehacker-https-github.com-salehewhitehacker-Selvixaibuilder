@@ -1225,7 +1225,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <BrandLogo size={22} className="shrink-0" />
               <span className="font-display text-xs font-bold tracking-wider">
-                SELVIX AI STUDIO
+                SELVIX AI BUILDER
               </span>
             </div>
             <div className="w-8" />

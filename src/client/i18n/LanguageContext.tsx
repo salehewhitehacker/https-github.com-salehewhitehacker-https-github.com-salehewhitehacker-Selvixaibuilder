@@ -36,6 +36,8 @@ const NON_TRANSLATABLE_EXACT = new Set([
   'Selvix',
   'SELVIX',
   'Selvix AI',
+  'Selvix AI Builder',
+  'SELVIX AI BUILDER',
   'Selvix AI Studio',
   'SELVIX AI STUDIO',
   'Gemini AI',

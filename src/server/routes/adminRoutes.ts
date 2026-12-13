@@ -677,7 +677,7 @@ adminRouter.post(
       const description =
         typeof body.description === 'string' && body.description.trim()
           ? body.description.trim().slice(0, 500)
-          : `Customizable ${name} template built for Selvix AI Studio.`;
+          : `Customizable ${name} template built for Selvix AI Builder.`;
       const targetUseCase =
         typeof body.targetUseCase === 'string' && body.targetUseCase.trim()
           ? body.targetUseCase.trim().slice(0, 200)

@@ -5,9 +5,9 @@ export const DEFAULT_CUSTOMER_STORIES: CustomerStoryDTO[] = [
     id: 'paybridge',
     company: 'PayBridge Regional Studio',
     headline:
-      'How product teams ship client demos and payment portals 4x faster with Selvix AI Studio',
+      'How product teams ship client demos and payment portals 4x faster with Selvix AI Builder',
     summary:
-      'Instead of wiring boilerplate layouts and payment forms from scratch before every client pitch, the team describes the workflow in Selvix AI Studio, iterates live with Click-to-Edit, and exports or publishes straight from the dashboard.',
+      'Instead of wiring boilerplate layouts and payment forms from scratch before every client pitch, the team describes the workflow in Selvix AI Builder, iterates live with Click-to-Edit, and exports or publishes straight from the dashboard.',
     beforeText:
       'Every client pitch required 2–3 weeks of manual frontend setup, custom M-Pesa/Stripe form wiring, and separate hosting scripts.',
     outcomeText:
@@ -27,7 +27,7 @@ export const DEFAULT_CUSTOMER_STORIES: CustomerStoryDTO[] = [
     company: 'Kilimanjaro Commerce',
     headline: 'Unified multi-branch inventory & mobile money storefront',
     summary:
-      'Replaced three disconnected SaaS subscriptions with a unified inventory and mobile money portal built in Selvix AI Studio.',
+      'Replaced three disconnected SaaS subscriptions with a unified inventory and mobile money portal built in Selvix AI Builder.',
     beforeText: 'Manual WhatsApp orders and spreadsheet stock tracking across 4 branches.',
     outcomeText:
       'Launched a custom React storefront + admin ledger in under 48 hours, saving $640/month.',
