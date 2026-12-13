@@ -118,6 +118,7 @@ interface PricingPageProps {
   onSelectPlanCheckout: (planId: string, billingCycle: 'monthly' | 'annual', credits?: number) => void;
   onOpenSolution: (slug: string) => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
+  onOpenSecurity?: () => void;
 }
 
 export const PricingPage: React.FC<PricingPageProps> = ({
@@ -130,6 +131,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   onSelectPlanCheckout,
   onOpenSolution,
   onOpenLegal,
+  onOpenSecurity,
 }) => {
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [proTierIdx, setProTierIdx] = useState(0);
@@ -327,6 +329,15 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             >
               Education
             </a>
+            {onOpenSecurity && (
+              <button
+                type="button"
+                onClick={onOpenSecurity}
+                className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Security
+              </button>
+            )}
             <a
               href="#faq"
               className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
@@ -488,14 +499,28 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                 <ChevronRight className="w-4 h-4 text-slate-400" />
               </a>
 
-              <a
-                href="#security"
-                onClick={() => setMobileMenuOpen(false)}
-                className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900"
-              >
-                <span>Security &amp; Trust</span>
-                <ChevronRight className="w-4 h-4 text-slate-400" />
-              </a>
+              {onOpenSecurity ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenSecurity();
+                  }}
+                  className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 cursor-pointer"
+                >
+                  <span>Security &amp; Trust</span>
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                </button>
+              ) : (
+                <a
+                  href="#security"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900"
+                >
+                  <span>Security &amp; Trust</span>
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                </a>
+              )}
 
               <a
                 href="#faq"

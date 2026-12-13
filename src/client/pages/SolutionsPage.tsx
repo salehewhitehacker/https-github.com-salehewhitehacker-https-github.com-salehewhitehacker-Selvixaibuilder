@@ -44,6 +44,7 @@ interface SolutionsPageProps {
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
   onOpenIntegrations?: () => void;
   onOpenPricing?: () => void;
+  onOpenSecurity?: () => void;
 }
 
 const HUB_CONNECTOR_RINGS: Array<Array<{ id: string; name: string }>> = [
@@ -342,6 +343,7 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
   onOpenLegal,
   onOpenIntegrations,
   onOpenPricing,
+  onOpenSecurity,
 }) => {
   const pages = useMemo(() => {
     const active = solutionsPages.filter((p) => p.isActive);
@@ -530,12 +532,22 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
                 Pricing
               </button>
             )}
-            <a
-              href="#security"
-              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              Security
-            </a>
+            {onOpenSecurity ? (
+              <button
+                type="button"
+                onClick={onOpenSecurity}
+                className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Security
+              </button>
+            ) : (
+              <a
+                href="#security"
+                className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Security
+              </a>
+            )}
           </nav>
 
           {/* Zone 3: Primary CTA + Menu Button */}
@@ -617,6 +629,19 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
                     className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white hover:text-[#0B57D0] cursor-pointer"
                   >
                     <span>Pricing</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                )}
+                {onOpenSecurity && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenSecurity();
+                    }}
+                    className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white hover:text-[#0B57D0] cursor-pointer"
+                  >
+                    <span>Security</span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 )}

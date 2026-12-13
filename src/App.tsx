@@ -1,4 +1,4 @@
-import { type ComponentType, Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { Menu } from 'lucide-react';
 import { auth } from './lib/firebase.ts';
@@ -56,100 +56,29 @@ import { OfflineIndicator } from './client/components/PWAInstallButton.tsx';
 import { Sidebar, type ProjectListFilter } from './client/components/Sidebar.tsx';
 import { LandingPage } from './client/pages/LandingPage.tsx';
 import { PlansPage } from './client/pages/PlansPage.tsx';
-import type { AuthProviderId } from './client/pages/AuthPage.tsx';
-
-function lazyWithRetry<T extends ComponentType<any>>(
-  loader: () => Promise<{ default: T }>
-) {
-  return lazy(async () => {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        return await loader();
-      } catch (err) {
-        lastError = err;
-        if (attempt < 2) {
-          await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
-        }
-      }
-    }
-    throw lastError;
-  });
-}
-
-const AppearanceModal = lazyWithRetry(() =>
-  import('./client/components/AppearancePanel.tsx').then((m) => ({ default: m.AppearanceModal }))
-);
-const SearchModal = lazyWithRetry(() =>
-  import('./client/components/SearchModal.tsx').then((m) => ({ default: m.SearchModal }))
-);
-const InviteBottomSheet = lazyWithRetry(() =>
-  import('./client/components/InviteBottomSheet.tsx').then((m) => ({ default: m.InviteBottomSheet }))
-);
-const DashboardPage = lazyWithRetry(() =>
-  import('./client/pages/DashboardPage.tsx').then((m) => ({ default: m.DashboardPage }))
-);
-const BuilderWorkspacePage = lazyWithRetry(() =>
-  import('./client/pages/BuilderWorkspacePage.tsx').then((m) => ({
-    default: m.BuilderWorkspacePage,
-  }))
-);
-const ProjectsPage = lazyWithRetry(() =>
-  import('./client/pages/ProjectsPage.tsx').then((m) => ({ default: m.ProjectsPage }))
-);
-const AnalyticsPage = lazyWithRetry(() =>
-  import('./client/pages/AnalyticsPage.tsx').then((m) => ({ default: m.AnalyticsPage }))
-);
-const TemplatesPage = lazyWithRetry(() =>
-  import('./client/pages/TemplatesPage.tsx').then((m) => ({ default: m.TemplatesPage }))
-);
-const UsagePage = lazyWithRetry(() =>
-  import('./client/pages/UsagePage.tsx').then((m) => ({ default: m.UsagePage }))
-);
-const SettingsPage = lazyWithRetry(() =>
-  import('./client/pages/SettingsPage.tsx').then((m) => ({ default: m.SettingsPage }))
-);
-const HelpSupportPage = lazyWithRetry(() =>
-  import('./client/pages/HelpSupportPage.tsx').then((m) => ({ default: m.HelpSupportPage }))
-);
-const ProfilePage = lazyWithRetry(() =>
-  import('./client/pages/ProfilePage.tsx').then((m) => ({ default: m.ProfilePage }))
-);
-const DeploymentsPage = lazyWithRetry(() =>
-  import('./client/pages/DeploymentsPage.tsx').then((m) => ({ default: m.DeploymentsPage }))
-);
-const IntegrationsPage = lazyWithRetry(() =>
-  import('./client/pages/IntegrationsPage.tsx').then((m) => ({ default: m.IntegrationsPage }))
-);
-const AdminLoginPage = lazyWithRetry(() =>
-  import('./client/pages/AdminLoginPage.tsx').then((m) => ({ default: m.AdminLoginPage }))
-);
-const AdminDashboardPage = lazyWithRetry(() =>
-  import('./client/pages/AdminDashboardPage.tsx').then((m) => ({ default: m.AdminDashboardPage }))
-);
-const AuthPage = lazyWithRetry(() =>
-  import('./client/pages/AuthPage.tsx').then((m) => ({ default: m.AuthPage }))
-);
-const LegalPage = lazyWithRetry(() =>
-  import('./client/pages/LegalPage.tsx').then((m) => ({ default: m.LegalPage }))
-);
-const SolutionsPage = lazyWithRetry(() =>
-  import('./client/pages/SolutionsPage.tsx').then((m) => ({ default: m.SolutionsPage }))
-);
-const PricingPage = lazyWithRetry(() =>
-  import('./client/pages/PricingPage.tsx').then((m) => ({ default: m.PricingPage }))
-);
-const VerifyInvitePage = lazyWithRetry(() =>
-  import('./client/pages/VerifyInvitePage.tsx').then((m) => ({ default: m.VerifyInvitePage }))
-);
-
-function RouteLoadingFallback() {
-  return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-[#FAF9F6] dark:bg-[#05070D]">
-      <div className="w-7 h-7 rounded-full border-2 border-[#0B57D0]/25 border-t-[#0B57D0] animate-spin" />
-    </div>
-  );
-}
+import { AuthPage, type AuthProviderId } from './client/pages/AuthPage.tsx';
+import { AppearanceModal } from './client/components/AppearancePanel.tsx';
+import { SearchModal } from './client/components/SearchModal.tsx';
+import { InviteBottomSheet } from './client/components/InviteBottomSheet.tsx';
+import { DashboardPage } from './client/pages/DashboardPage.tsx';
+import { BuilderWorkspacePage } from './client/pages/BuilderWorkspacePage.tsx';
+import { ProjectsPage } from './client/pages/ProjectsPage.tsx';
+import { AnalyticsPage } from './client/pages/AnalyticsPage.tsx';
+import { TemplatesPage } from './client/pages/TemplatesPage.tsx';
+import { UsagePage } from './client/pages/UsagePage.tsx';
+import { SettingsPage } from './client/pages/SettingsPage.tsx';
+import { HelpSupportPage } from './client/pages/HelpSupportPage.tsx';
+import { ProfilePage } from './client/pages/ProfilePage.tsx';
+import { DeploymentsPage } from './client/pages/DeploymentsPage.tsx';
+import { IntegrationsPage } from './client/pages/IntegrationsPage.tsx';
+import { AdminLoginPage } from './client/pages/AdminLoginPage.tsx';
+import { AdminDashboardPage } from './client/pages/AdminDashboardPage.tsx';
+import { LegalPage } from './client/pages/LegalPage.tsx';
+import { SolutionsPage } from './client/pages/SolutionsPage.tsx';
+import { PricingPage } from './client/pages/PricingPage.tsx';
+import { SecurityPage } from './client/pages/SecurityPage.tsx';
+import { FounderGuidePage } from './client/pages/FounderGuidePage.tsx';
+import { VerifyInvitePage } from './client/pages/VerifyInvitePage.tsx';
 
 const PENDING_INVITE_STORAGE_KEY = 'selvix_pending_invite_code';
 const PENDING_SHARE_TOKEN_STORAGE_KEY = 'selvix_pending_share_token';
@@ -227,6 +156,8 @@ function resolveInitialRoute(): AppRoute {
   if (path === '/privacy') return 'privacy';
   if (path === '/terms') return 'terms';
   if (path === '/pricing') return 'pricing';
+  if (path === '/security') return 'security';
+  if (path === '/security/founder-guide' || path === '/founder-guide') return 'founder-guide';
   if (path === '/solutions' || path.startsWith('/solutions/')) return 'solutions';
   const inviteMatch = path.match(/^\/invite\/([A-Za-z0-9_-]{3,32})$/);
   if (inviteMatch?.[1]) {
@@ -657,6 +588,10 @@ export default function App() {
           ? '/terms'
           : nextRoute === 'pricing'
           ? '/pricing'
+          : nextRoute === 'security'
+          ? '/security'
+          : nextRoute === 'founder-guide'
+          ? '/security/founder-guide'
           : nextRoute === 'solutions'
           ? `/solutions/${encodeURIComponent(explicitSolutionSlug || selectedSolutionSlug || 'for-work')}`
           : '/';
@@ -751,12 +686,38 @@ export default function App() {
     [publicAuthScreen, route, syncUrlForRoute]
   );
 
+  const openSecurityPage = useCallback(
+    (explicitPublicScreen?: 'landing' | 'signup' | 'login') => {
+      setLegalReturnTarget((prev) => ({
+        route: route === 'security' ? prev.route : route,
+        publicScreen: explicitPublicScreen ?? publicAuthScreen,
+      }));
+      setRoute('security');
+      syncUrlForRoute('security');
+    },
+    [publicAuthScreen, route, syncUrlForRoute]
+  );
+
+  const openFounderGuidePage = useCallback(
+    (explicitPublicScreen?: 'landing' | 'signup' | 'login') => {
+      setLegalReturnTarget((prev) => ({
+        route: route === 'founder-guide' ? prev.route : route,
+        publicScreen: explicitPublicScreen ?? publicAuthScreen,
+      }));
+      setRoute('founder-guide');
+      syncUrlForRoute('founder-guide');
+    },
+    [publicAuthScreen, route, syncUrlForRoute]
+  );
+
   const handleCloseLegalPage = useCallback(() => {
     const returnRoute =
       legalReturnTarget.route === 'privacy' ||
       legalReturnTarget.route === 'terms' ||
       legalReturnTarget.route === 'solutions' ||
-      legalReturnTarget.route === 'pricing'
+      legalReturnTarget.route === 'pricing' ||
+      legalReturnTarget.route === 'security' ||
+      legalReturnTarget.route === 'founder-guide'
         ? 'dashboard'
         : legalReturnTarget.route;
     if (!isAuthenticated) {
@@ -923,143 +884,209 @@ export default function App() {
   // Full-screen dedicated hidden Admin Authentication route
   if (route === 'admin-login' || (route === 'admin' && (!adminToken || !adminSession))) {
     return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <AdminLoginPage
-          onAuthenticated={(token, user) => {
-            setAdminToken(token);
-            setAdminSession(user);
-            setRoute('admin');
-            syncUrlForRoute('admin');
-          }}
-          onBackToApp={() => handleNavigate('dashboard')}
-        />
-      </Suspense>
+      <AdminLoginPage
+        onAuthenticated={(token, user) => {
+          setAdminToken(token);
+          setAdminSession(user);
+          setRoute('admin');
+          syncUrlForRoute('admin');
+        }}
+        onBackToApp={() => handleNavigate('dashboard')}
+      />
     );
   }
 
   // Protected Admin Dashboard route
   if (route === 'admin' && adminToken && adminSession) {
     return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <AdminDashboardPage
-          token={adminToken}
-          initialUser={adminSession}
-          onUnauthorized={() => {
-            setAdminToken(null);
-            setAdminSession(null);
-            setRoute('admin-login');
-            syncUrlForRoute('admin-login');
-          }}
-          onBackToApp={() => handleNavigate('dashboard')}
-          onCatalogUpdated={refreshCatalog}
-          onPreviewLegal={(doc) => openLegalPage(doc)}
-          onPreviewSolution={(slug) => openSolutionPage(slug)}
-        />
-      </Suspense>
+      <AdminDashboardPage
+        token={adminToken}
+        initialUser={adminSession}
+        onUnauthorized={() => {
+          setAdminToken(null);
+          setAdminSession(null);
+          setRoute('admin-login');
+          syncUrlForRoute('admin-login');
+        }}
+        onBackToApp={() => handleNavigate('dashboard')}
+        onCatalogUpdated={refreshCatalog}
+        onPreviewLegal={(doc) => openLegalPage(doc)}
+        onPreviewSolution={(slug) => openSolutionPage(slug)}
+      />
     );
   }
 
   // Dedicated Solutions Showcase Pages (/solutions/:slug)
   if (route === 'solutions') {
     return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <SolutionsPage
-          slug={selectedSolutionSlug}
-          solutionsPages={solutionsPages}
-          domainConfig={domainConfig}
-          isAuthenticated={isAuthenticated}
-          onSelectSolution={(slug) => openSolutionPage(slug)}
-          onBackHome={handleCloseLegalPage}
-          onOpenAuth={(mode) => {
-            if (isAuthenticated) {
-              setRoute('dashboard');
-              syncUrlForRoute('dashboard');
-            } else {
-              setPublicAuthScreen(mode);
-              setRoute('dashboard');
-              syncUrlForRoute('dashboard');
-            }
-          }}
-          onStartWithPrompt={(prompt, mode) => {
-            if (isAuthenticated) {
-              handleStartFromPrompt(prompt, mode);
-            } else {
-              setPendingPrompt({ prompt, mode });
-              setPendingLandingTemplate(null);
-              setPublicAuthScreen('signup');
-              setRoute('dashboard');
-              syncUrlForRoute('dashboard');
-            }
-          }}
-          onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
-          onOpenIntegrations={() => {
-            setRoute('integrations');
-            syncUrlForRoute('integrations');
-          }}
-          onOpenPricing={() => openPricingPage('landing')}
-        />
-      </Suspense>
+      <SolutionsPage
+        slug={selectedSolutionSlug}
+        solutionsPages={solutionsPages}
+        domainConfig={domainConfig}
+        isAuthenticated={isAuthenticated}
+        onSelectSolution={(slug) => openSolutionPage(slug)}
+        onBackHome={handleCloseLegalPage}
+        onOpenAuth={(mode) => {
+          if (isAuthenticated) {
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          } else {
+            setPublicAuthScreen(mode);
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onStartWithPrompt={(prompt, mode) => {
+          if (isAuthenticated) {
+            handleStartFromPrompt(prompt, mode);
+          } else {
+            setPendingPrompt({ prompt, mode });
+            setPendingLandingTemplate(null);
+            setPublicAuthScreen('signup');
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+        onOpenIntegrations={() => {
+          setRoute('integrations');
+          syncUrlForRoute('integrations');
+        }}
+        onOpenPricing={() => openPricingPage('landing')}
+        onOpenSecurity={() => openSecurityPage('landing')}
+      />
     );
   }
 
   // Dedicated Light-Mode Pricing Page (/pricing)
   if (route === 'pricing') {
     return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <PricingPage
-          domainConfig={domainConfig}
-          plansCatalog={plansCatalog}
-          solutionsPages={solutionsPages}
-          isAuthenticated={isAuthenticated}
-          onBackHome={handleCloseLegalPage}
-          onOpenAuth={(mode) => {
-            if (isAuthenticated) {
-              setRoute('dashboard');
-              syncUrlForRoute('dashboard');
-            } else {
-              setPublicAuthScreen(mode);
-              setRoute('dashboard');
-              syncUrlForRoute('dashboard');
-            }
-          }}
-          onSelectPlanCheckout={() => {
-            if (isAuthenticated) {
-              setRoute('plans');
-              syncUrlForRoute('plans');
-            } else {
-              setPublicAuthScreen('signup');
-              setRoute('dashboard');
-              syncUrlForRoute('dashboard');
-            }
-          }}
-          onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
-          onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
-        />
-      </Suspense>
+      <PricingPage
+        domainConfig={domainConfig}
+        plansCatalog={plansCatalog}
+        solutionsPages={solutionsPages}
+        isAuthenticated={isAuthenticated}
+        onBackHome={handleCloseLegalPage}
+        onOpenAuth={(mode) => {
+          if (isAuthenticated) {
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          } else {
+            setPublicAuthScreen(mode);
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onSelectPlanCheckout={() => {
+          if (isAuthenticated) {
+            setRoute('plans');
+            syncUrlForRoute('plans');
+          } else {
+            setPublicAuthScreen('signup');
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+        onOpenSecurity={() => openSecurityPage('landing')}
+      />
+    );
+  }
+
+  // Dedicated Security Showcase Page (/security)
+  if (route === 'security') {
+    return (
+      <SecurityPage
+        domainConfig={domainConfig}
+        solutionsPages={solutionsPages}
+        isAuthenticated={isAuthenticated}
+        onBackHome={handleCloseLegalPage}
+        onOpenAuth={(mode) => {
+          if (isAuthenticated) {
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          } else {
+            setPublicAuthScreen(mode);
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onStartWithPrompt={(prompt, mode) => {
+          if (isAuthenticated) {
+            handleStartFromPrompt(prompt, mode);
+          } else {
+            setPendingPrompt({ prompt, mode });
+            setPendingLandingTemplate(null);
+            setPublicAuthScreen('signup');
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onOpenPricing={() => openPricingPage('landing')}
+        onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+        onOpenFounderGuide={() => openFounderGuidePage('landing')}
+      />
+    );
+  }
+
+  // Dedicated Full-Page Founder Security Guide (/security/founder-guide)
+  if (route === 'founder-guide') {
+    return (
+      <FounderGuidePage
+        domainConfig={domainConfig}
+        solutionsPages={solutionsPages}
+        isAuthenticated={isAuthenticated}
+        onBackHome={handleCloseLegalPage}
+        onBackToSecurity={() => openSecurityPage('landing')}
+        onOpenAuth={(mode) => {
+          if (isAuthenticated) {
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          } else {
+            setPublicAuthScreen(mode);
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onStartWithPrompt={(prompt, mode) => {
+          if (isAuthenticated) {
+            handleStartFromPrompt(prompt, mode);
+          } else {
+            setPendingPrompt({ prompt, mode });
+            setPendingLandingTemplate(null);
+            setPublicAuthScreen('signup');
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onOpenPricing={() => openPricingPage('landing')}
+        onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+      />
     );
   }
 
   // Dedicated Full-Page Legal Documentation (/privacy & /terms)
   if (route === 'privacy' || route === 'terms') {
     return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <LegalPage
-          docType={route}
-          legalDocuments={legalDocuments}
-          domainConfig={domainConfig}
-          isAuthenticated={isAuthenticated}
-          onSwitchDoc={(nextDoc) => {
-            setRoute(nextDoc);
-            syncUrlForRoute(nextDoc);
-          }}
-          onBack={handleCloseLegalPage}
-          onOpenAuth={(mode) => {
-            setPublicAuthScreen(mode);
-            setRoute('dashboard');
-            syncUrlForRoute('dashboard');
-          }}
-        />
-      </Suspense>
+      <LegalPage
+        docType={route}
+        legalDocuments={legalDocuments}
+        domainConfig={domainConfig}
+        isAuthenticated={isAuthenticated}
+        onSwitchDoc={(nextDoc) => {
+          setRoute(nextDoc);
+          syncUrlForRoute(nextDoc);
+        }}
+        onBack={handleCloseLegalPage}
+        onOpenAuth={(mode) => {
+          setPublicAuthScreen(mode);
+          setRoute('dashboard');
+          syncUrlForRoute('dashboard');
+        }}
+      />
     );
   }
 
@@ -1070,52 +1097,50 @@ export default function App() {
     (isAuthenticated || publicAuthScreen === 'landing')
   ) {
     return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <VerifyInvitePage
-          token={pendingShareInviteToken}
-          isAuthenticated={isAuthenticated}
-          currentUserEmail={userProfile.email}
-          onOpenAuth={(mode) => {
-            setPublicAuthScreen(mode);
-          }}
-          onVerified={(sharedProject) => {
-            setPendingShareInviteToken(null);
-            try {
-              window.sessionStorage.removeItem(PENDING_SHARE_TOKEN_STORAGE_KEY);
-            } catch {}
-            if (sharedProject) {
-              upsertSharedProject(sharedProject);
-              setRoute('builder');
-              syncUrlForRoute('builder');
-            } else {
-              fetchSharedProjectsApi()
-                .then(mergeSharedProjects)
-                .catch(() => {});
-              setRoute('projects');
-              syncUrlForRoute('projects');
-            }
-          }}
-          onSwitchAccount={() => {
-            signOut(auth).catch(() => {});
-            logoutPublicServerSession().catch(() => {});
-            const nextAuth: SavedPublicAuthState = {
-              signedIn: false,
-              lastUsedProvider: savedAuthState.lastUsedProvider,
-            };
-            savePublicAuthState(nextAuth);
-            setSavedAuthState(nextAuth);
-            setPublicAuthScreen('login');
-          }}
-          onBackHome={() => {
-            setPendingShareInviteToken(null);
-            try {
-              window.sessionStorage.removeItem(PENDING_SHARE_TOKEN_STORAGE_KEY);
-            } catch {}
-            setRoute('dashboard');
-            syncUrlForRoute('dashboard');
-          }}
-        />
-      </Suspense>
+      <VerifyInvitePage
+        token={pendingShareInviteToken}
+        isAuthenticated={isAuthenticated}
+        currentUserEmail={userProfile.email}
+        onOpenAuth={(mode) => {
+          setPublicAuthScreen(mode);
+        }}
+        onVerified={(sharedProject) => {
+          setPendingShareInviteToken(null);
+          try {
+            window.sessionStorage.removeItem(PENDING_SHARE_TOKEN_STORAGE_KEY);
+          } catch {}
+          if (sharedProject) {
+            upsertSharedProject(sharedProject);
+            setRoute('builder');
+            syncUrlForRoute('builder');
+          } else {
+            fetchSharedProjectsApi()
+              .then(mergeSharedProjects)
+              .catch(() => {});
+            setRoute('projects');
+            syncUrlForRoute('projects');
+          }
+        }}
+        onSwitchAccount={() => {
+          signOut(auth).catch(() => {});
+          logoutPublicServerSession().catch(() => {});
+          const nextAuth: SavedPublicAuthState = {
+            signedIn: false,
+            lastUsedProvider: savedAuthState.lastUsedProvider,
+          };
+          savePublicAuthState(nextAuth);
+          setSavedAuthState(nextAuth);
+          setPublicAuthScreen('login');
+        }}
+        onBackHome={() => {
+          setPendingShareInviteToken(null);
+          try {
+            window.sessionStorage.removeItem(PENDING_SHARE_TOKEN_STORAGE_KEY);
+          } catch {}
+          setRoute('dashboard');
+          syncUrlForRoute('dashboard');
+        }}
+      />
     );
   }
 
@@ -1123,18 +1148,16 @@ export default function App() {
   if (!isAuthenticated) {
     if (publicAuthScreen === 'signup' || publicAuthScreen === 'login') {
       return (
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <AuthPage
-            initialMode={publicAuthScreen}
-            lastUsedProvider={savedAuthState.lastUsedProvider}
-            pendingPromptPreview={pendingPrompt?.prompt ?? pendingLandingTemplate?.name ?? null}
-            supportEmail={domainConfig.supportEmail}
-            studioDomain={domainConfig.studioDomain}
-            onBack={() => setPublicAuthScreen('landing')}
-            onOpenLegal={(doc) => openLegalPage(doc, publicAuthScreen)}
-            onAuthenticated={handlePublicAuthenticated}
-          />
-        </Suspense>
+        <AuthPage
+          initialMode={publicAuthScreen}
+          lastUsedProvider={savedAuthState.lastUsedProvider}
+          pendingPromptPreview={pendingPrompt?.prompt ?? pendingLandingTemplate?.name ?? null}
+          supportEmail={domainConfig.supportEmail}
+          studioDomain={domainConfig.studioDomain}
+          onBack={() => setPublicAuthScreen('landing')}
+          onOpenLegal={(doc) => openLegalPage(doc, publicAuthScreen)}
+          onAuthenticated={handlePublicAuthenticated}
+        />
       );
     }
 
@@ -1150,6 +1173,7 @@ export default function App() {
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
         onOpenPricing={() => openPricingPage('landing')}
+        onOpenSecurity={() => openSecurityPage('landing')}
         onStartWithPrompt={(prompt, mode) => {
           setPendingPrompt({ prompt, mode });
           setPendingLandingTemplate(null);
@@ -1189,13 +1213,6 @@ export default function App() {
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-        <Suspense
-          fallback={
-            <div className="flex-1 flex items-center justify-center">
-              <div className="w-6 h-6 rounded-full border-2 border-[#0B57D0]/25 border-t-[#0B57D0] animate-spin" />
-            </div>
-          }
-        >
         {route === 'dashboard' && (
           <div className="lg:hidden flex items-center justify-between px-4 h-12 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] shrink-0">
             <button
@@ -1380,10 +1397,7 @@ export default function App() {
             />
           </div>
         )}
-        </Suspense>
       </div>
-
-      <Suspense fallback={null}>
         {searchOpen && (
           <SearchModal
             open={searchOpen}
@@ -1416,7 +1430,6 @@ export default function App() {
             onSelectDashboardBackground={setDashboardBackground}
           />
         )}
-      </Suspense>
       <OfflineIndicator />
     </div>
   );

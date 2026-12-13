@@ -50,6 +50,7 @@ interface LandingPageProps {
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
   onOpenSolution: (slug: string) => void;
   onOpenPricing: () => void;
+  onOpenSecurity: () => void;
 }
 
 const HERO_TYPING_PROMPTS = [
@@ -187,6 +188,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenLegal,
   onOpenSolution,
   onOpenPricing,
+  onOpenSecurity,
 }) => {
   const { t } = useLanguage();
   const [heroPrompt, setHeroPrompt] = useState('');
@@ -475,7 +477,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection(securityRef)}
+              onClick={onOpenSecurity}
               className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Security
@@ -716,7 +718,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.2, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                onClick={() => scrollToSection(securityRef)}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenSecurity();
+                }}
                 className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
               >
                 <span>Security</span>
@@ -2131,7 +2136,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </button>
                 </li>
                 <li>
-                  <button type="button" onClick={() => scrollToSection(securityRef)} className="hover:text-white cursor-pointer">
+                  <button type="button" onClick={onOpenSecurity} className="hover:text-white cursor-pointer">
                     Security &amp; RLS
                   </button>
                 </li>

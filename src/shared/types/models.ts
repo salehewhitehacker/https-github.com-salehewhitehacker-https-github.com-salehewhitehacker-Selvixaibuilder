@@ -272,6 +272,8 @@ export type AppRoute =
   | 'terms'
   | 'solutions'
   | 'pricing'
+  | 'security'
+  | 'founder-guide'
   | 'verify-invite'
   | 'admin-login'
   | 'admin';
