@@ -136,6 +136,9 @@ const LegalPage = lazyWithRetry(() =>
 const SolutionsPage = lazyWithRetry(() =>
   import('./client/pages/SolutionsPage.tsx').then((m) => ({ default: m.SolutionsPage }))
 );
+const PricingPage = lazyWithRetry(() =>
+  import('./client/pages/PricingPage.tsx').then((m) => ({ default: m.PricingPage }))
+);
 const VerifyInvitePage = lazyWithRetry(() =>
   import('./client/pages/VerifyInvitePage.tsx').then((m) => ({ default: m.VerifyInvitePage }))
 );
@@ -223,6 +226,7 @@ function resolveInitialRoute(): AppRoute {
   if (path === '/help') return 'help';
   if (path === '/privacy') return 'privacy';
   if (path === '/terms') return 'terms';
+  if (path === '/pricing') return 'pricing';
   if (path === '/solutions' || path.startsWith('/solutions/')) return 'solutions';
   const inviteMatch = path.match(/^\/invite\/([A-Za-z0-9_-]{3,32})$/);
   if (inviteMatch?.[1]) {
@@ -651,6 +655,8 @@ export default function App() {
           ? '/privacy'
           : nextRoute === 'terms'
           ? '/terms'
+          : nextRoute === 'pricing'
+          ? '/pricing'
           : nextRoute === 'solutions'
           ? `/solutions/${encodeURIComponent(explicitSolutionSlug || selectedSolutionSlug || 'for-work')}`
           : '/';
@@ -733,11 +739,24 @@ export default function App() {
     [publicAuthScreen, route, syncUrlForRoute]
   );
 
+  const openPricingPage = useCallback(
+    (explicitPublicScreen?: 'landing' | 'signup' | 'login') => {
+      setLegalReturnTarget((prev) => ({
+        route: route === 'pricing' ? prev.route : route,
+        publicScreen: explicitPublicScreen ?? publicAuthScreen,
+      }));
+      setRoute('pricing');
+      syncUrlForRoute('pricing');
+    },
+    [publicAuthScreen, route, syncUrlForRoute]
+  );
+
   const handleCloseLegalPage = useCallback(() => {
     const returnRoute =
       legalReturnTarget.route === 'privacy' ||
       legalReturnTarget.route === 'terms' ||
-      legalReturnTarget.route === 'solutions'
+      legalReturnTarget.route === 'solutions' ||
+      legalReturnTarget.route === 'pricing'
         ? 'dashboard'
         : legalReturnTarget.route;
     if (!isAuthenticated) {
@@ -977,6 +996,44 @@ export default function App() {
             setRoute('integrations');
             syncUrlForRoute('integrations');
           }}
+          onOpenPricing={() => openPricingPage('landing')}
+        />
+      </Suspense>
+    );
+  }
+
+  // Dedicated Light-Mode Pricing Page (/pricing)
+  if (route === 'pricing') {
+    return (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <PricingPage
+          domainConfig={domainConfig}
+          plansCatalog={plansCatalog}
+          solutionsPages={solutionsPages}
+          isAuthenticated={isAuthenticated}
+          onBackHome={handleCloseLegalPage}
+          onOpenAuth={(mode) => {
+            if (isAuthenticated) {
+              setRoute('dashboard');
+              syncUrlForRoute('dashboard');
+            } else {
+              setPublicAuthScreen(mode);
+              setRoute('dashboard');
+              syncUrlForRoute('dashboard');
+            }
+          }}
+          onSelectPlanCheckout={() => {
+            if (isAuthenticated) {
+              setRoute('plans');
+              syncUrlForRoute('plans');
+            } else {
+              setPublicAuthScreen('signup');
+              setRoute('dashboard');
+              syncUrlForRoute('dashboard');
+            }
+          }}
+          onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+          onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         />
       </Suspense>
     );
@@ -1092,6 +1149,7 @@ export default function App() {
         onOpenAuth={(mode) => setPublicAuthScreen(mode)}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenPricing={() => openPricingPage('landing')}
         onStartWithPrompt={(prompt, mode) => {
           setPendingPrompt({ prompt, mode });
           setPendingLandingTemplate(null);

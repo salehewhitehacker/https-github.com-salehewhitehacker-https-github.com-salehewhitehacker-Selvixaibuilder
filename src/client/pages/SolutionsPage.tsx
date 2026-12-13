@@ -43,6 +43,7 @@ interface SolutionsPageProps {
   onStartWithPrompt: (prompt: string, mode: 'build' | 'plan') => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
   onOpenIntegrations?: () => void;
+  onOpenPricing?: () => void;
 }
 
 const HUB_CONNECTOR_RINGS: Array<Array<{ id: string; name: string }>> = [
@@ -340,6 +341,7 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
   onStartWithPrompt,
   onOpenLegal,
   onOpenIntegrations,
+  onOpenPricing,
 }) => {
   const pages = useMemo(() => {
     const active = solutionsPages.filter((p) => p.isActive);
@@ -519,6 +521,15 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
             >
               Connectors
             </a>
+            {onOpenPricing && (
+              <button
+                type="button"
+                onClick={onOpenPricing}
+                className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Pricing
+              </button>
+            )}
             <a
               href="#security"
               className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
@@ -587,14 +598,29 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 max-w-3xl w-full mx-auto space-y-6">
-              <button
-                type="button"
-                onClick={onBackHome}
-                className="inline-flex items-center gap-2 text-sm font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back to Selvix AI Studio Home</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={onBackHome}
+                  className="inline-flex items-center gap-2 text-sm font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back to Selvix AI Studio Home</span>
+                </button>
+                {onOpenPricing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenPricing();
+                    }}
+                    className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white hover:text-[#0B57D0] cursor-pointer"
+                  >
+                    <span>Pricing</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
 
               <div className="space-y-2">
                 <div className="text-xs font-semibold text-slate-500">All Solutions</div>

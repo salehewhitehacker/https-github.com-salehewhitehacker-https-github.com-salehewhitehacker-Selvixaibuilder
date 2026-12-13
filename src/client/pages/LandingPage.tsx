@@ -49,6 +49,7 @@ interface LandingPageProps {
   onStartWithTemplate: (template: TemplateDefinition) => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
   onOpenSolution: (slug: string) => void;
+  onOpenPricing: () => void;
 }
 
 const HERO_TYPING_PROMPTS = [
@@ -185,6 +186,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onStartWithTemplate,
   onOpenLegal,
   onOpenSolution,
+  onOpenPricing,
 }) => {
   const { t } = useLanguage();
   const [heroPrompt, setHeroPrompt] = useState('');
@@ -466,7 +468,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection(pricingRef)}
+              onClick={onOpenPricing}
               className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Pricing
@@ -699,7 +701,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.16, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                onClick={() => scrollToSection(pricingRef)}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenPricing();
+                }}
                 className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
               >
                 <span>Pricing</span>
@@ -1945,6 +1950,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <p className="text-sm text-slate-600 dark:text-slate-300">
             Start free or top up locally with M-Pesa, Mixx by Yas, Airtel Money, Stripe, and PayPal.
           </p>
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={onOpenPricing}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline cursor-pointer"
+            >
+              <span>Compare all plans, credit tiers &amp; FAQs</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -2078,7 +2093,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </li>
                 )}
                 <li>
-                  <button type="button" onClick={() => scrollToSection(pricingRef)} className="hover:text-white cursor-pointer">
+                  <button type="button" onClick={onOpenPricing} className="hover:text-white cursor-pointer">
                     Plans &amp; Pricing
                   </button>
                 </li>
