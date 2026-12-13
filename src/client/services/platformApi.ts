@@ -304,16 +304,84 @@ export async function fetchWatermarkEntitlements(
   return data.entitlements;
 }
 
+export async function fetchOwnedProjectsApi(): Promise<Project[]> {
+  const authHeaders = await getPublicAuthBearerHeader();
+  const res = await fetch('/api/auth/projects', {
+    method: 'GET',
+    credentials: 'include',
+    headers: authHeaders,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load saved projects.');
+  }
+  return Array.isArray(data.projects) ? (data.projects as Project[]) : [];
+}
+
 export async function syncUserProjectsToServer(params: {
   ownerUid: string;
   ownerEmail?: string;
-  projects: Array<{ id: string; name: string; subdomainSlug?: string; filesCount?: number }>;
+  projects: Project[];
 }): Promise<void> {
   if (!params.ownerUid || params.projects.length === 0) return;
+  const authHeaders = await getPublicAuthBearerHeader();
+  const payloadProjects = params.projects.slice(0, 40).map((p) => ({
+    id: p.id,
+    name: p.name,
+    description: p.description,
+    templateId: p.templateId,
+    previewImage: p.previewImage,
+    subdomainSlug: p.subdomainSlug,
+    publishedAt: p.publishedAt,
+    visibility: p.visibility,
+    linkAccess: p.linkAccess,
+    filesCount: Object.keys(p.files).length,
+    files: p.files,
+    messages: (p.messages ?? []).slice(-120).map((m) => ({
+      ...m,
+      attachments: m.attachments?.map((a) => ({
+        id: a.id,
+        name: a.name,
+        category: a.category,
+        mimeType: a.mimeType,
+        sizeBytes: a.sizeBytes,
+        ...(a.assetUrl ? { assetUrl: a.assetUrl } : {}),
+        ...(a.previewUrl && (!a.previewUrl.startsWith('data:') || a.previewUrl.length <= 24_000)
+          ? { previewUrl: a.previewUrl }
+          : {}),
+        scanStatus: a.scanStatus,
+        ...(a.securityNote ? { securityNote: a.securityNote } : {}),
+      })),
+    })),
+    versions: (p.versions ?? []).slice(0, 10),
+    lastPrompt: p.lastPrompt,
+    starred: p.starred,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+  }));
+
   await fetch('/api/auth/projects/sync', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders,
+    },
+    body: JSON.stringify({
+      ownerUid: params.ownerUid,
+      ownerEmail: params.ownerEmail,
+      projects: payloadProjects,
+    }),
+  });
+}
+
+export async function deleteUserProjectApi(projectId: string): Promise<void> {
+  if (!projectId) return;
+  const authHeaders = await getPublicAuthBearerHeader();
+  await fetch(`/api/auth/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: authHeaders,
   });
 }
 

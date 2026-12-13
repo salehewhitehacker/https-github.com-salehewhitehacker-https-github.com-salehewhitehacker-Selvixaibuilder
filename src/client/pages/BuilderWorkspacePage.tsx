@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   Globe,
+  History,
   Menu,
   MessageSquare,
   PanelLeftClose,
@@ -138,6 +139,8 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('preview');
   const [activeFilePath, setActiveFilePath] = useState('src/App.tsx');
   const [chatCollapsed, setChatCollapsed] = useState(false);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+  const [historyDrawerTab, setHistoryDrawerTab] = useState<'timeline' | 'projects'>('timeline');
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
 
   const [isGenerating, setIsGenerating] = useState(false);
@@ -311,10 +314,31 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         }
       } catch (err: unknown) {
         if ((err as { name?: string })?.name === 'AbortError') {
+          const cancelMsg = 'Generation stopped by user before completion.';
           setAiError('Generation cancelled.');
+          onAppendMessages(project.id, [
+            {
+              id: `msg-a-cancel-${Date.now()}`,
+              role: 'assistant',
+              content: cancelMsg,
+              mode,
+              errorDetail: cancelMsg,
+              createdAt: new Date().toISOString(),
+            },
+          ]);
         } else {
           const message = err instanceof Error ? err.message : 'AI generation failed.';
           setAiError(message);
+          onAppendMessages(project.id, [
+            {
+              id: `msg-a-err-${Date.now()}`,
+              role: 'assistant',
+              content: `Unable to complete this request: ${message}`,
+              mode,
+              errorDetail: message,
+              createdAt: new Date().toISOString(),
+            },
+          ]);
           onLogAIUsage({
             projectId: project.id,
             projectName: project.name,
@@ -536,6 +560,28 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => {
+              if (chatCollapsed) setChatCollapsed(false);
+              setHistoryDrawerTab('timeline');
+              setHistoryDrawerOpen((open) => (mobileTab === 'chat' ? !open : true));
+              setMobileTab('chat');
+            }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+              historyDrawerOpen
+                ? 'border-[#0B57D0] bg-[#0B57D0]/10 text-[#0B57D0] dark:text-[#60A5FA]'
+                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+            title="View AI chat prompt history & saved version snapshots"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">History</span>
+            <span className="text-[10px] font-mono tabular-nums opacity-75">
+              ({Math.max(project.versions.length, project.messages.filter((m) => m.role === 'user').length)})
+            </span>
+          </button>
+
+          <button
+            type="button"
             disabled={!canUndo || isViewer}
             onClick={handleOneClickUndo}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
@@ -660,29 +706,64 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         </div>
       </header>
 
-      {/* Mobile Pane Switcher (Source Code hidden on mobile; visible on PC) */}
+      {/* Mobile Pane Switcher (AI Chat, History, Preview) */}
       <div className="md:hidden flex border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#081026] shrink-0">
-        {[
-          { id: 'chat' as const, label: 'AI Chat', icon: MessageSquare },
-          { id: 'preview' as const, label: 'Preview', icon: Eye },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = mobileTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setMobileTab(tab.id)}
-              className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
-                active
-                  ? 'border-orange-500 text-orange-600 dark:text-orange-400'
-                  : 'border-transparent text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+        <button
+          type="button"
+          onClick={() => {
+            setHistoryDrawerOpen(false);
+            setMobileTab('chat');
+          }}
+          className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+            mobileTab === 'chat' && !historyDrawerOpen
+              ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+              : 'border-transparent text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          <span>AI Chat</span>
+          {project.messages.length > 0 && (
+            <span className="text-[10px] font-mono tabular-nums opacity-75">
+              ({project.messages.length})
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setHistoryDrawerTab('timeline');
+            setHistoryDrawerOpen(true);
+            setMobileTab('chat');
+          }}
+          className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+            mobileTab === 'chat' && historyDrawerOpen
+              ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+              : 'border-transparent text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          <span>History</span>
+          <span className="text-[10px] font-mono tabular-nums opacity-75">
+            ({project.versions.length})
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setHistoryDrawerOpen(false);
+            setMobileTab('preview');
+          }}
+          className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+            mobileTab === 'preview'
+              ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+              : 'border-transparent text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Eye className="w-3.5 h-3.5" />
+          <span>Preview</span>
+        </button>
       </div>
 
       {/* Main Workspace Panes */}
@@ -697,6 +778,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         >
           <AIChatPanel
             projectId={project.id}
+            projectName={project.name}
             userId={userProfile.id}
             userRole={currentUserRole}
             projects={projects}
@@ -705,6 +787,10 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             isGenerating={isGenerating}
             errorMessage={aiError}
             aiConfigured={aiConfigured}
+            historyOpen={historyDrawerOpen}
+            historyTab={historyDrawerTab}
+            onHistoryOpenChange={setHistoryDrawerOpen}
+            onHistoryTabChange={setHistoryDrawerTab}
             selectedElement={selectedElement}
             onClearSelectedElement={() => setSelectedElement(null)}
             onSendPrompt={(p, m, att) => executePrompt(p, m, undefined, att)}

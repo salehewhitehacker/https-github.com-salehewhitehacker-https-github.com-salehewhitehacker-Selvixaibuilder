@@ -22,6 +22,8 @@ import {
   Paperclip,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Search,
   Square,
   ThumbsDown,
   ThumbsUp,
@@ -52,6 +54,7 @@ import { useAttachments } from '../../hooks/useAttachments.ts';
 
 interface AIChatPanelProps {
   projectId: string;
+  projectName?: string;
   userId: string;
   userRole?: CollaboratorRole;
   projects: Project[];
@@ -60,6 +63,10 @@ interface AIChatPanelProps {
   isGenerating: boolean;
   errorMessage: string | null;
   aiConfigured: boolean | null;
+  historyOpen?: boolean;
+  historyTab?: 'timeline' | 'projects';
+  onHistoryOpenChange?: (open: boolean) => void;
+  onHistoryTabChange?: (tab: 'timeline' | 'projects') => void;
   selectedElement?: SelectedPreviewElement | null;
   onClearSelectedElement?: () => void;
   onSendPrompt: (
@@ -191,6 +198,7 @@ const TypewriterMessage: React.FC<{
 
 export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   projectId,
+  projectName = 'Current Project',
   userId,
   userRole = 'owner',
   projects,
@@ -199,6 +207,10 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   isGenerating,
   errorMessage,
   aiConfigured,
+  historyOpen: controlledHistoryOpen,
+  historyTab: controlledHistoryTab,
+  onHistoryOpenChange,
+  onHistoryTabChange,
   selectedElement = null,
   onClearSelectedElement,
   onSendPrompt,
@@ -222,10 +234,26 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [openMoreMenuId, setOpenMoreMenuId] = useState<string | null>(null);
   const [thinkingStep, setThinkingStep] = useState(0);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [internalHistoryOpen, setInternalHistoryOpen] = useState(false);
+  const [internalHistoryTab, setInternalHistoryTab] = useState<'timeline' | 'projects'>('timeline');
+  const [historySearch, setHistorySearch] = useState('');
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [imageGenOpen, setImageGenOpen] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+
+  const historyOpen = controlledHistoryOpen ?? internalHistoryOpen;
+  const setHistoryOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(historyOpen) : next;
+    setInternalHistoryOpen(resolved);
+    onHistoryOpenChange?.(resolved);
+  };
+
+  const historyTab = controlledHistoryTab ?? internalHistoryTab;
+  const setHistoryTab = (next: 'timeline' | 'projects') => {
+    setInternalHistoryTab(next);
+    onHistoryTabChange?.(next);
+  };
 
   // Unified Lightbox state (supports pending attachments, chat history images, and AI generated images)
   const [lightboxState, setLightboxState] = useState<{
@@ -264,6 +292,53 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
         (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
       ),
     [projects]
+  );
+
+  const filteredHistoryProjects = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    if (!q) return sortedProjects;
+    return sortedProjects.filter((p) => {
+      if (p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q)) {
+        return true;
+      }
+      if (p.lastPrompt && p.lastPrompt.toLowerCase().includes(q)) return true;
+      return p.messages.some((m) => m.content.toLowerCase().includes(q));
+    });
+  }, [historySearch, sortedProjects]);
+
+  const promptTimelineEntries = useMemo(() => {
+    const entries: Array<{
+      index: number;
+      userMsg: ConversationMessage;
+      replyMsg?: ConversationMessage;
+      version?: ProjectVersion;
+    }> = [];
+    let promptNum = 0;
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      if (m.role !== 'user') continue;
+      promptNum += 1;
+      const nextMsg = messages[i + 1]?.role === 'assistant' ? messages[i + 1] : undefined;
+      const matchedVer = nextMsg
+        ? versions.find((v) => v.id === nextMsg.versionId) ??
+          versions.find(
+            (v) => Math.abs(new Date(v.createdAt).getTime() - new Date(nextMsg.createdAt).getTime()) < 30_000
+          )
+        : undefined;
+      entries.push({
+        index: promptNum,
+        userMsg: m,
+        replyMsg: nextMsg,
+        version: matchedVer,
+      });
+    }
+    return entries.reverse();
+  }, [messages, versions]);
+
+  const otherProjectsWithChats = useMemo(
+    () =>
+      sortedProjects.filter((p) => p.id !== projectId && p.messages.length > 0).slice(0, 3),
+    [sortedProjects, projectId]
   );
 
   const pendingVisualLightboxItems = useMemo<LightboxImageItem[]>(
@@ -309,9 +384,24 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   const feedRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
+  const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
     bottomRef.current?.scrollIntoView({ behavior });
+  };
+
+  const jumpToMessage = (messageId: string) => {
+    setHistoryOpen(false);
+    setHighlightedMsgId(messageId);
+    window.setTimeout(() => {
+      const node = messageRefs.current[messageId];
+      if (node) {
+        node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    window.setTimeout(() => {
+      setHighlightedMsgId((curr) => (curr === messageId ? null : curr));
+    }, 2000);
   };
 
   useEffect(() => {
@@ -476,12 +566,12 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
       {historyOpen && (
         <div className="absolute inset-x-0 top-11 bottom-0 z-20 bg-white dark:bg-[#070B14] flex flex-col">
           <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2 bg-slate-50/90 dark:bg-[#0B1221]">
-            <div>
-              <div className="text-xs font-bold text-slate-900 dark:text-white">
-                Project &amp; Chat History
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                AI Chat &amp; Version History
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Continue any saved project right where you stopped
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Review every prompt asked &amp; restore snapshots
               </div>
             </div>
             <button
@@ -494,81 +584,274 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
             </button>
           </div>
 
-          <div className="p-2.5 border-b border-slate-200 dark:border-white/10">
+          {/* 2-Tab Switcher: Current Chat Prompts/Versions vs All Projects */}
+          <div className="grid grid-cols-2 border-b border-slate-200 dark:border-white/10 bg-slate-50/60 dark:bg-[#090F1E]">
             <button
               type="button"
-              onClick={() => {
-                setHistoryOpen(false);
-                onNewChatProject();
-              }}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors"
+              onClick={() => setHistoryTab('timeline')}
+              className={`py-2 px-2 text-[11px] font-semibold border-b-2 transition-colors truncate ${
+                historyTab === 'timeline'
+                  ? 'border-[#0B57D0] text-[#0B57D0] dark:text-[#60A5FA] bg-white dark:bg-[#070B14]'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New Project Chat</span>
+              This Chat ({promptTimelineEntries.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryTab('projects')}
+              className={`py-2 px-2 text-[11px] font-semibold border-b-2 transition-colors truncate ${
+                historyTab === 'projects'
+                  ? 'border-[#0B57D0] text-[#0B57D0] dark:text-[#60A5FA] bg-white dark:bg-[#070B14]'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              All Projects ({projects.length})
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-            {sortedProjects.map((proj) => {
-              const isCurrent = proj.id === projectId;
-              const lastMsg = proj.messages[proj.messages.length - 1];
-              return (
+          {historyTab === 'timeline' ? (
+            <div className="flex-1 overflow-y-auto p-3 space-y-4">
+              {/* Prompts asked in this project */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <span>Prompts Asked in {projectName}</span>
+                  <span className="tabular-nums">{promptTimelineEntries.length} total</span>
+                </div>
+
+                {promptTimelineEntries.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 dark:border-white/10 p-4 text-center space-y-1.5">
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      No AI prompts yet in this project
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Every prompt you ask and every AI reply appears here automatically.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {promptTimelineEntries.map((entry) => (
+                      <div
+                        key={entry.userMsg.id}
+                        className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0D1322] p-2.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                          <span className="font-mono font-bold text-[#0B57D0] dark:text-[#60A5FA] uppercase">
+                            #{entry.index} · {entry.userMsg.mode || 'build'}
+                          </span>
+                          <span className="tabular-nums">
+                            {formatVersionTimestamp(entry.userMsg.createdAt)}
+                          </span>
+                        </div>
+
+                        <p className="text-xs font-semibold text-slate-900 dark:text-white line-clamp-2 leading-snug">
+                          {entry.userMsg.content}
+                        </p>
+
+                        {entry.replyMsg && (
+                          <p
+                            className={`text-[11px] line-clamp-2 leading-snug ${
+                              entry.replyMsg.errorDetail
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            AI: {entry.replyMsg.content}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-200/70 dark:border-white/10">
+                          <button
+                            type="button"
+                            onClick={() => jumpToMessage(entry.userMsg.id)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline"
+                          >
+                            <MessageSquare className="w-3 h-3" />
+                            <span>View in chat</span>
+                          </button>
+
+                          {entry.version && onRestoreVersion && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRestoreVersion(entry.version!.id);
+                                setHistoryOpen(false);
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-600 dark:text-orange-400 hover:underline"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Restore version</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Saved Version Snapshots */}
+              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-white/10">
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <span>Saved Version Snapshots</span>
+                  <span className="tabular-nums">{versions.length}</span>
+                </div>
+
+                {versions.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    No snapshots saved yet.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {versions.map((ver) => (
+                      <div
+                        key={ver.id}
+                        className="rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-slate-900 dark:text-white truncate">
+                            {ver.label}
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            {ver.source.toUpperCase()} · {Object.keys(ver.files).length} files ·{' '}
+                            {formatVersionTimestamp(ver.createdAt)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {onPreviewVersion && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onPreviewVersion(ver.id);
+                                setHistoryOpen(false);
+                              }}
+                              className="px-2 py-1 rounded border border-slate-200 dark:border-white/15 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10"
+                            >
+                              Preview
+                            </button>
+                          )}
+                          {onRestoreVersion && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRestoreVersion(ver.id);
+                                setHistoryOpen(false);
+                              }}
+                              className="px-2 py-1 rounded bg-orange-600 hover:bg-orange-500 text-white text-[10px] font-semibold"
+                            >
+                              Restore
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="p-2.5 border-b border-slate-200 dark:border-white/10 space-y-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Search projects or AI prompts..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1322] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0B57D0]"
+                  />
+                </div>
                 <button
-                  key={proj.id}
                   type="button"
                   onClick={() => {
-                    onSwitchProject(proj.id);
                     setHistoryOpen(false);
+                    onNewChatProject();
                   }}
-                  className={`w-full text-left p-3 rounded-xl border transition-all flex items-start gap-2.5 ${
-                    isCurrent
-                      ? 'border-[#0B57D0] bg-blue-50/70 dark:bg-[#0B57D0]/15'
-                      : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] hover:border-orange-500/60'
-                  }`}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors"
                 >
-                  {proj.previewImage ? (
-                    <img
-                      src={proj.previewImage}
-                      alt={proj.name}
-                      referrerPolicy="no-referrer"
-                      className="w-11 h-9 rounded-md object-cover border border-slate-200 dark:border-white/10 shrink-0 mt-0.5"
-                    />
-                  ) : (
-                    <div className="w-11 h-9 rounded-md bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0 mt-0.5">
-                      <MessageSquare className="w-4 h-4 text-[#0B57D0] dark:text-[#60A5FA]" />
-                    </div>
-                  )}
-
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                        {proj.name}
-                      </span>
-                      {isCurrent && (
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#0B57D0] text-white shrink-0">
-                          Active
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-snug">
-                      {lastMsg ? lastMsg.content : proj.description}
-                    </p>
-
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums pt-0.5">
-                      <span>
-                        {proj.messages.length} msgs · {Object.keys(proj.files).length} files
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="w-2.5 h-2.5" />
-                        {formatRelativeTime(proj.updatedAt)}
-                      </span>
-                    </div>
-                  </div>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New Project Chat</span>
                 </button>
-              );
-            })}
-          </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+                {filteredHistoryProjects.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
+                    No matching projects or chat history found.
+                  </p>
+                ) : (
+                  filteredHistoryProjects.map((proj) => {
+                    const isCurrent = proj.id === projectId;
+                    const lastUserMsg = [...proj.messages]
+                      .reverse()
+                      .find((m) => m.role === 'user');
+                    const lastMsg = proj.messages[proj.messages.length - 1];
+                    const userPromptsCount = proj.messages.filter((m) => m.role === 'user').length;
+                    return (
+                      <button
+                        key={proj.id}
+                        type="button"
+                        onClick={() => {
+                          onSwitchProject(proj.id);
+                          setHistoryOpen(false);
+                        }}
+                        className={`w-full text-left p-3 rounded-xl border transition-all flex items-start gap-2.5 ${
+                          isCurrent
+                            ? 'border-[#0B57D0] bg-blue-50/70 dark:bg-[#0B57D0]/15'
+                            : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] hover:border-orange-500/60'
+                        }`}
+                      >
+                        {proj.previewImage ? (
+                          <img
+                            src={proj.previewImage}
+                            alt={proj.name}
+                            referrerPolicy="no-referrer"
+                            className="w-11 h-9 rounded-md object-cover border border-slate-200 dark:border-white/10 shrink-0 mt-0.5"
+                          />
+                        ) : (
+                          <div className="w-11 h-9 rounded-md bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0 mt-0.5">
+                            <MessageSquare className="w-4 h-4 text-[#0B57D0] dark:text-[#60A5FA]" />
+                          </div>
+                        )}
+
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {proj.name}
+                            </span>
+                            {isCurrent && (
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#0B57D0] text-white shrink-0">
+                                Active
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-snug">
+                            {lastUserMsg
+                              ? `Prompt: "${lastUserMsg.content}"`
+                              : lastMsg
+                              ? lastMsg.content
+                              : proj.description}
+                          </p>
+
+                          <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums pt-0.5">
+                            <span>
+                              {userPromptsCount} prompts · {proj.messages.length} msgs ·{' '}
+                              {Object.keys(proj.files).length} files
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-2.5 h-2.5" />
+                              {formatRelativeTime(proj.updatedAt)}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -578,6 +861,63 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
         onScroll={handleFeedScroll}
         className="flex-1 overflow-y-auto p-4 space-y-5 relative"
       >
+        {messages.length === 0 && !isGenerating && (
+          <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-[#0D1322] p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-[#0B57D0]/10 text-[#0B57D0] dark:text-[#60A5FA] flex items-center justify-center shrink-0">
+                <MessageSquare className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {projectName}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  No AI prompts asked in this workspace yet
+                </div>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Describe what you want to build below. All prompts you ask, AI replies, and code versions stay saved here automatically.
+            </p>
+
+            {otherProjectsWithChats.length > 0 && (
+              <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Your saved AI chats in other projects
+                </div>
+                {otherProjectsWithChats.map((p) => {
+                  const lastPromptText =
+                    p.lastPrompt ||
+                    [...p.messages].reverse().find((m) => m.role === 'user')?.content ||
+                    p.messages[p.messages.length - 1]?.content ||
+                    '';
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => onSwitchProject(p.id)}
+                      className="w-full text-left px-2.5 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] hover:border-[#0B57D0] transition-colors flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
+                          {p.name}
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {lastPromptText}
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono text-[#0B57D0] dark:text-[#60A5FA] shrink-0">
+                        {p.messages.length} msgs
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {messages.map((msg, idx) => {
             const isUser = msg.role === 'user';
             const planOpen = expandedPlans[msg.id] ?? true;
@@ -603,7 +943,12 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
               return (
                 <div
                   key={msg.id}
-                  className="ml-8 rounded-2xl rounded-tr-sm bg-[#0B57D0] text-white px-3.5 py-2.5 space-y-2 shadow-sm"
+                  ref={(el) => {
+                    messageRefs.current[msg.id] = el;
+                  }}
+                  className={`ml-8 rounded-2xl rounded-tr-sm bg-[#0B57D0] text-white px-3.5 py-2.5 space-y-2 shadow-sm transition-all ${
+                    highlightedMsgId === msg.id ? 'ring-2 ring-orange-400 ring-offset-2 dark:ring-offset-[#070B14]' : ''
+                  }`}
                 >
                   {msg.attachments && msg.attachments.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
@@ -655,6 +1000,14 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   <p className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap select-text">
                     {msg.content}
                   </p>
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-blue-100/80 pt-0.5">
+                    <span className="uppercase tracking-wider font-mono">
+                      {msg.mode || 'build'}
+                    </span>
+                    <span className="tabular-nums">
+                      {formatVersionTimestamp(msg.createdAt)}
+                    </span>
+                  </div>
                 </div>
               );
             }
@@ -682,7 +1035,24 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
             const precedingUserPrompt = getPrecedingUserPrompt(idx);
 
             return (
-              <div key={msg.id} className="space-y-2.5 text-slate-800 dark:text-slate-200">
+              <div
+                key={msg.id}
+                ref={(el) => {
+                  messageRefs.current[msg.id] = el;
+                }}
+                className={`space-y-2.5 text-slate-800 dark:text-slate-200 rounded-xl transition-all ${
+                  highlightedMsgId === msg.id
+                    ? 'ring-2 ring-orange-400/70 p-2 bg-orange-50/40 dark:bg-orange-500/5'
+                    : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">
+                    Selvix AI
+                    {msg.mode ? ` · ${msg.mode === 'fix' ? 'Auto-Fix' : msg.mode === 'plan' ? 'Plan' : 'Build'}` : ''}
+                  </span>
+                  <span className="tabular-nums">{formatVersionTimestamp(msg.createdAt)}</span>
+                </div>
                 {msg.plan && msg.plan.length > 0 && (
                   <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1322] overflow-hidden">
                     <button
@@ -720,6 +1090,19 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   animate={isLatestAssistant}
                   onTick={() => scrollToBottom('auto')}
                 />
+
+                {msg.errorDetail && precedingUserPrompt && !isGenerating && (
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onSendPrompt(precedingUserPrompt, 'build')}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-orange-300 dark:border-orange-500/40 bg-orange-50 dark:bg-orange-500/10 text-[11px] font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-100 dark:hover:bg-orange-500/20"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Retry prompt</span>
+                    </button>
+                  </div>
+                )}
 
                 {/* AI Generated Image Grid inside Chat (Screenshot 2) */}
                 {msg.generatedImages && msg.generatedImages.length > 0 && (

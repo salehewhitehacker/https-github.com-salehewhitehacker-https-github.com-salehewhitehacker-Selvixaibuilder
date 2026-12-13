@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { withRlsContext } from '../../../db/index.ts';
 import {
   aiSystemSettings,
@@ -15,15 +15,22 @@ import { isPaidNoWatermarkTier } from '../../../shared/watermark/selvixBadge.ts'
 import type {
   AIConfigSummary,
   AvailablePaymentGatewayDTO,
+  ConversationMessage,
   CustomerStoryDTO,
   DomainConfigDTO,
   GatewayCapabilityConfig,
+  GeneratedFile,
   IntegrationConfigSummary,
   LandingMarqueeConfigDTO,
   LegalDocumentsBundleDTO,
+  LinkAccessPermission,
   PaymentGatewayId,
   PlanConfigDTO,
   PlatformTemplateSummary,
+  Project,
+  ProjectVersion,
+  ProjectVisibility,
+  PromptAttachment,
   PublicPaymentMethodsDTO,
   SolutionPageDTO,
   WatermarkEntitlementDTO,
@@ -1079,15 +1086,212 @@ export async function shouldShowWatermarkForUser(
   return ent.showWatermark;
 }
 
+const VALID_FILE_LANGUAGES = new Set<GeneratedFile['language']>([
+  'typescript',
+  'tsx',
+  'css',
+  'html',
+  'json',
+  'markdown',
+  'javascript',
+]);
+
+function sanitizeProjectFilesForDb(raw: unknown): Record<string, GeneratedFile> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const entries = Object.entries(raw as Record<string, unknown>).slice(0, 120);
+  const out: Record<string, GeneratedFile> = {};
+  const now = new Date().toISOString();
+  for (const [key, val] of entries) {
+    if (!key || key.length > 220 || !val || typeof val !== 'object') continue;
+    const f = val as Record<string, unknown>;
+    if (typeof f.content !== 'string') continue;
+    const safePath = typeof f.path === 'string' && f.path.trim() ? f.path.trim().slice(0, 220) : key;
+    const lang =
+      typeof f.language === 'string' &&
+      VALID_FILE_LANGUAGES.has(f.language as GeneratedFile['language'])
+        ? (f.language as GeneratedFile['language'])
+        : 'tsx';
+    out[safePath] = {
+      path: safePath,
+      content: f.content.slice(0, 400_000),
+      language: lang,
+      updatedAt: typeof f.updatedAt === 'string' ? f.updatedAt : now,
+    };
+  }
+  return out;
+}
+
+function sanitizeAttachmentsForDb(raw: unknown): PromptAttachment[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const cleaned: PromptAttachment[] = [];
+  for (const item of raw.slice(0, 10)) {
+    if (!item || typeof item !== 'object') continue;
+    const a = item as Record<string, unknown>;
+    const id = typeof a.id === 'string' ? a.id.slice(0, 120) : '';
+    const name = typeof a.name === 'string' ? a.name.slice(0, 200) : 'attachment';
+    if (!id) continue;
+    const assetUrl =
+      typeof a.assetUrl === 'string' && a.assetUrl.length <= 4096 ? a.assetUrl : undefined;
+    const rawPreview = typeof a.previewUrl === 'string' ? a.previewUrl : undefined;
+    const previewUrl =
+      assetUrl ||
+      (rawPreview && (!rawPreview.startsWith('data:') || rawPreview.length <= 24_000)
+        ? rawPreview
+        : undefined);
+    cleaned.push({
+      id,
+      name,
+      category:
+        a.category === 'image' ||
+        a.category === 'screenshot' ||
+        a.category === 'document' ||
+        a.category === 'code'
+          ? a.category
+          : 'document',
+      mimeType: typeof a.mimeType === 'string' ? a.mimeType.slice(0, 120) : 'application/octet-stream',
+      sizeBytes: typeof a.sizeBytes === 'number' && Number.isFinite(a.sizeBytes) ? a.sizeBytes : 0,
+      ...(previewUrl ? { previewUrl } : {}),
+      ...(assetUrl ? { assetUrl } : {}),
+      scanStatus:
+        a.scanStatus === 'scanning' || a.scanStatus === 'error' ? a.scanStatus : 'verified',
+      ...(typeof a.securityNote === 'string' ? { securityNote: a.securityNote.slice(0, 300) } : {}),
+    });
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function sanitizeMessagesForDb(raw: unknown): ConversationMessage[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const now = new Date().toISOString();
+  const out: ConversationMessage[] = [];
+  for (const item of raw.slice(-140)) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Record<string, unknown>;
+    const id = typeof m.id === 'string' && m.id.trim() ? m.id.trim().slice(0, 120) : '';
+    const role = m.role === 'user' || m.role === 'assistant' || m.role === 'system' ? m.role : null;
+    if (!id || !role || typeof m.content !== 'string') continue;
+
+    const attachments = sanitizeAttachmentsForDb(m.attachments);
+    const plan = Array.isArray(m.plan)
+      ? m.plan.filter((s): s is string => typeof s === 'string').slice(0, 30).map((s) => s.slice(0, 500))
+      : undefined;
+    const modifiedFiles = Array.isArray(m.modifiedFiles)
+      ? m.modifiedFiles
+          .filter(
+            (f): f is { path: string; action: 'create' | 'update' | 'delete' } =>
+              Boolean(f && typeof f === 'object' && typeof (f as Record<string, unknown>).path === 'string')
+          )
+          .slice(0, 100)
+          .map((f) => ({
+            path: f.path.slice(0, 220),
+            action: (f.action === 'create' || f.action === 'delete' ? f.action : 'update') as
+              | 'create'
+              | 'update'
+              | 'delete',
+          }))
+      : undefined;
+    const generatedImages = Array.isArray(m.generatedImages)
+      ? m.generatedImages
+          .filter((img): img is Record<string, unknown> => Boolean(img && typeof img === 'object'))
+          .slice(0, 8)
+          .map((img) => ({
+            id: typeof img.id === 'string' ? img.id.slice(0, 120) : `img-${Date.now()}`,
+            url:
+              typeof img.url === 'string' && img.url.length <= 200_000
+                ? img.url
+                : '',
+            prompt: typeof img.prompt === 'string' ? img.prompt.slice(0, 500) : '',
+            name: typeof img.name === 'string' ? img.name.slice(0, 120) : 'image.png',
+            mimeType: typeof img.mimeType === 'string' ? img.mimeType.slice(0, 80) : 'image/png',
+            createdAt: typeof img.createdAt === 'string' ? img.createdAt : now,
+          }))
+          .filter((img) => Boolean(img.url))
+      : undefined;
+    const suggestedFollowUps = Array.isArray(m.suggestedFollowUps)
+      ? m.suggestedFollowUps
+          .filter((s): s is string => typeof s === 'string')
+          .slice(0, 6)
+          .map((s) => s.slice(0, 240))
+      : undefined;
+    const toolSteps = Array.isArray(m.toolSteps)
+      ? m.toolSteps
+          .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+          .slice(0, 20)
+          .map((t) => ({
+            tool: typeof t.tool === 'string' ? t.tool.slice(0, 80) : 'Tool',
+            detail: typeof t.detail === 'string' ? t.detail.slice(0, 240) : '',
+            status: (t.status === 'skipped' ? 'skipped' : 'done') as 'done' | 'skipped',
+          }))
+      : undefined;
+
+    out.push({
+      id,
+      role,
+      content: m.content.slice(0, 60_000),
+      ...(m.mode === 'build' || m.mode === 'plan' || m.mode === 'fix' ? { mode: m.mode } : {}),
+      ...(attachments ? { attachments } : {}),
+      ...(generatedImages && generatedImages.length > 0 ? { generatedImages } : {}),
+      ...(plan && plan.length > 0 ? { plan } : {}),
+      ...(modifiedFiles && modifiedFiles.length > 0 ? { modifiedFiles } : {}),
+      ...(typeof m.versionId === 'string' ? { versionId: m.versionId.slice(0, 120) } : {}),
+      ...(typeof m.versionLabel === 'string' ? { versionLabel: m.versionLabel.slice(0, 200) } : {}),
+      ...(m.feedback === 'up' || m.feedback === 'down' ? { feedback: m.feedback } : {}),
+      ...(suggestedFollowUps && suggestedFollowUps.length > 0 ? { suggestedFollowUps } : {}),
+      ...(toolSteps && toolSteps.length > 0 ? { toolSteps } : {}),
+      ...(typeof m.errorDetail === 'string' ? { errorDetail: m.errorDetail.slice(0, 1000) } : {}),
+      ...(typeof m.tokensUsed === 'number' ? { tokensUsed: m.tokensUsed } : {}),
+      ...(typeof m.creditsCharged === 'number' ? { creditsCharged: m.creditsCharged } : {}),
+      createdAt: typeof m.createdAt === 'string' ? m.createdAt : now,
+    });
+  }
+  return out;
+}
+
+function sanitizeVersionsForDb(raw: unknown): ProjectVersion[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const now = new Date().toISOString();
+  const out: ProjectVersion[] = [];
+  for (const item of raw.slice(0, 12)) {
+    if (!item || typeof item !== 'object') continue;
+    const v = item as Record<string, unknown>;
+    const id = typeof v.id === 'string' && v.id.trim() ? v.id.trim().slice(0, 120) : '';
+    const files = sanitizeProjectFilesForDb(v.files);
+    if (!id || !files) continue;
+    out.push({
+      id,
+      label: typeof v.label === 'string' && v.label.trim() ? v.label.slice(0, 180) : 'Snapshot',
+      source: v.source === 'ai' || v.source === 'template' ? v.source : 'manual',
+      createdAt: typeof v.createdAt === 'string' ? v.createdAt : now,
+      files,
+    });
+  }
+  return out;
+}
+
+export interface SyncUserProjectInput {
+  id: string;
+  name: string;
+  description?: string;
+  templateId?: string;
+  previewImage?: string;
+  subdomainSlug?: string;
+  publishedAt?: string;
+  visibility?: ProjectVisibility;
+  linkAccess?: LinkAccessPermission;
+  filesCount?: number;
+  files?: Record<string, GeneratedFile>;
+  messages?: ConversationMessage[];
+  versions?: ProjectVersion[];
+  lastPrompt?: string;
+  starred?: boolean;
+  updatedAt?: string;
+  createdAt?: string;
+}
+
 export async function syncUserProjectsMetadata(params: {
   ownerUid: string;
   ownerEmail?: string;
-  projects: Array<{
-    id: string;
-    name: string;
-    subdomainSlug?: string;
-    filesCount?: number;
-  }>;
+  projects: SyncUserProjectInput[];
 }): Promise<void> {
   const ownerUid = params.ownerUid.trim().slice(0, 120);
   if (!ownerUid || !Array.isArray(params.projects) || params.projects.length === 0) return;
@@ -1099,11 +1303,30 @@ export async function syncUserProjectsMetadata(params: {
       const name = typeof proj.name === 'string' && proj.name.trim() ? proj.name.trim().slice(0, 120) : 'Untitled App';
       const subdomainSlug =
         typeof proj.subdomainSlug === 'string' ? proj.subdomainSlug.trim().slice(0, 100) : '';
+      const sanitizedFiles = proj.files !== undefined ? sanitizeProjectFilesForDb(proj.files) : undefined;
+      const sanitizedMessages = proj.messages !== undefined ? sanitizeMessagesForDb(proj.messages) : undefined;
+      const sanitizedVersions = proj.versions !== undefined ? sanitizeVersionsForDb(proj.versions) : undefined;
+
       const filesCount =
-        typeof proj.filesCount === 'number' && Number.isFinite(proj.filesCount)
+        sanitizedFiles !== undefined
+          ? Object.keys(sanitizedFiles).length
+          : typeof proj.filesCount === 'number' && Number.isFinite(proj.filesCount)
           ? Math.max(0, Math.round(proj.filesCount))
           : 0;
       if (!projectId) continue;
+
+      const parsedUpdatedAt =
+        typeof proj.updatedAt === 'string' && !Number.isNaN(Date.parse(proj.updatedAt))
+          ? new Date(proj.updatedAt)
+          : new Date();
+      const parsedCreatedAt =
+        typeof proj.createdAt === 'string' && !Number.isNaN(Date.parse(proj.createdAt))
+          ? new Date(proj.createdAt)
+          : new Date();
+      const parsedPublishedAt =
+        typeof proj.publishedAt === 'string' && !Number.isNaN(Date.parse(proj.publishedAt))
+          ? new Date(proj.publishedAt)
+          : undefined;
 
       await tx
         .insert(userProjects)
@@ -1112,10 +1335,32 @@ export async function syncUserProjectsMetadata(params: {
           ownerUid,
           ownerEmail,
           name,
+          description: typeof proj.description === 'string' ? proj.description.slice(0, 1000) : '',
           subdomainSlug,
+          visibility:
+            proj.visibility === 'workspace' || proj.visibility === 'public'
+              ? proj.visibility
+              : 'private',
+          linkAccess:
+            proj.linkAccess === 'none' || proj.linkAccess === 'edit' ? proj.linkAccess : 'view',
           filesCount,
+          ...(sanitizedFiles !== undefined ? { filesJson: sanitizedFiles } : {}),
+          ...(sanitizedMessages !== undefined ? { messagesJson: sanitizedMessages } : {}),
+          ...(sanitizedVersions !== undefined ? { versionsJson: sanitizedVersions } : {}),
+          ...(typeof proj.lastPrompt === 'string'
+            ? { lastPrompt: proj.lastPrompt.slice(0, 2000) }
+            : {}),
+          ...(typeof proj.templateId === 'string'
+            ? { templateId: proj.templateId.slice(0, 120) }
+            : {}),
+          ...(typeof proj.previewImage === 'string'
+            ? { previewImage: proj.previewImage.slice(0, 1000) }
+            : {}),
+          ...(typeof proj.starred === 'boolean' ? { starred: proj.starred } : {}),
+          ...(parsedPublishedAt ? { publishedAt: parsedPublishedAt } : {}),
           watermarkOverride: 'auto',
-          updatedAt: new Date(),
+          createdAt: parsedCreatedAt,
+          updatedAt: parsedUpdatedAt,
         })
         .onConflictDoUpdate({
           target: userProjects.projectId,
@@ -1123,11 +1368,109 @@ export async function syncUserProjectsMetadata(params: {
             ownerUid,
             ...(ownerEmail ? { ownerEmail } : {}),
             name,
+            ...(typeof proj.description === 'string'
+              ? { description: proj.description.slice(0, 1000) }
+              : {}),
             subdomainSlug,
+            ...(proj.visibility ? { visibility: proj.visibility } : {}),
+            ...(proj.linkAccess ? { linkAccess: proj.linkAccess } : {}),
             filesCount,
-            updatedAt: new Date(),
+            ...(sanitizedFiles !== undefined ? { filesJson: sanitizedFiles } : {}),
+            ...(sanitizedMessages !== undefined ? { messagesJson: sanitizedMessages } : {}),
+            ...(sanitizedVersions !== undefined ? { versionsJson: sanitizedVersions } : {}),
+            ...(typeof proj.lastPrompt === 'string'
+              ? { lastPrompt: proj.lastPrompt.slice(0, 2000) }
+              : {}),
+            ...(typeof proj.templateId === 'string'
+              ? { templateId: proj.templateId.slice(0, 120) }
+              : {}),
+            ...(typeof proj.previewImage === 'string'
+              ? { previewImage: proj.previewImage.slice(0, 1000) }
+              : {}),
+            ...(typeof proj.starred === 'boolean' ? { starred: proj.starred } : {}),
+            ...(parsedPublishedAt ? { publishedAt: parsedPublishedAt } : {}),
+            updatedAt: parsedUpdatedAt,
           },
         });
     }
   });
 }
+
+export async function listOwnedUserProjects(ownerUid: string): Promise<Project[]> {
+  const cleanUid = ownerUid.trim();
+  if (!cleanUid) return [];
+
+  return withRlsContext(cleanUid, 'system_auth', async (tx) => {
+    const rows = await tx
+      .select()
+      .from(userProjects)
+      .where(eq(userProjects.ownerUid, cleanUid))
+      .orderBy(desc(userProjects.updatedAt))
+      .limit(60);
+
+    return rows.map((row) => {
+      const files = sanitizeProjectFilesForDb(row.filesJson) ?? {};
+      const messages = sanitizeMessagesForDb(row.messagesJson) ?? [];
+      const versionsRaw = sanitizeVersionsForDb(row.versionsJson) ?? [];
+      const versions: ProjectVersion[] =
+        versionsRaw.length > 0
+          ? versionsRaw
+          : Object.keys(files).length > 0
+          ? [
+              {
+                id: `ver-sync-${row.updatedAt.getTime()}`,
+                label: row.lastPrompt ? `Snapshot: ${row.lastPrompt.slice(0, 36)}` : 'Synced workspace snapshot',
+                source: 'manual',
+                createdAt: row.updatedAt.toISOString(),
+                files,
+              },
+            ]
+          : [];
+
+      const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content;
+
+      return {
+        id: row.projectId,
+        userId: row.ownerUid,
+        name: row.name,
+        description: row.description || '',
+        templateId: row.templateId || undefined,
+        previewImage: row.previewImage || undefined,
+        subdomainSlug: row.subdomainSlug || undefined,
+        publishedAt: row.publishedAt ? row.publishedAt.toISOString() : undefined,
+        visibility:
+          row.visibility === 'workspace' || row.visibility === 'public'
+            ? row.visibility
+            : 'private',
+        linkAccess:
+          row.linkAccess === 'none' || row.linkAccess === 'edit' ? row.linkAccess : 'view',
+        collaborators: [],
+        files,
+        messages,
+        versions,
+        starred: Boolean(row.starred),
+        lastPrompt: row.lastPrompt || lastUserPrompt || undefined,
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+      };
+    });
+  });
+}
+
+export async function deleteOwnedUserProject(
+  ownerUid: string,
+  projectId: string
+): Promise<boolean> {
+  const cleanUid = ownerUid.trim();
+  const cleanProjId = projectId.trim();
+  if (!cleanUid || !cleanProjId) return false;
+
+  return withRlsContext(cleanUid, 'system_auth', async (tx) => {
+    const deleted = await tx
+      .delete(userProjects)
+      .where(and(eq(userProjects.projectId, cleanProjId), eq(userProjects.ownerUid, cleanUid)))
+      .returning({ projectId: userProjects.projectId });
+    return deleted.length > 0;
+  });
+}
+

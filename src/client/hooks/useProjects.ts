@@ -445,6 +445,99 @@ export function useProjects() {
     );
   }, []);
 
+  const mergeOwnedProjectsFromServer = useCallback(
+    (serverProjects: Project[], targetUid: string, deletedIds?: Set<string>) => {
+      if (!targetUid || targetUid !== userProfile.id) return;
+      if (!Array.isArray(serverProjects) || serverProjects.length === 0) return;
+
+      setProjects((prev) => {
+        const sharedProjects = prev.filter((p) => p.isShared);
+        const localOwnedMap = new Map<string, Project>();
+        for (const p of prev) {
+          if (!p.isShared) localOwnedMap.set(p.id, p);
+        }
+
+        const mergedOwnedMap = new Map<string, Project>();
+
+        for (const remote of serverProjects) {
+          if (deletedIds?.has(remote.id)) continue;
+          const local = localOwnedMap.get(remote.id);
+          if (!local) {
+            mergedOwnedMap.set(remote.id, remote);
+            continue;
+          }
+
+          const remoteTime = Date.parse(remote.updatedAt) || 0;
+          const localTime = Date.parse(local.updatedAt) || 0;
+          const preferLocal = localTime >= remoteTime;
+
+          // Union messages chronologically by ID so no prompt or AI reply is ever lost
+          const msgMap = new Map<string, ConversationMessage>();
+          for (const m of remote.messages ?? []) {
+            msgMap.set(m.id, m);
+          }
+          for (const m of local.messages ?? []) {
+            const existing = msgMap.get(m.id);
+            msgMap.set(m.id, existing ? { ...existing, ...m } : m);
+          }
+          const mergedMessages = Array.from(msgMap.values()).sort(
+            (a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0)
+          );
+
+          // Union versions newest-first by ID
+          const verMap = new Map<string, ProjectVersion>();
+          for (const v of remote.versions ?? []) {
+            verMap.set(v.id, v);
+          }
+          for (const v of local.versions ?? []) {
+            verMap.set(v.id, v);
+          }
+          const mergedVersions = Array.from(verMap.values())
+            .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+            .slice(0, 20);
+
+          const primary = preferLocal ? local : remote;
+          const secondary = preferLocal ? remote : local;
+          const primaryFilesCount = Object.keys(primary.files ?? {}).length;
+
+          mergedOwnedMap.set(remote.id, {
+            ...secondary,
+            ...primary,
+            files:
+              primaryFilesCount > 0 ? primary.files : secondary.files,
+            messages: mergedMessages,
+            versions: mergedVersions,
+            starred: Boolean(local.starred || remote.starred),
+            lastPrompt:
+              primary.lastPrompt ||
+              secondary.lastPrompt ||
+              [...mergedMessages].reverse().find((m) => m.role === 'user')?.content,
+          });
+        }
+
+        // Preserve any purely local projects created on this device before sync completed
+        for (const [id, local] of localOwnedMap.entries()) {
+          if (!mergedOwnedMap.has(id) && !deletedIds?.has(id)) {
+            mergedOwnedMap.set(id, local);
+          }
+        }
+
+        const mergedOwned = Array.from(mergedOwnedMap.values()).sort(
+          (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
+        );
+
+        return [...mergedOwned, ...sharedProjects];
+      });
+
+      setActiveProjectId((curr) => {
+        if (curr) return curr;
+        const firstNonDeleted = serverProjects.find((p) => !deletedIds?.has(p.id));
+        return firstNonDeleted?.id ?? curr;
+      });
+    },
+    [userProfile.id]
+  );
+
   const mergeSharedProjects = useCallback((sharedList: Project[]) => {
     setProjects((prev) => {
       const owned = prev.filter((p) => !p.isShared);
@@ -510,6 +603,7 @@ export function useProjects() {
     deleteProject,
     updateProjectSharing,
     updateProjectSubdomain,
+    mergeOwnedProjectsFromServer,
     mergeSharedProjects,
     upsertSharedProject,
     logAIUsage,

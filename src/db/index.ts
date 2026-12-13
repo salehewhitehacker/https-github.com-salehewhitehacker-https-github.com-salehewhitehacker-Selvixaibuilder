@@ -297,15 +297,32 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
             WHERE table_schema = 'public'
               AND (
                 (table_name = 'user_projects' AND column_name = 'files_json') OR
+                (table_name = 'user_projects' AND column_name = 'messages_json') OR
+                (table_name = 'user_projects' AND column_name = 'versions_json') OR
                 (table_name = 'selvix_user_roles' AND column_name = 'id')
               )) AS col_cnt`
       );
       const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
       const colCount = checkRes.rows[0]?.col_cnt ?? 0;
-      if (tblCount >= 9 && colCount >= 2) {
+      if (tblCount >= 9 && colCount >= 4) {
         global._dbSchemaVerified = true;
         return;
       }
+
+      // Ensure chat/history columns exist even on incremental updates
+      await pool.query(`
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS link_access TEXT NOT NULL DEFAULT 'view';
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS files_json JSONB;
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS messages_json JSONB;
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS versions_json JSONB;
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS last_prompt TEXT;
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS template_id TEXT;
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS preview_image TEXT;
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
+      `).catch(() => {});
 
       const candidateSchemaPaths = [
         path.resolve(process.cwd(), 'supabase', 'schema.sql'),

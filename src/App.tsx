@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { Menu } from 'lucide-react';
 import { auth } from './lib/firebase.ts';
@@ -42,6 +42,8 @@ import {
 } from './client/services/analyticsTracker.ts';
 import {
   claimReferralInviteCode,
+  deleteUserProjectApi,
+  fetchOwnedProjectsApi,
   fetchPublicAuthSession,
   fetchReferralOfferInfo,
   fetchSharedProjectsApi,
@@ -199,11 +201,15 @@ export default function App() {
     deleteProject,
     updateProjectSharing,
     updateProjectSubdomain,
+    mergeOwnedProjectsFromServer,
     mergeSharedProjects,
     upsertSharedProject,
     logAIUsage,
     clearAllLocalData,
   } = useProjects();
+
+  const [ownedSyncReadyUid, setOwnedSyncReadyUid] = useState<string | null>(null);
+  const deletedOwnedIdsRef = useRef<Set<string>>(new Set());
 
   const [route, setRoute] = useState<AppRoute>(resolveInitialRoute);
   const [pendingShareInviteToken, setPendingShareInviteToken] = useState<string | null>(
@@ -512,24 +518,48 @@ export default function App() {
     };
   }, [isAuthenticated, userProfile.id, route, mergeSharedProjects]);
 
-  // Keep user's PostgreSQL owned projects directory synced (never overwrite shared projects' ownership)
+  // Load signed-in user's saved projects, AI chats, and snapshots from PostgreSQL on login / reload / domain switch
+  useEffect(() => {
+    if (!isAuthenticated || !userProfile.id || userProfile.id === 'user-selvix-local') {
+      return;
+    }
+    let cancelled = false;
+    const uid = userProfile.id;
+    fetchOwnedProjectsApi()
+      .then((serverProjects) => {
+        if (cancelled) return;
+        mergeOwnedProjectsFromServer(serverProjects, uid, deletedOwnedIdsRef.current);
+        setOwnedSyncReadyUid(uid);
+      })
+      .catch(() => {
+        if (!cancelled) setOwnedSyncReadyUid(uid);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, userProfile.id, mergeOwnedProjectsFromServer]);
+
+  // Keep user's PostgreSQL owned projects, AI chat messages & snapshots synced
   useEffect(() => {
     const ownedProjects = projects.filter((p) => !p.isShared);
-    if (!isAuthenticated || !userProfile.id || ownedProjects.length === 0) return;
+    if (
+      !isAuthenticated ||
+      !userProfile.id ||
+      userProfile.id === 'user-selvix-local' ||
+      ownedSyncReadyUid !== userProfile.id ||
+      ownedProjects.length === 0
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       syncUserProjectsToServer({
         ownerUid: userProfile.id,
         ownerEmail: userProfile.email,
-        projects: ownedProjects.map((p) => ({
-          id: p.id,
-          name: p.name,
-          subdomainSlug: p.subdomainSlug,
-          filesCount: Object.keys(p.files).length,
-        })),
+        projects: ownedProjects,
       }).catch(() => {});
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [isAuthenticated, userProfile.id, userProfile.email, projects]);
+  }, [isAuthenticated, ownedSyncReadyUid, userProfile.id, userProfile.email, projects]);
 
   // Sync authoritative plan tier & per-user templatesEnabled from PostgreSQL on initial boot / route return
   useEffect(() => {
@@ -788,6 +818,17 @@ export default function App() {
       syncUrlForRoute('builder');
     },
     [createProjectFromTemplate, syncUrlForRoute]
+  );
+
+  const handleDeleteProject = useCallback(
+    (projectId: string) => {
+      deletedOwnedIdsRef.current.add(projectId);
+      deleteProject(projectId);
+      if (isAuthenticated && userProfile.id && userProfile.id !== 'user-selvix-local') {
+        deleteUserProjectApi(projectId).catch(() => {});
+      }
+    },
+    [deleteProject, isAuthenticated, userProfile.id]
   );
 
   const handlePublicAuthenticated = useCallback(
@@ -1265,7 +1306,7 @@ export default function App() {
             onRenameProject={renameProject}
             onToggleStar={toggleStarProject}
             onDeleteProject={(id) => {
-              deleteProject(id);
+              handleDeleteProject(id);
               setRoute('projects');
             }}
             onUpdateSharing={updateProjectSharing}
@@ -1310,7 +1351,7 @@ export default function App() {
               onNewProject={handleNewProject}
               onRenameProject={renameProject}
               onToggleStar={toggleStarProject}
-              onDeleteProject={deleteProject}
+              onDeleteProject={handleDeleteProject}
               onOpenMobileMenu={() => setMobileMenuOpen(true)}
             />
           </div>

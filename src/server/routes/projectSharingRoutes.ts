@@ -137,6 +137,15 @@ function hydrateSharedProject(params: {
       addedAt: i.createdAt.toISOString(),
     }));
 
+  const storedMessages = Array.isArray(projectRow.messagesJson) ? projectRow.messagesJson : [];
+  const storedVersions = Array.isArray(projectRow.versionsJson) ? projectRow.versionsJson : [];
+  const joinNotice = {
+    id: `msg-shared-${inviteRow.id}`,
+    role: 'assistant' as const,
+    content: `Umejiunga kwenye mradi "${projectRow.name}" ulioshirikiwa na ${inviteRow.ownerName || inviteRow.ownerEmail} ukiwa na ruhusa ya "${normalizeRole(inviteRow.role)}".`,
+    createdAt: (inviteRow.verifiedAt ?? inviteRow.createdAt).toISOString(),
+  };
+
   return {
     id: projectRow.projectId,
     userId: projectRow.ownerUid,
@@ -153,24 +162,24 @@ function hydrateSharedProject(params: {
     sharedByEmail: inviteRow.ownerEmail,
     sharedRole: normalizeRole(inviteRow.role),
     files,
-    messages: [
-      {
-        id: `msg-shared-${inviteRow.id}`,
-        role: 'assistant',
-        content: `Umejiunga kwenye mradi "${projectRow.name}" ulioshirikiwa na ${inviteRow.ownerName || inviteRow.ownerEmail} ukiwa na ruhusa ya "${normalizeRole(inviteRow.role)}".`,
-        createdAt: (inviteRow.verifiedAt ?? inviteRow.createdAt).toISOString(),
-      },
-    ],
-    versions: [
-      {
-        id: `ver-shared-${projectRow.updatedAt.getTime()}`,
-        label: 'Shared workspace snapshot',
-        source: 'manual',
-        createdAt: nowIso,
-        files: structuredClone(files),
-      },
-    ],
+    messages:
+      storedMessages.length > 0
+        ? [...storedMessages, joinNotice]
+        : [joinNotice],
+    versions:
+      storedVersions.length > 0
+        ? storedVersions
+        : [
+            {
+              id: `ver-shared-${projectRow.updatedAt.getTime()}`,
+              label: 'Shared workspace snapshot',
+              source: 'manual',
+              createdAt: nowIso,
+              files: structuredClone(files),
+            },
+          ],
     starred: false,
+    lastPrompt: projectRow.lastPrompt || undefined,
     createdAt: projectRow.createdAt.toISOString(),
     updatedAt: nowIso,
   };

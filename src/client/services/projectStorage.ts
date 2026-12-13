@@ -82,6 +82,36 @@ function safeWriteJson<T>(key: string, value: T): void {
   }
 }
 
+function compactProjectsForStorage(
+  projects: Project[],
+  maxVersionsPerProject: number
+): Project[] {
+  return projects.map((proj) => ({
+    ...proj,
+    messages: (proj.messages ?? []).map((msg) => ({
+      ...msg,
+      attachments: msg.attachments?.map((att) => ({
+        id: att.id,
+        name: att.name,
+        category: att.category,
+        mimeType: att.mimeType,
+        sizeBytes: att.sizeBytes,
+        ...(att.assetUrl ? { assetUrl: att.assetUrl } : {}),
+        ...(att.previewUrl &&
+        (!att.previewUrl.startsWith('data:') || (!att.assetUrl && att.previewUrl.length <= 24_000))
+          ? { previewUrl: att.previewUrl }
+          : {}),
+        scanStatus: att.scanStatus,
+        ...(att.securityNote ? { securityNote: att.securityNote } : {}),
+      })),
+    })),
+    versions:
+      maxVersionsPerProject > 0
+        ? (proj.versions ?? []).slice(0, maxVersionsPerProject)
+        : [],
+  }));
+}
+
 export const localProjectStorage: ProjectStorageAdapter = {
   getProjects(uid?: string): Project[] {
     const key = scopedKey(KEYS.projectsBase, uid);
@@ -103,10 +133,20 @@ export const localProjectStorage: ProjectStorageAdapter = {
 
   saveProjects(projects: Project[], uid?: string): void {
     const key = scopedKey(KEYS.projectsBase, uid);
-    safeWriteJson(
-      key,
-      projects.filter((p) => p.id !== REMOVED_DEMO_PROJECT_ID)
-    );
+    const filtered = projects.filter((p) => p.id !== REMOVED_DEMO_PROJECT_ID);
+    const versionBudgets = [15, 6, 2, 1, 0];
+    for (const budget of versionBudgets) {
+      try {
+        localStorage.setItem(
+          key,
+          JSON.stringify(compactProjectsForStorage(filtered, budget))
+        );
+        return;
+      } catch {
+        // Try tighter snapshot budget while keeping all chat messages and active files intact
+      }
+    }
+    console.warn('[Selvix Storage] Unable to persist projects to localStorage.');
   },
 
   getUsageRecords(uid?: string): AIUsageRecord[] {

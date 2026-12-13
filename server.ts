@@ -84,7 +84,7 @@ async function startServer() {
     });
   });
 
-  app.use('/api/auth', publicAuthRouter);
+  app.use('/api/auth', express.json({ limit: '16mb' }), publicAuthRouter);
   app.use('/api/public', publicCatalogRouter);
   app.use('/api/preview', previewRouter);
   app.use('/api/analytics', analyticsRouter);

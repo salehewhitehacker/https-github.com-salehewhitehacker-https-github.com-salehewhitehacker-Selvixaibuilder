@@ -41,8 +41,11 @@ import {
 import { recordAuditLog } from '../services/admin/auditService.ts';
 import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
 import {
+  deleteOwnedUserProject,
   getWatermarkEntitlements,
+  listOwnedUserProjects,
   syncUserProjectsMetadata,
+  type SyncUserProjectInput,
 } from '../services/admin/platformCatalogService.ts';
 import {
   buildOtpAuthUri,
@@ -1140,37 +1143,79 @@ publicAuthRouter.get('/entitlements', async (req, res) => {
 });
 
 /**
+ * GET /api/auth/projects
+ * Loads the signed-in user's owned projects including AI chat messages, versions, and files.
+ */
+publicAuthRouter.get('/projects', async (req, res) => {
+  try {
+    const identity = await resolveAuthenticatedPublicUser(req);
+    if (!identity) {
+      res.status(401).json({ error: 'Authentication required to load your saved projects.' });
+      return;
+    }
+    const projects = await listOwnedUserProjects(identity.uid);
+    res.json({ ok: true, projects });
+  } catch (err) {
+    console.error('[Projects Load Error]', err);
+    res.status(500).json({ error: 'Failed to load saved projects.' });
+  }
+});
+
+/**
  * POST /api/auth/projects/sync
- * Syncs workspace project metadata to PostgreSQL user_projects so Admin can view
- * every user project and toggle watermark visibility per project.
- * NEVER allows client to set watermarkOverride.
+ * Syncs owned workspace projects (files, AI chat messages, version snapshots, metadata)
+ * to PostgreSQL user_projects. NEVER allows client to set watermarkOverride.
  */
 publicAuthRouter.post('/projects/sync', async (req, res) => {
   try {
+    const identity = await resolveAuthenticatedPublicUser(req);
+    if (!identity) {
+      res.status(401).json({ error: 'Authentication required to sync projects.' });
+      return;
+    }
     const body = (req.body ?? {}) as {
       ownerUid?: string;
       ownerEmail?: string;
-      projects?: Array<{
-        id: string;
-        name: string;
-        subdomainSlug?: string;
-        filesCount?: number;
-      }>;
+      projects?: SyncUserProjectInput[];
     };
-    const ownerUid = typeof body.ownerUid === 'string' ? body.ownerUid.trim() : '';
-    if (!ownerUid) {
-      res.status(400).json({ error: 'ownerUid is required.' });
+    const requestedOwnerUid = typeof body.ownerUid === 'string' ? body.ownerUid.trim() : '';
+    if (requestedOwnerUid && requestedOwnerUid !== identity.uid) {
+      res.status(403).json({ error: 'Forbidden: project ownership mismatch.' });
       return;
     }
     await syncUserProjectsMetadata({
-      ownerUid,
-      ownerEmail: typeof body.ownerEmail === 'string' ? body.ownerEmail : '',
+      ownerUid: identity.uid,
+      ownerEmail: identity.email || (typeof body.ownerEmail === 'string' ? body.ownerEmail : ''),
       projects: Array.isArray(body.projects) ? body.projects : [],
     });
     res.json({ ok: true });
   } catch (err) {
     console.error('[Projects Sync Error]', err);
     res.status(500).json({ error: 'Failed to sync workspace projects.' });
+  }
+});
+
+/**
+ * DELETE /api/auth/projects/:projectId
+ * Permanently removes an owned project from PostgreSQL user_projects.
+ */
+publicAuthRouter.delete('/projects/:projectId', async (req, res) => {
+  try {
+    const identity = await resolveAuthenticatedPublicUser(req);
+    if (!identity) {
+      res.status(401).json({ error: 'Authentication required to delete project.' });
+      return;
+    }
+    const projectId = typeof req.params.projectId === 'string' ? req.params.projectId.trim() : '';
+    if (!projectId) {
+      res.status(400).json({ error: 'projectId is required.' });
+      return;
+    }
+    const deleted = await deleteOwnedUserProject(identity.uid, projectId);
+    res.json({ ok: true, deleted });
+  } catch (err) {
+    console.error('[Project Delete Error]', err);
+    res.status(500).json({ error: 'Failed to delete project.' });
   }
 });
 

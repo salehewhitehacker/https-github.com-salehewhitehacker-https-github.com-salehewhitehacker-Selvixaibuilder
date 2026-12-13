@@ -250,6 +250,13 @@ CREATE TABLE IF NOT EXISTS user_projects (
   link_access TEXT NOT NULL DEFAULT 'view',
   files_count INTEGER NOT NULL DEFAULT 0,
   files_json JSONB,
+  messages_json JSONB,
+  versions_json JSONB,
+  last_prompt TEXT,
+  template_id TEXT,
+  preview_image TEXT,
+  starred BOOLEAN NOT NULL DEFAULT false,
+  published_at TIMESTAMP,
   watermark_override TEXT NOT NULL DEFAULT 'auto',
   created_at TIMESTAMP NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP NOT NULL DEFAULT NOW()
@@ -259,6 +266,13 @@ ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEF
 ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
 ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS link_access TEXT NOT NULL DEFAULT 'view';
 ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS files_json JSONB;
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS messages_json JSONB;
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS versions_json JSONB;
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS last_prompt TEXT;
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS template_id TEXT;
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS preview_image TEXT;
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE user_projects ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
 
 -- 14. Platform Integrations & Gateways
 CREATE TABLE IF NOT EXISTS platform_integrations (

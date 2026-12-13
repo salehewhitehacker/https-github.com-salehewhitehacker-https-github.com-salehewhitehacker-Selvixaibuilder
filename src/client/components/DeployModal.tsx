@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  DeploymentLogEntry,
   DeploymentRunDTO,
   GeneratedFile,
   PublishedDeploymentDTO,
@@ -29,6 +30,10 @@ import {
   fetchDeploymentInfrastructure,
   fetchProjectDeployment,
 } from '../services/platformApi.ts';
+import {
+  DEPLOY_ANALYSIS_DURATION_MS,
+  DeployAnalysisPanel,
+} from './DeployAnalysisPanel.tsx';
 
 interface DeployModalProps {
   open: boolean;
@@ -72,13 +77,27 @@ export const DeployModal: React.FC<DeployModalProps> = ({
 
   const [copied, setCopied] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [analysisElapsedMs, setAnalysisElapsedMs] = useState(0);
+  const [pendingServerLogs, setPendingServerLogs] = useState<DeploymentLogEntry[] | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
   const [liveDeployment, setLiveDeployment] = useState<PublishedDeploymentDTO | null>(null);
   const [latestRun, setLatestRun] = useState<DeploymentRunDTO | null>(null);
+  const activeRunSeqRef = useRef(0);
+  const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      activeRunSeqRef.current += 1;
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      setPublishing(false);
+      setAnalysisElapsedMs(0);
+      setPendingServerLogs(null);
+      return;
+    }
     setSlugInput(currentSlug || slugifySubdomain(projectName));
     setPublishError(null);
     setPublishNotice(null);
@@ -99,6 +118,13 @@ export const DeployModal: React.FC<DeployModalProps> = ({
         setInfraNotice(infra.noticeMessage);
       })
       .catch(() => {});
+
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   }, [open, projectId, currentSlug, projectName]);
 
   if (!open) return null;
@@ -121,16 +147,31 @@ export const DeployModal: React.FC<DeployModalProps> = ({
   const handleDeploy = async (e: React.FormEvent) => {
     e.preventDefault();
     if (publishing) return;
+
+    const seq = ++activeRunSeqRef.current;
+    const startedAt = Date.now();
     setPublishing(true);
+    setAnalysisElapsedMs(0);
+    setPendingServerLogs(null);
+    setLatestRun(null);
     setPublishError(null);
     setPublishNotice(null);
+
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+    }
+    timerRef.current = window.setInterval(() => {
+      if (activeRunSeqRef.current !== seq) return;
+      const elapsed = Date.now() - startedAt;
+      setAnalysisElapsedMs(Math.min(DEPLOY_ANALYSIS_DURATION_MS, elapsed));
+    }, 100);
 
     try {
       const fileEntries = Object.values(files).map((f) => ({
         path: f.path,
         content: f.content,
       }));
-      const res = await deployProjectNative({
+      const resPromise = deployProjectNative({
         projectId,
         ownerUid,
         slug: cleanSlug,
@@ -139,8 +180,22 @@ export const DeployModal: React.FC<DeployModalProps> = ({
         environment: 'local_dev',
         triggerType: liveDeployment ? 'redeploy' : 'manual',
         files: fileEntries,
+      }).then((res) => {
+        if (activeRunSeqRef.current === seq && res.run?.logs) {
+          setPendingServerLogs(res.run.logs);
+        }
+        return res;
       });
 
+      const minAnalysisWait = new Promise<void>((resolve) => {
+        const remaining = Math.max(0, DEPLOY_ANALYSIS_DURATION_MS - (Date.now() - startedAt));
+        window.setTimeout(resolve, remaining);
+      });
+
+      const [res] = await Promise.all([resPromise, minAnalysisWait]);
+      if (activeRunSeqRef.current !== seq) return;
+
+      setAnalysisElapsedMs(DEPLOY_ANALYSIS_DURATION_MS);
       setLatestRun(res.run);
       if (res.deployment) {
         setLiveDeployment(res.deployment);
@@ -158,11 +213,22 @@ export const DeployModal: React.FC<DeployModalProps> = ({
         setPublishNotice(res.message);
       }
     } catch (err) {
+      const remaining = Math.max(0, DEPLOY_ANALYSIS_DURATION_MS - (Date.now() - startedAt));
+      if (remaining > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, remaining));
+      }
+      if (activeRunSeqRef.current !== seq) return;
       setPublishError(
         err instanceof Error ? err.message : 'Failed to run Selvix deployment pipeline.'
       );
     } finally {
-      setPublishing(false);
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      if (activeRunSeqRef.current === seq) {
+        setPublishing(false);
+      }
     }
   };
 
@@ -371,7 +437,9 @@ export const DeployModal: React.FC<DeployModalProps> = ({
                     {publishing ? (
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Building...</span>
+                        <span className="tabular-nums">
+                          Analyzing ({Math.max(1, Math.ceil((DEPLOY_ANALYSIS_DURATION_MS - analysisElapsedMs) / 1000))}s)...
+                        </span>
                       </>
                     ) : (
                       <>
@@ -383,27 +451,21 @@ export const DeployModal: React.FC<DeployModalProps> = ({
                 </div>
               </div>
 
-              {latestRun && (
-                <div className="rounded-xl bg-[#070B14] text-slate-200 p-4 font-mono text-[11px] space-y-1 max-h-48 overflow-y-auto">
-                  {latestRun.logs.map((entry, idx) => (
-                    <div key={`${entry.timestamp}-${idx}`} className="flex items-start gap-2">
-                      <span
-                        className={
-                          entry.level === 'error'
-                            ? 'text-red-400'
-                            : entry.level === 'warn'
-                            ? 'text-amber-400'
-                            : entry.level === 'success'
-                            ? 'text-emerald-400'
-                            : 'text-blue-400'
-                        }
-                      >
-                        [{entry.stage}]
-                      </span>
-                      <span>{entry.message}</span>
-                    </div>
-                  ))}
-                </div>
+              {(publishing || latestRun) && (
+                <DeployAnalysisPanel
+                  projectName={projectName}
+                  filesCount={Object.keys(files).length}
+                  analyzing={publishing}
+                  elapsedMs={publishing ? analysisElapsedMs : DEPLOY_ANALYSIS_DURATION_MS}
+                  serverLogs={publishing ? pendingServerLogs : latestRun?.logs ?? null}
+                  finalStatus={
+                    publishing
+                      ? null
+                      : latestRun?.status === 'failed'
+                      ? 'failed'
+                      : 'ready'
+                  }
+                />
               )}
 
               {(liveDeployment || publishedAt) && (

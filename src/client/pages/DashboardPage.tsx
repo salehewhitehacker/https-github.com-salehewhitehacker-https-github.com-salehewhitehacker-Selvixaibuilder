@@ -463,7 +463,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         </div>
                       )
                       : recentProjects.map((proj) => {
+                        const lastUserMsg = [...proj.messages].reverse().find((m) => m.role === 'user');
                         const lastMsg = proj.messages[proj.messages.length - 1];
+                        const previewCopy =
+                          proj.lastPrompt || lastUserMsg?.content || lastMsg?.content || proj.description;
                         return (
                           <button
                             key={proj.id}
@@ -491,7 +494,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                                   )}
                                 </div>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
-                                  {lastMsg ? lastMsg.content : proj.description}
+                                  {previewCopy}
                                 </p>
                               </div>
                               <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 tabular-nums pt-1">

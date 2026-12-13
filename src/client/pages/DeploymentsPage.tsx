@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -27,6 +27,7 @@ import type {
   AppRoute,
   DeploymentEnvironment,
   DeploymentFramework,
+  DeploymentLogEntry,
   DeploymentRunDTO,
   Project,
   UserProfile,
@@ -43,6 +44,10 @@ import {
   type DeploymentWorkspacePayload,
 } from '../services/platformApi.ts';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import {
+  DEPLOY_ANALYSIS_DURATION_MS,
+  DeployAnalysisPanel,
+} from '../components/DeployAnalysisPanel.tsx';
 
 interface DeploymentsPageProps {
   projects: Project[];
@@ -82,8 +87,22 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
   const [workspace, setWorkspace] = useState<DeploymentWorkspacePayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [deploying, setDeploying] = useState(false);
+  const [analysisElapsedMs, setAnalysisElapsedMs] = useState(0);
+  const [pendingServerLogs, setPendingServerLogs] = useState<DeploymentLogEntry[] | null>(null);
   const [savingConfig, setSavingConfig] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const activeRunSeqRef = useRef(0);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeRunSeqRef.current += 1;
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(
     null
@@ -175,9 +194,21 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
 
   const handleDeploy = async (trigger: 'manual' | 'redeploy') => {
     if (!selectedProject || deploying) return;
+    const seq = ++activeRunSeqRef.current;
+    const startedAt = Date.now();
     setDeploying(true);
+    setAnalysisElapsedMs(0);
+    setPendingServerLogs(null);
     setFeedback(null);
     const targetEnv: DeploymentEnvironment = 'local_dev';
+
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+    }
+    timerRef.current = window.setInterval(() => {
+      if (activeRunSeqRef.current !== seq) return;
+      setAnalysisElapsedMs(Math.min(DEPLOY_ANALYSIS_DURATION_MS, Date.now() - startedAt));
+    }, 100);
 
     try {
       const files = Object.values(selectedProject.files).map((f) => ({
@@ -185,9 +216,9 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
         content: f.content,
       }));
 
-      const res =
+      const resPromise = (
         trigger === 'redeploy'
-          ? await redeployProjectNative({
+          ? redeployProjectNative({
               projectId: selectedProject.id,
               ownerUid: userProfile.id,
               slug: slugifySubdomain(slugInput || selectedProject.name),
@@ -195,7 +226,7 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
               environment: targetEnv,
               files,
             })
-          : await deployProjectNative({
+          : deployProjectNative({
               projectId: selectedProject.id,
               ownerUid: userProfile.id,
               slug: slugifySubdomain(slugInput || selectedProject.name),
@@ -204,7 +235,23 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
               environment: targetEnv,
               triggerType: 'manual',
               files,
-            });
+            })
+      ).then((res) => {
+        if (activeRunSeqRef.current === seq && res.run?.logs) {
+          setPendingServerLogs(res.run.logs);
+        }
+        return res;
+      });
+
+      const minAnalysisWait = new Promise<void>((resolve) => {
+        const remaining = Math.max(0, DEPLOY_ANALYSIS_DURATION_MS - (Date.now() - startedAt));
+        window.setTimeout(resolve, remaining);
+      });
+
+      const [res] = await Promise.all([resPromise, minAnalysisWait]);
+      if (activeRunSeqRef.current !== seq) return;
+
+      setAnalysisElapsedMs(DEPLOY_ANALYSIS_DURATION_MS);
 
       if (res.deployment?.slug) {
         onUpdateSubdomain(selectedProject.id, res.deployment.slug);
@@ -226,12 +273,23 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
       setSection('logs');
       await loadWorkspace();
     } catch (err) {
+      const remaining = Math.max(0, DEPLOY_ANALYSIS_DURATION_MS - (Date.now() - startedAt));
+      if (remaining > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, remaining));
+      }
+      if (activeRunSeqRef.current !== seq) return;
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : 'Deployment workflow failed.',
       });
     } finally {
-      setDeploying(false);
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      if (activeRunSeqRef.current === seq) {
+        setDeploying(false);
+      }
     }
   };
 
@@ -429,7 +487,9 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
             {deploying ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Deploying...</span>
+                <span className="tabular-nums">
+                  Analyzing ({Math.max(1, Math.ceil((DEPLOY_ANALYSIS_DURATION_MS - analysisElapsedMs) / 1000))}s)...
+                </span>
               </>
             ) : (
               <>
@@ -555,6 +615,16 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
             </div>
           )}
         </div>
+
+        {deploying && (
+          <DeployAnalysisPanel
+            projectName={selectedProject.name}
+            filesCount={Object.keys(selectedProject.files).length}
+            analyzing={deploying}
+            elapsedMs={analysisElapsedMs}
+            serverLogs={pendingServerLogs}
+          />
+        )}
 
         {loading && !workspace ? (
           <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-12 flex items-center justify-center gap-2 text-xs text-slate-500">

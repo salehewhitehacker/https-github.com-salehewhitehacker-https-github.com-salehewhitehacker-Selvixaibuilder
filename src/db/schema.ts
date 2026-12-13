@@ -10,11 +10,13 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core';
 import type {
+  ConversationMessage,
   CustomerStoryMetricDTO,
   DeploymentLogEntry,
   GatewayCapabilityConfig,
   GeneratedFile,
   ProjectValidationSummary,
+  ProjectVersion,
   SolutionPageDTO,
 } from '../shared/types/models.ts';
 
@@ -451,6 +453,13 @@ export const userProjects = pgTable(
     linkAccess: text('link_access').notNull().default('view'), // none | view | edit
     filesCount: integer('files_count').notNull().default(0),
     filesJson: jsonb('files_json').$type<Record<string, GeneratedFile>>(),
+    messagesJson: jsonb('messages_json').$type<ConversationMessage[]>(),
+    versionsJson: jsonb('versions_json').$type<ProjectVersion[]>(),
+    lastPrompt: text('last_prompt'),
+    templateId: text('template_id'),
+    previewImage: text('preview_image'),
+    starred: boolean('starred').notNull().default(false),
+    publishedAt: timestamp('published_at'),
     watermarkOverride: text('watermark_override').notNull().default('auto'), // auto | force_on | force_off
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
