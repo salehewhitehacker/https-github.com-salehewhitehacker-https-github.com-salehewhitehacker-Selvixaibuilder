@@ -75,12 +75,42 @@ const TRUST_PILLARS = [
 ];
 
 const TRUSTED_TEAM_CARDS = [
-  { name: 'SafariPay Cloud', sector: 'Fintech Infrastructure' },
-  { name: 'Kibo Logistics', sector: 'East Africa Fleet Ops' },
-  { name: 'AfyaCare Systems', sector: 'Clinical Portals' },
-  { name: 'Nile Commerce', sector: 'Multi-Currency Retail' },
-  { name: 'Kilimanjaro Labs', sector: 'Enterprise SaaS' },
-  { name: 'Vanguard Edu', sector: 'University Portals' },
+  {
+    name: 'CRDB Bank',
+    sector: 'Banking & Finance',
+    logoUrl:
+      'https://cdn.phototourl.com/member/2026-12-14-0e8c1c74-5db4-41ba-9e59-3a2dd02870e1.jpg',
+  },
+  {
+    name: 'NMB Bank',
+    sector: 'Financial Services',
+    logoUrl:
+      'https://cdn.phototourl.com/member/2026-12-14-7be88b3e-fd2d-4994-af2b-6fed4967981e.jpg',
+  },
+  {
+    name: 'Vodacom',
+    sector: 'Telecom & Mobile Money',
+    logoUrl:
+      'https://cdn.phototourl.com/member/2026-12-14-19ab1620-f529-4c5d-b247-06c8242db5cb.jpg',
+  },
+  {
+    name: 'Airtel',
+    sector: 'Telecom & Fintech',
+    logoUrl:
+      'https://cdn.phototourl.com/member/2026-12-14-b77eda02-e2f5-4949-ab1d-05eec6a2d643.jpg',
+  },
+  {
+    name: 'Azam Group',
+    sector: 'Enterprise & Logistics',
+    logoUrl:
+      'https://cdn.phototourl.com/member/2026-12-14-9d2afe7d-d608-44ad-9777-48fc8927bac2.jpg',
+  },
+  {
+    name: 'Serengeti Breweries',
+    sector: 'Consumer & Supply',
+    logoUrl:
+      'https://cdn.phototourl.com/member/2026-12-14-4eaf6625-c783-4504-9c50-220c0ed93477.jpg',
+  },
 ];
 
 const LIVE_SCAN_CHECKS = [
@@ -700,8 +730,16 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({
               viewport={{ once: true, amount: 0.2 }}
               transition={{ duration: 0.35, delay: idx * 0.04, ease: [0.16, 1, 0.3, 1] }}
               whileHover={{ y: -2 }}
-              className="rounded-2xl border border-slate-200/90 bg-white px-4 py-4 text-center shadow-2xs transition-colors hover:border-slate-300"
+              className="rounded-2xl border border-slate-200/90 bg-white px-3.5 py-4 text-center shadow-2xs transition-colors hover:border-slate-300 flex flex-col items-center justify-center"
             >
+              <div className="w-full h-12 mb-2.5 flex items-center justify-center rounded-xl bg-white overflow-hidden px-1">
+                <img
+                  src={team.logoUrl}
+                  alt={team.name}
+                  loading="lazy"
+                  className="max-h-10 w-auto max-w-full object-contain"
+                />
+              </div>
               <div className="font-display text-xs sm:text-sm font-bold text-slate-900 tracking-tight">
                 {team.name}
               </div>
