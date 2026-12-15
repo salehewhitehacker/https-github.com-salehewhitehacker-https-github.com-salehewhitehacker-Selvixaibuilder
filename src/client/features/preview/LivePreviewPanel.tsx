@@ -15,7 +15,11 @@ import type {
 } from '../../../shared/types/models.ts';
 import { bundleProjectForPreview } from '../../services/apiClient.ts';
 import { getClientDomainConfig } from '../../services/domainRuntime.ts';
-import { SELVIX_FAVICON_HEAD_TAG } from '../../../shared/watermark/selvixBadge.ts';
+import {
+  isPlaceholderStarterFiles,
+  SELVIX_FAVICON_HEAD_TAG,
+} from '../../../shared/watermark/selvixBadge.ts';
+import { BrandLogo } from '../../components/BrandLogo.tsx';
 import { SelvixWatermarkBadge } from '../../components/SelvixWatermarkBadge.tsx';
 
 interface LivePreviewPanelProps {
@@ -56,6 +60,16 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   const [refreshTick, setRefreshTick] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
+  const hasPreviewableSource = useMemo(() => {
+    if (isPlaceholderStarterFiles(files)) return false;
+    return Boolean(
+      files['src/App.tsx'] ||
+        files['src/App.jsx'] ||
+        files['App.tsx'] ||
+        files['index.html']
+    );
+  }, [files]);
+
   const fileList = useMemo(
     () =>
       Object.values(files).map((f) => ({
@@ -66,6 +80,13 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
   );
 
   const runBundle = useCallback(async () => {
+    if (!hasPreviewableSource) {
+      setBundling(false);
+      setBundleResult(null);
+      setRuntimeError(null);
+      setIframeRendered(false);
+      return;
+    }
     setBundling(true);
     setRuntimeError(null);
     setIframeRendered(false);
@@ -84,9 +105,16 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
     } finally {
       setBundling(false);
     }
-  }, [fileList]);
+  }, [fileList, hasPreviewableSource]);
 
   useEffect(() => {
+    if (!hasPreviewableSource) {
+      setBundling(false);
+      setBundleResult(null);
+      setRuntimeError(null);
+      setIframeRendered(false);
+      return;
+    }
     if (!autoRefresh && refreshTick === 0) {
       runBundle();
       return;
@@ -99,7 +127,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
       runBundle();
     }, 350);
     return () => clearTimeout(timer);
-  }, [autoRefresh, refreshTick, runBundle]);
+  }, [autoRefresh, hasPreviewableSource, refreshTick, runBundle]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -347,7 +375,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {onToggleClickToEdit && (
+          {hasPreviewableSource && onToggleClickToEdit && (
             <button
               type="button"
               onClick={onToggleClickToEdit}
@@ -365,16 +393,18 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
             </button>
           )}
 
-          <button
-            onClick={() => setRefreshTick((t) => t + 1)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-white/10 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
-            title="Refresh preview"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${bundling ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Refresh</span>
-          </button>
+          {hasPreviewableSource && (
+            <button
+              onClick={() => setRefreshTick((t) => t + 1)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-white/10 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+              title="Refresh preview"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${bundling ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+          )}
 
-          {onToggleFullscreen && (
+          {hasPreviewableSource && onToggleFullscreen && (
             <button
               type="button"
               onClick={onToggleFullscreen}
@@ -403,7 +433,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
       </div>
 
       {/* Click-to-Edit Hint Strip */}
-      {clickToEditActive && (
+      {hasPreviewableSource && clickToEditActive && (
         <div className="px-3 py-1.5 bg-orange-500/10 border-b border-orange-500/25 text-[11px] font-medium text-orange-700 dark:text-orange-300 flex items-center justify-between gap-2 shrink-0">
           <span>Click any button, heading, card, or section inside the preview to edit just that part.</span>
           {onToggleClickToEdit && (
@@ -419,7 +449,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
       )}
 
       {/* Error Banner if build or runtime error occurred */}
-      {combinedErrorText && (
+      {hasPreviewableSource && combinedErrorText && (
         <div className="m-3 rounded-xl border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 p-4 space-y-2.5 shrink-0">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2 text-xs font-bold text-red-800 dark:text-red-300">
@@ -441,9 +471,46 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
       )}
 
       {/* Auto-Responsive Sandboxed Preview */}
-      <div className="relative flex-1 overflow-auto bg-white dark:bg-[#05070D]">
-        <div className="w-full h-full bg-white overflow-hidden">
-          {bundleResult?.success && srcDoc ? (
+      <div className="relative flex-1 overflow-auto bg-[#FAF9F6] dark:bg-[#05070D]">
+        <div className="w-full h-full overflow-hidden">
+          {!hasPreviewableSource ? (
+            <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center select-none bg-[#FAF9F6] dark:bg-[#05070D]">
+              <div className="max-w-sm space-y-4">
+                <div className="relative mx-auto w-14 h-14 flex items-center justify-center">
+                  {isGenerating && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-2xl bg-[#0B57D0]/15 dark:bg-[#2589FF]/20 animate-ping"
+                    />
+                  )}
+                  <div className="relative w-14 h-14 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#0B1120] shadow-sm flex items-center justify-center">
+                    <BrandLogo size={32} />
+                  </div>
+                </div>
+
+                {isGenerating ? (
+                  <div className="space-y-1.5">
+                    <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA]">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Building your application...</span>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      Designing layout and wiring components. Live preview appears automatically once ready.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold tracking-wide uppercase text-slate-400 dark:text-slate-500">
+                      Preview Canvas
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      Describe what you want to build in the chat to see your live application here.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : bundleResult?.success && srcDoc ? (
             <iframe
               ref={iframeRef}
               key={`${refreshTick}-${bundleResult.code?.length ?? 0}`}
@@ -453,16 +520,22 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
               className="w-full h-full border-0 bg-white"
             />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-xs text-slate-500 p-6 text-center">
-              {bundling
-                ? 'Bundling application preview...'
-                : 'Fix build errors above or edit src/App.tsx to render preview.'}
+            <div className="w-full h-full flex items-center justify-center text-xs text-slate-500 dark:text-slate-400 p-6 text-center bg-[#FAF9F6] dark:bg-[#05070D]">
+              {bundling ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0B57D0]" />
+                  <span>Compiling preview...</span>
+                </span>
+              ) : (
+                <span>Preparing preview...</span>
+              )}
             </div>
           )}
         </div>
 
         {/* Tamper-Proof Viral Watermark Badge shown only once website build, compile, and render finish cleanly */}
-        {showWatermark &&
+        {hasPreviewableSource &&
+          showWatermark &&
           !isGenerating &&
           !bundling &&
           !combinedErrorText &&

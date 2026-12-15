@@ -17,6 +17,7 @@ import {
   localProjectStorage,
   type WorkspaceSettings,
 } from '../services/projectStorage.ts';
+import { isPlaceholderStarterFiles } from '../../shared/watermark/selvixBadge.ts';
 import { saveSharedProjectFilesApi } from '../services/platformApi.ts';
 
 export function slugifySubdomain(name: string): string {
@@ -38,40 +39,22 @@ function inferLanguage(path: string): FileLanguage {
   return 'javascript';
 }
 
-function createEmptyStarterFiles(projectName: string): Record<string, GeneratedFile> {
-  const now = new Date().toISOString();
-  return {
-    'src/index.css': {
-      path: 'src/index.css',
-      language: 'css',
-      updatedAt: now,
-      content: `body {\n  background-color: #f8fafc;\n  color: #0f172a;\n}\n`,
-    },
-    'src/App.tsx': {
-      path: 'src/App.tsx',
-      language: 'tsx',
-      updatedAt: now,
-      content: `import React from 'react';
-import { Layers } from 'lucide-react';
-
-export default function App() {
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-6">
-      <div className="max-w-lg w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
-        <div className="w-12 h-12 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center mx-auto">
-          <Layers className="w-6 h-6" />
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight">${projectName}</h1>
-        <p className="text-sm text-slate-600">
-          Describe what you want to build in the Selvix AI chat panel, or edit src/App.tsx directly in the Monaco editor.
-        </p>
-      </div>
-    </div>
-  );
-}
-`,
-    },
-  };
+function sanitizeLoadedProjects(list: Project[]): Project[] {
+  return list.map((proj) => {
+    if (
+      !proj.templateId &&
+      !proj.publishedAt &&
+      proj.messages.length === 0 &&
+      isPlaceholderStarterFiles(proj.files)
+    ) {
+      return {
+        ...proj,
+        files: {},
+        versions: proj.versions.filter((v) => v.label !== 'Initial project'),
+      };
+    }
+    return proj;
+  });
 }
 
 export function useProjects() {
@@ -81,7 +64,7 @@ export function useProjects() {
   const loadedUidRef = useRef<string>(userProfile.id);
 
   const [projects, setProjects] = useState<Project[]>(() =>
-    localProjectStorage.getProjects(userProfile.id)
+    sanitizeLoadedProjects(localProjectStorage.getProjects(userProfile.id))
   );
   const [activeProjectId, setActiveProjectId] = useState<string | null>(() => {
     const initial = localProjectStorage.getProjects(userProfile.id);
@@ -101,7 +84,7 @@ export function useProjects() {
   // When authenticated user changes (signup/login/switch), load that user's isolated project history cleanly
   useEffect(() => {
     if (loadedUidRef.current === userProfile.id) return;
-    const nextProjects = localProjectStorage.getProjects(userProfile.id);
+    const nextProjects = sanitizeLoadedProjects(localProjectStorage.getProjects(userProfile.id));
     const savedId = localProjectStorage.getActiveProjectId(userProfile.id);
     const nextUsage = localProjectStorage.getUsageRecords(userProfile.id);
 
@@ -146,7 +129,7 @@ export function useProjects() {
   const createBlankProject = useCallback(
     (name = 'Untitled App', description = 'Custom React application'): Project => {
       const now = new Date().toISOString();
-      const files = createEmptyStarterFiles(name);
+      const files: Record<string, GeneratedFile> = {};
       const newProject: Project = {
         id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         userId: userProfile.id,
@@ -158,15 +141,7 @@ export function useProjects() {
         collaborators: [],
         files,
         messages: [],
-        versions: [
-          {
-            id: `ver-${Date.now()}`,
-            label: 'Initial project',
-            source: 'manual',
-            createdAt: now,
-            files: structuredClone(files),
-          },
-        ],
+        versions: [],
         starred: false,
         createdAt: now,
         updatedAt: now,
@@ -522,8 +497,10 @@ export function useProjects() {
           }
         }
 
-        const mergedOwned = Array.from(mergedOwnedMap.values()).sort(
-          (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
+        const mergedOwned = sanitizeLoadedProjects(
+          Array.from(mergedOwnedMap.values()).sort(
+            (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
+          )
         );
 
         return [...mergedOwned, ...sharedProjects];

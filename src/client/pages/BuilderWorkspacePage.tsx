@@ -137,7 +137,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
     useState<WatermarkEntitlementDTO | null>(null);
   const [viewMode, setViewMode] = useState<'preview' | 'code' | 'split'>('preview');
   const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('preview');
-  const [activeFilePath, setActiveFilePath] = useState('src/App.tsx');
+  const [activeFilePath, setActiveFilePath] = useState('');
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [historyDrawerTab, setHistoryDrawerTab] = useState<'timeline' | 'projects'>('timeline');
@@ -172,9 +172,15 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   }, [zipMenuOpen]);
 
   useEffect(() => {
-    if (project && !project.files[activeFilePath]) {
-      const firstPath = Object.keys(project.files)[0] ?? 'src/App.tsx';
-      setActiveFilePath(firstPath);
+    if (!project) return;
+    const keys = Object.keys(project.files);
+    if (keys.length === 0) {
+      if (activeFilePath !== '') setActiveFilePath('');
+      return;
+    }
+    if (!activeFilePath || !project.files[activeFilePath]) {
+      const preferred = project.files['src/App.tsx'] ? 'src/App.tsx' : keys[0];
+      setActiveFilePath(preferred);
     }
   }, [project, activeFilePath]);
 
@@ -613,9 +619,14 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           <div ref={zipMenuRef} className="relative hidden md:block">
             <button
               type="button"
+              disabled={Object.keys(project.files).length === 0}
               onClick={() => setZipMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-              title="Clean ZIP Export (Universal Web Bundle or Vite + React)"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
+              title={
+                Object.keys(project.files).length === 0
+                  ? 'Build an app first to export ZIP'
+                  : 'Clean ZIP Export (Universal Web Bundle or Vite + React)'
+              }
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden xl:inline">Export ZIP</span>

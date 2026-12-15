@@ -1,8 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import {
+  ChevronDown,
+  ChevronRight,
+  Code2,
   FileCode2,
   FilePlus2,
+  Folder,
+  FolderOpen,
   History,
   RotateCcw,
   Save,
@@ -27,6 +32,60 @@ interface CodeEditorPanelProps {
   readOnly?: boolean;
 }
 
+interface FileTreeNode {
+  name: string;
+  path: string;
+  type: 'folder' | 'file';
+  children: FileTreeNode[];
+}
+
+function buildFileTree(paths: string[]): FileTreeNode[] {
+  const root: FileTreeNode[] = [];
+
+  for (const rawPath of paths) {
+    const parts = rawPath.split('/').filter(Boolean);
+    let currentLevel = root;
+    let accum = '';
+
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      accum = accum ? `${accum}/${part}` : part;
+      const isFile = i === parts.length - 1;
+
+      let existing = currentLevel.find(
+        (node) => node.name === part && node.type === (isFile ? 'file' : 'folder')
+      );
+      if (!existing) {
+        existing = {
+          name: part,
+          path: accum,
+          type: isFile ? 'file' : 'folder',
+          children: [],
+        };
+        currentLevel.push(existing);
+      }
+      currentLevel = existing.children;
+    }
+  }
+
+  const sortNodes = (nodes: FileTreeNode[]): FileTreeNode[] => {
+    nodes.sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
+      if (a.name === 'App.tsx') return -1;
+      if (b.name === 'App.tsx') return 1;
+      return a.name.localeCompare(b.name);
+    });
+    for (const node of nodes) {
+      if (node.type === 'folder') {
+        sortNodes(node.children);
+      }
+    }
+    return nodes;
+  };
+
+  return sortNodes(root);
+}
+
 function getMonacoLanguage(path: string): string {
   if (path.endsWith('.tsx') || path.endsWith('.ts')) return 'typescript';
   if (path.endsWith('.jsx') || path.endsWith('.js')) return 'javascript';
@@ -35,6 +94,18 @@ function getMonacoLanguage(path: string): string {
   if (path.endsWith('.json')) return 'json';
   if (path.endsWith('.md')) return 'markdown';
   return 'plaintext';
+}
+
+function getFileBadge(name: string): { label: string; colorClass: string } {
+  if (name.endsWith('.tsx')) return { label: 'TSX', colorClass: 'text-[#3B82F6]' };
+  if (name.endsWith('.ts')) return { label: 'TS', colorClass: 'text-[#0EA5E9]' };
+  if (name.endsWith('.jsx')) return { label: 'JSX', colorClass: 'text-[#60A5FA]' };
+  if (name.endsWith('.js')) return { label: 'JS', colorClass: 'text-amber-500' };
+  if (name.endsWith('.css')) return { label: 'CSS', colorClass: 'text-cyan-500' };
+  if (name.endsWith('.html')) return { label: 'HTML', colorClass: 'text-orange-500' };
+  if (name.endsWith('.json')) return { label: 'JSON', colorClass: 'text-emerald-500' };
+  if (name.endsWith('.md')) return { label: 'MD', colorClass: 'text-slate-400' };
+  return { label: 'FILE', colorClass: 'text-slate-400' };
 }
 
 export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
@@ -51,19 +122,31 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
   editorWordWrap,
   readOnly = false,
 }) => {
-  const filePaths = Object.keys(files).sort((a, b) => a.localeCompare(b));
-  const activeFile = files[activeFilePath] ?? files[filePaths[0] ?? ''];
+  const filePaths = useMemo(
+    () => Object.keys(files).sort((a, b) => a.localeCompare(b)),
+    [files]
+  );
+  const fileTree = useMemo(() => buildFileTree(filePaths), [filePaths]);
+  const activeFile = files[activeFilePath] ?? (filePaths[0] ? files[filePaths[0]] : undefined);
 
   const [draftContent, setDraftContent] = useState(activeFile?.content ?? '');
   const [isDirty, setIsDirty] = useState(false);
   const [creatingFile, setCreatingFile] = useState(false);
   const [newFilePath, setNewFilePath] = useState('src/components/');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setDraftContent(activeFile?.content ?? '');
     setIsDirty(false);
   }, [activeFile?.path, activeFile?.content]);
+
+  const toggleFolder = (folderPath: string) => {
+    setCollapsedFolders((prev) => ({
+      ...prev,
+      [folderPath]: !prev[folderPath],
+    }));
+  };
 
   const handleSave = () => {
     if (!activeFile) return;
@@ -74,24 +157,107 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = newFilePath.trim().replace(/^\/+/, '');
-    if (!cleaned || files[cleaned]) return;
+    if (!cleaned || cleaned.endsWith('/') || files[cleaned]) return;
     onCreateFile(cleaned);
     onSelectFile(cleaned);
     setCreatingFile(false);
     setNewFilePath('src/components/');
   };
 
+  const renderTreeNodes = (nodes: FileTreeNode[], depth = 0): React.ReactNode => {
+    return nodes.map((node) => {
+      if (node.type === 'folder') {
+        const isCollapsed = Boolean(collapsedFolders[node.path]);
+        return (
+          <div key={`folder-${node.path}`}>
+            <button
+              type="button"
+              onClick={() => toggleFolder(node.path)}
+              style={{ paddingLeft: `${depth * 12 + 8}px` }}
+              className="w-full flex items-center gap-1.5 pr-2 py-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/60 transition-colors text-left"
+            >
+              {isCollapsed ? (
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              )}
+              {isCollapsed ? (
+                <Folder className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
+              ) : (
+                <FolderOpen className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
+              )}
+              <span className="truncate">{node.name}</span>
+            </button>
+            {!isCollapsed && (
+              <div className="space-y-0.5">{renderTreeNodes(node.children, depth + 1)}</div>
+            )}
+          </div>
+        );
+      }
+
+      const isSelected = activeFile?.path === node.path;
+      const badge = getFileBadge(node.name);
+      return (
+        <div
+          key={`file-${node.path}`}
+          style={{ paddingLeft: `${depth * 12 + 12}px` }}
+          className={`group flex items-center justify-between gap-1 pr-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors ${
+            isSelected
+              ? 'bg-[#0B1F4A] text-white font-medium'
+              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/60'
+          }`}
+          onClick={() => onSelectFile(node.path)}
+          title={node.path}
+        >
+          <span className="flex items-center gap-1.5 min-w-0 truncate">
+            <FileCode2
+              className={`w-3.5 h-3.5 shrink-0 ${
+                isSelected ? 'text-orange-400' : badge.colorClass
+              }`}
+            />
+            <span className="truncate font-mono text-[11.5px]">{node.name}</span>
+          </span>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDeleteFile(node.path);
+              }}
+              className={`opacity-0 group-hover:opacity-100 p-0.5 rounded hover:text-red-400 transition-opacity shrink-0 ${
+                isSelected ? 'text-slate-200' : 'text-slate-400'
+              }`}
+              title={`Delete ${node.path}`}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      );
+    });
+  };
+
+  const breadcrumbs = activeFile ? activeFile.path.split('/').filter(Boolean) : [];
+
   return (
     <div className="flex h-full bg-white dark:bg-[#070E21] relative overflow-hidden">
-      {/* File Explorer */}
-      <div className="w-52 sm:w-56 border-r border-slate-200 dark:border-slate-800/80 flex flex-col shrink-0 bg-slate-50/70 dark:bg-[#060D1E]">
+      {/* Hierarchical File Explorer (AI Studio & Lovable style) */}
+      <div className="w-56 sm:w-60 border-r border-slate-200 dark:border-slate-800/80 flex flex-col shrink-0 bg-slate-50/75 dark:bg-[#060D1E]">
         <div className="h-10 px-3 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between shrink-0">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Explorer
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Files
+            </span>
+            {filePaths.length > 0 && (
+              <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500 tabular-nums">
+                ({filePaths.length})
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-1">
             {!readOnly && (
               <button
+                type="button"
                 onClick={() => setCreatingFile((v) => !v)}
                 className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
                 title="New file"
@@ -101,6 +267,7 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
               </button>
             )}
             <button
+              type="button"
               onClick={() => setHistoryOpen((v) => !v)}
               className={`p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors ${
                 historyOpen
@@ -142,78 +309,77 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
           </form>
         )}
 
-        <div className="flex-1 overflow-y-auto py-1.5 px-1.5 space-y-0.5">
-          {filePaths.map((filePath) => {
-            const isSelected = activeFile?.path === filePath;
-            return (
-              <div
-                key={filePath}
-                className={`group flex items-center justify-between gap-1 px-2 py-1.5 rounded-md text-xs font-mono cursor-pointer transition-colors ${
-                  isSelected
-                    ? 'bg-[#0B1F4A] text-white'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/60'
-                }`}
-                onClick={() => onSelectFile(filePath)}
-              >
-                <span className="flex items-center gap-1.5 min-w-0 truncate">
-                  <FileCode2
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      isSelected ? 'text-orange-400' : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="truncate">{filePath}</span>
-                </span>
-                {!readOnly && filePath !== 'src/App.tsx' && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteFile(filePath);
-                    }}
-                    className={`opacity-0 group-hover:opacity-100 p-0.5 rounded hover:text-red-400 transition-opacity ${
-                      isSelected ? 'text-slate-200' : 'text-slate-400'
-                    }`}
-                    title={`Delete ${filePath}`}
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
+        <div className="flex-1 overflow-y-auto py-2 px-1.5 space-y-0.5">
+          {filePaths.length === 0 ? (
+            <div className="px-3 py-8 text-center space-y-2">
+              <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                No files generated yet
+              </p>
+              <p className="text-[10px] text-slate-400 dark:text-slate-600 leading-relaxed">
+                Generated folders and components appear here once you send a prompt.
+              </p>
+            </div>
+          ) : (
+            renderTreeNodes(fileTree)
+          )}
         </div>
       </div>
 
       {/* Monaco Editor Area */}
       <div className="flex-1 flex flex-col min-w-0">
         <div className="h-10 px-3 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between gap-3 bg-white dark:bg-[#081026] shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
-              {activeFile?.path ?? 'No file selected'}
-            </span>
-            {readOnly && (
-              <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap">
+          <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+            {breadcrumbs.length > 0 ? (
+              <div className="flex items-center gap-1 text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+                {breadcrumbs.map((segment, idx) => {
+                  const isLast = idx === breadcrumbs.length - 1;
+                  return (
+                    <React.Fragment key={`${segment}-${idx}`}>
+                      {idx > 0 && <ChevronRight className="w-3 h-3 text-slate-400 shrink-0" />}
+                      <span
+                        className={
+                          isLast
+                            ? 'font-semibold text-slate-900 dark:text-slate-100 truncate'
+                            : 'truncate'
+                        }
+                      >
+                        {segment}
+                      </span>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            ) : (
+              <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
+                Code workspace
+              </span>
+            )}
+            {readOnly && activeFile && (
+              <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap ml-1">
                 · Read-only
               </span>
             )}
             {isDirty && !readOnly && (
-              <span className="text-[11px] font-medium text-orange-600 dark:text-orange-400 whitespace-nowrap">
-                · Unsaved edits
+              <span className="text-[11px] font-medium text-orange-600 dark:text-orange-400 whitespace-nowrap ml-1">
+                · Unsaved
               </span>
             )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => setHistoryOpen((v) => !v)}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
             >
               <History className="w-3.5 h-3.5" />
               <span>History ({versions.length})</span>
             </button>
-            {!readOnly && (
+            {!readOnly && activeFile && (
               <button
+                type="button"
                 onClick={handleSave}
-                disabled={!activeFile || !isDirty}
+                disabled={!isDirty}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white text-xs font-semibold transition-colors whitespace-nowrap"
               >
                 <Save className="w-3.5 h-3.5" />
@@ -258,8 +424,31 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
               }}
             />
           ) : (
-            <div className="h-full flex items-center justify-center text-sm text-slate-500">
-              Select or create a file to edit.
+            <div className="h-full flex flex-col items-center justify-center p-8 text-center bg-[#FAF9F6] dark:bg-[#05070D] select-none">
+              <div className="max-w-sm space-y-3">
+                <div className="w-11 h-11 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1120] flex items-center justify-center mx-auto text-slate-400">
+                  <Code2 className="w-5 h-5" />
+                </div>
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  No source files yet
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Send a prompt in the chat and Selvix AI will organize your React components, styles, and data modules into clean folders here.
+                </p>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewFilePath('src/App.tsx');
+                      setCreatingFile(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5 text-[#0B57D0]" />
+                    <span>Create file manually</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

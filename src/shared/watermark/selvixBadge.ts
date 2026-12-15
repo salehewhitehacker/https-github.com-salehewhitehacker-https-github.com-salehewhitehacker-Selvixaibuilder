@@ -41,6 +41,21 @@ export const SELVIX_FAVICON_DATA_URI = `data:image/svg+xml,${encodeURIComponent(
 
 export const SELVIX_FAVICON_HEAD_TAG = `<link rel="icon" type="image/svg+xml" href="${SELVIX_FAVICON_DATA_URI}" />`;
 
+export function isPlaceholderStarterFiles(
+  files?: Record<string, { content?: string }> | null
+): boolean {
+  if (!files) return true;
+  const keys = Object.keys(files);
+  if (keys.length === 0) return true;
+  if (keys.length <= 2 && keys.every((k) => k === 'src/App.tsx' || k === 'src/index.css')) {
+    const appContent = files['src/App.tsx']?.content ?? '';
+    if (!appContent || appContent.includes('Describe what you want to build in the Selvix AI chat panel')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Returns true ONLY after a user has actually built/generated a website or web app
  * (AI build, template initialization, added project files, manual checkpoint, or live publish).
@@ -48,6 +63,7 @@ export const SELVIX_FAVICON_HEAD_TAG = `<link rel="icon" type="image/svg+xml" hr
  */
 export function hasBuiltWebsiteProject(project?: Project | null): boolean {
   if (!project) return false;
+  if (isPlaceholderStarterFiles(project.files)) return false;
   if (project.publishedAt) return true;
   if (project.templateId) return true;
   if (project.versions.some((v) => v.source === 'ai' || v.source === 'template')) {
