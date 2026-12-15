@@ -2108,7 +2108,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
-    { id: 'treasury', label: 'PayBridge Treasury', icon: Coins },
+    { id: 'treasury', label: 'Selvix Treasury', icon: Coins },
     { id: 'users', label: 'Users & Credits', icon: Users },
     { id: 'deployments', label: 'Projects & Live Sites', icon: Rocket },
     { id: 'domains', label: 'Domain Management', icon: Globe },
@@ -2518,7 +2518,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       sum + (t.currency === 'TZS' ? t.amount / 2650 : t.amount),
                     0
                   );
-                const displayVolumeUsd = liveCompletedUsd > 0 ? liveCompletedUsd : 284500;
+                const displayVolumeUsd = liveCompletedUsd;
+                const enabledGatewaysCount = integrations
+                  ? Object.values(integrations.gatewayRules || {}).filter((g) => g.enabled).length
+                  : 0;
+                const completedCount = transactionsList.filter((t) => t.status === 'completed').length;
                 const filteredTreasuryTx = transactionsList.filter((tx) => {
                   const okStatus = treasuryStatus === 'All' || tx.status === treasuryStatus;
                   const q = treasurySearch.trim().toLowerCase();
@@ -2537,7 +2541,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <div>
                         <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
                           <Activity className="w-5 h-5 text-orange-500" />
-                          <span>PayBridge Treasury</span>
+                          <span>Selvix Treasury</span>
                         </h1>
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                           Admin-only settlement monitor across USD, NGN, KES, and TZS mobile-money corridors.
@@ -2572,35 +2576,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         </div>
                         <div className="text-xs text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1 font-medium pt-1">
                           <ArrowUpRight className="w-3.5 h-3.5" />
-                          <span>
-                            {liveCompletedUsd > 0
-                              ? `${transactionsList.filter((t) => t.status === 'completed').length} verified payouts`
-                              : '+18.4% vs prior period'}
-                          </span>
+                          <span>{completedCount} verified payouts</span>
                         </div>
                       </div>
 
                       <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-1">
                         <div className="text-xs text-slate-500 dark:text-slate-400">
-                          Active Corridors
+                          Enabled Gateways
                         </div>
                         <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                          12
+                          {enabledGatewaysCount}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 pt-1">
-                          Pan-African &amp; UK rails
+                          Configured payment rails
                         </div>
                       </div>
 
                       <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-1">
                         <div className="text-xs text-slate-500 dark:text-slate-400">
-                          Average Payout Speed
+                          Total Checkout Records
                         </div>
                         <div className="text-2xl font-bold tabular-nums text-orange-600 dark:text-orange-400">
-                          4.2 min
+                          {transactionsList.length}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 pt-1">
-                          Instant mobile money enabled
+                          Live database transactions
                         </div>
                       </div>
                     </div>

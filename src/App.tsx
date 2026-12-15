@@ -19,6 +19,7 @@ import type {
   PlatformTemplateSummary,
   PromptAttachment,
   ReferralSettingsDTO,
+  ResourceSlug,
   SolutionPageDTO,
   TemplateDefinition,
 } from './shared/types/models.ts';
@@ -77,6 +78,9 @@ import { AdminLoginPage } from './client/pages/AdminLoginPage.tsx';
 import { AdminDashboardPage } from './client/pages/AdminDashboardPage.tsx';
 import { LegalPage } from './client/pages/LegalPage.tsx';
 import { SolutionsPage } from './client/pages/SolutionsPage.tsx';
+import { CapabilitiesPage } from './client/pages/CapabilitiesPage.tsx';
+import { CommunityPage } from './client/pages/CommunityPage.tsx';
+import { ResourcesPage } from './client/pages/ResourcesPage.tsx';
 import { PricingPage } from './client/pages/PricingPage.tsx';
 import { SecurityPage } from './client/pages/SecurityPage.tsx';
 import { FounderGuidePage } from './client/pages/FounderGuidePage.tsx';
@@ -146,6 +150,17 @@ function resolveSolutionSlugFromPath(): string | null {
   return match?.[1]?.toLowerCase() ?? null;
 }
 
+function resolveResourceSlugFromPath(): ResourceSlug {
+  if (typeof window === 'undefined') return 'hosting';
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  const match = path.match(/^\/resources\/([a-z0-9-]+)$/i);
+  const raw = match?.[1]?.toLowerCase();
+  if (raw === 'architecture' || raw === 'payments' || raw === 'connectors' || raw === 'hosting') {
+    return raw;
+  }
+  return 'hosting';
+}
+
 function resolveInitialRoute(): AppRoute {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -157,6 +172,9 @@ function resolveInitialRoute(): AppRoute {
   if (path === '/help') return 'help';
   if (path === '/privacy') return 'privacy';
   if (path === '/terms') return 'terms';
+  if (path === '/capabilities') return 'capabilities';
+  if (path === '/community') return 'community';
+  if (path === '/resources' || path.startsWith('/resources/')) return 'resources';
   if (path === '/pricing') return 'pricing';
   if (path === '/security') return 'security';
   if (path === '/security/founder-guide' || path === '/founder-guide') return 'founder-guide';
@@ -242,6 +260,9 @@ export default function App() {
   );
   const [selectedSolutionSlug, setSelectedSolutionSlug] = useState<string>(
     () => resolveSolutionSlugFromPath() ?? 'for-work'
+  );
+  const [selectedResourceSlug, setSelectedResourceSlug] = useState<ResourceSlug>(
+    resolveResourceSlugFromPath
   );
   const [referralOffer, setReferralOffer] = useState<ReferralSettingsDTO>({
     enabled: true,
@@ -594,6 +615,9 @@ export default function App() {
         const slug = resolveSolutionSlugFromPath();
         if (slug) setSelectedSolutionSlug(slug);
       }
+      if (nextRoute === 'resources') {
+        setSelectedResourceSlug(resolveResourceSlugFromPath());
+      }
       setRoute(nextRoute);
     };
     window.addEventListener('popstate', onPopState);
@@ -601,7 +625,7 @@ export default function App() {
   }, []);
 
   const syncUrlForRoute = useCallback(
-    (nextRoute: AppRoute, explicitSolutionSlug?: string) => {
+    (nextRoute: AppRoute, explicitSlug?: string) => {
       if (typeof window === 'undefined') return;
       const targetUrl =
         nextRoute === 'admin-login' || nextRoute === 'admin'
@@ -616,6 +640,12 @@ export default function App() {
           ? '/privacy'
           : nextRoute === 'terms'
           ? '/terms'
+          : nextRoute === 'capabilities'
+          ? '/capabilities'
+          : nextRoute === 'community'
+          ? '/community'
+          : nextRoute === 'resources'
+          ? `/resources/${encodeURIComponent(explicitSlug || selectedResourceSlug || 'hosting')}`
           : nextRoute === 'pricing'
           ? '/pricing'
           : nextRoute === 'security'
@@ -623,14 +653,14 @@ export default function App() {
           : nextRoute === 'founder-guide'
           ? '/security/founder-guide'
           : nextRoute === 'solutions'
-          ? `/solutions/${encodeURIComponent(explicitSolutionSlug || selectedSolutionSlug || 'for-work')}`
+          ? `/solutions/${encodeURIComponent(explicitSlug || selectedSolutionSlug || 'for-work')}`
           : '/';
       const currentFull = `${window.location.pathname}${window.location.search}`;
       if (currentFull !== targetUrl) {
         window.history.pushState({}, '', targetUrl);
       }
     },
-    [pendingShareInviteToken, selectedSolutionSlug]
+    [pendingShareInviteToken, selectedResourceSlug, selectedSolutionSlug]
   );
 
   // Enforce backend session verification whenever entering hidden Admin route
@@ -740,11 +770,51 @@ export default function App() {
     [publicAuthScreen, route, syncUrlForRoute]
   );
 
+  const openCapabilitiesPage = useCallback(
+    (explicitPublicScreen?: 'landing' | 'signup' | 'login') => {
+      setLegalReturnTarget((prev) => ({
+        route: route === 'capabilities' ? prev.route : route,
+        publicScreen: explicitPublicScreen ?? publicAuthScreen,
+      }));
+      setRoute('capabilities');
+      syncUrlForRoute('capabilities');
+    },
+    [publicAuthScreen, route, syncUrlForRoute]
+  );
+
+  const openCommunityPage = useCallback(
+    (explicitPublicScreen?: 'landing' | 'signup' | 'login') => {
+      setLegalReturnTarget((prev) => ({
+        route: route === 'community' ? prev.route : route,
+        publicScreen: explicitPublicScreen ?? publicAuthScreen,
+      }));
+      setRoute('community');
+      syncUrlForRoute('community');
+    },
+    [publicAuthScreen, route, syncUrlForRoute]
+  );
+
+  const openResourcePage = useCallback(
+    (slug: ResourceSlug, explicitPublicScreen?: 'landing' | 'signup' | 'login') => {
+      setLegalReturnTarget((prev) => ({
+        route: route === 'resources' ? prev.route : route,
+        publicScreen: explicitPublicScreen ?? publicAuthScreen,
+      }));
+      setSelectedResourceSlug(slug);
+      setRoute('resources');
+      syncUrlForRoute('resources', slug);
+    },
+    [publicAuthScreen, route, syncUrlForRoute]
+  );
+
   const handleCloseLegalPage = useCallback(() => {
     const returnRoute =
       legalReturnTarget.route === 'privacy' ||
       legalReturnTarget.route === 'terms' ||
       legalReturnTarget.route === 'solutions' ||
+      legalReturnTarget.route === 'capabilities' ||
+      legalReturnTarget.route === 'community' ||
+      legalReturnTarget.route === 'resources' ||
       legalReturnTarget.route === 'pricing' ||
       legalReturnTarget.route === 'security' ||
       legalReturnTarget.route === 'founder-guide'
@@ -993,8 +1063,148 @@ export default function App() {
           setRoute('integrations');
           syncUrlForRoute('integrations');
         }}
+        onOpenCapabilities={() => openCapabilitiesPage('landing')}
+        onOpenCommunity={() => openCommunityPage('landing')}
+        onOpenResource={(slug) => openResourcePage(slug, 'landing')}
         onOpenPricing={() => openPricingPage('landing')}
         onOpenSecurity={() => openSecurityPage('landing')}
+        onOpenFounderGuide={() => openFounderGuidePage('landing')}
+      />
+    );
+  }
+
+  // Dedicated Capabilities Page (/capabilities)
+  if (route === 'capabilities') {
+    return (
+      <CapabilitiesPage
+        domainConfig={domainConfig}
+        solutionsPages={solutionsPages}
+        isAuthenticated={isAuthenticated}
+        onBackHome={handleCloseLegalPage}
+        onOpenAuth={(mode) => {
+          if (isAuthenticated) {
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          } else {
+            setPublicAuthScreen(mode);
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onStartWithPrompt={(prompt, mode) => {
+          if (isAuthenticated) {
+            handleStartFromPrompt(prompt, mode);
+          } else {
+            setPendingPrompt({ prompt, mode });
+            setPendingLandingTemplate(null);
+            setPublicAuthScreen('signup');
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenCommunity={() => openCommunityPage('landing')}
+        onOpenResource={(slug) => openResourcePage(slug, 'landing')}
+        onOpenPricing={() => openPricingPage('landing')}
+        onOpenSecurity={() => openSecurityPage('landing')}
+        onOpenFounderGuide={() => openFounderGuidePage('landing')}
+        onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+      />
+    );
+  }
+
+  // Dedicated Community Hub Page (/community)
+  if (route === 'community') {
+    return (
+      <CommunityPage
+        domainConfig={domainConfig}
+        solutionsPages={solutionsPages}
+        customerStories={customerStories}
+        templatesCatalog={templatesCatalog ?? []}
+        referralOffer={referralOffer}
+        isAuthenticated={isAuthenticated}
+        onBackHome={handleCloseLegalPage}
+        onOpenAuth={(mode) => {
+          if (isAuthenticated) {
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          } else {
+            setPublicAuthScreen(mode);
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onStartWithPrompt={(prompt, mode) => {
+          if (isAuthenticated) {
+            handleStartFromPrompt(prompt, mode);
+          } else {
+            setPendingPrompt({ prompt, mode });
+            setPendingLandingTemplate(null);
+            setPublicAuthScreen('signup');
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onStartWithTemplate={(tpl) => {
+          if (isAuthenticated) {
+            handleUseTemplate(tpl);
+          } else {
+            setPendingLandingTemplate(tpl);
+            setPendingPrompt(null);
+            setPublicAuthScreen('signup');
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenCapabilities={() => openCapabilitiesPage('landing')}
+        onOpenResource={(slug) => openResourcePage(slug, 'landing')}
+        onOpenPricing={() => openPricingPage('landing')}
+        onOpenSecurity={() => openSecurityPage('landing')}
+        onOpenFounderGuide={() => openFounderGuidePage('landing')}
+        onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+      />
+    );
+  }
+
+  // Dedicated Resource Guides (/resources/:slug)
+  if (route === 'resources') {
+    return (
+      <ResourcesPage
+        slug={selectedResourceSlug}
+        domainConfig={domainConfig}
+        solutionsPages={solutionsPages}
+        isAuthenticated={isAuthenticated}
+        onSelectResource={(slug) => openResourcePage(slug, 'landing')}
+        onBackHome={handleCloseLegalPage}
+        onOpenAuth={(mode) => {
+          if (isAuthenticated) {
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          } else {
+            setPublicAuthScreen(mode);
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onStartWithPrompt={(prompt, mode) => {
+          if (isAuthenticated) {
+            handleStartFromPrompt(prompt, mode);
+          } else {
+            setPendingPrompt({ prompt, mode });
+            setPendingLandingTemplate(null);
+            setPublicAuthScreen('signup');
+            setRoute('dashboard');
+            syncUrlForRoute('dashboard');
+          }
+        }}
+        onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenCapabilities={() => openCapabilitiesPage('landing')}
+        onOpenCommunity={() => openCommunityPage('landing')}
+        onOpenPricing={() => openPricingPage('landing')}
+        onOpenSecurity={() => openSecurityPage('landing')}
+        onOpenFounderGuide={() => openFounderGuidePage('landing')}
+        onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
       />
     );
   }
@@ -1029,8 +1239,12 @@ export default function App() {
           }
         }}
         onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenCapabilities={() => openCapabilitiesPage('landing')}
+        onOpenCommunity={() => openCommunityPage('landing')}
+        onOpenResource={(slug) => openResourcePage(slug, 'landing')}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         onOpenSecurity={() => openSecurityPage('landing')}
+        onOpenFounderGuide={() => openFounderGuidePage('landing')}
       />
     );
   }
@@ -1066,6 +1280,9 @@ export default function App() {
         }}
         onOpenPricing={() => openPricingPage('landing')}
         onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenCapabilities={() => openCapabilitiesPage('landing')}
+        onOpenCommunity={() => openCommunityPage('landing')}
+        onOpenResource={(slug) => openResourcePage(slug, 'landing')}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         onOpenFounderGuide={() => openFounderGuidePage('landing')}
       />
@@ -1104,6 +1321,9 @@ export default function App() {
         }}
         onOpenPricing={() => openPricingPage('landing')}
         onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenCapabilities={() => openCapabilitiesPage('landing')}
+        onOpenCommunity={() => openCommunityPage('landing')}
+        onOpenResource={(slug) => openResourcePage(slug, 'landing')}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
       />
     );
@@ -1213,8 +1433,12 @@ export default function App() {
         onOpenAuth={(mode) => setPublicAuthScreen(mode)}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+        onOpenCapabilities={() => openCapabilitiesPage('landing')}
+        onOpenCommunity={() => openCommunityPage('landing')}
+        onOpenResource={(slug) => openResourcePage(slug, 'landing')}
         onOpenPricing={() => openPricingPage('landing')}
         onOpenSecurity={() => openSecurityPage('landing')}
+        onOpenFounderGuide={() => openFounderGuidePage('landing')}
         onStartWithPrompt={(prompt, mode) => {
           setPendingPrompt({ prompt, mode });
           setPendingLandingTemplate(null);

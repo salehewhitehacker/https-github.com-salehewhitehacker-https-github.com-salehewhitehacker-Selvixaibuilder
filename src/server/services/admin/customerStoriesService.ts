@@ -4,8 +4,6 @@ import { customerStories } from '../../../db/schema.ts';
 import { DEFAULT_CUSTOMER_STORIES } from '../../../shared/config/storiesDefaults.ts';
 import type { CustomerStoryDTO, CustomerStoryMetricDTO } from '../../../shared/types/models.ts';
 
-let storiesSeeded = false;
-
 export function sanitizeStoryImageUrl(raw?: string | null): string {
   const val = (raw ?? '').trim();
   if (!val) return '';
@@ -56,40 +54,10 @@ function mapRowToDto(row: typeof customerStories.$inferSelect): CustomerStoryDTO
 }
 
 export async function ensureCustomerStoriesSeeded(): Promise<void> {
-  if (storiesSeeded) return;
-  try {
-    await withRlsContext('system', 'system_auth', async (tx) => {
-      const existing = await tx.select({ id: customerStories.id }).from(customerStories).limit(1);
-      if (existing.length === 0) {
-        for (const story of DEFAULT_CUSTOMER_STORIES) {
-          await tx
-            .insert(customerStories)
-            .values({
-              id: story.id,
-              company: story.company,
-              headline: story.headline,
-              summary: story.summary,
-              beforeText: story.beforeText,
-              outcomeText: story.outcomeText,
-              imageUrl: story.imageUrl,
-              metricsJson: story.metrics,
-              isFeatured: story.isFeatured,
-              isActive: story.isActive,
-              sortOrder: story.sortOrder,
-              updatedBy: 'system',
-            })
-            .onConflictDoNothing({ target: customerStories.id });
-        }
-      }
-    });
-    storiesSeeded = true;
-  } catch (err) {
-    console.warn('[Customer Stories Seed Warning]', err);
-  }
+  // Customer stories are managed directly by Admin without auto-seeding sample stories.
 }
 
 export async function getPublicCustomerStories(): Promise<CustomerStoryDTO[]> {
-  await ensureCustomerStoriesSeeded();
   try {
     const rows = await withRlsContext('public', 'public', async (tx) => {
       return tx
@@ -98,12 +66,9 @@ export async function getPublicCustomerStories(): Promise<CustomerStoryDTO[]> {
         .where(eq(customerStories.isActive, true))
         .orderBy(asc(customerStories.sortOrder), asc(customerStories.company));
     });
-    if (rows.length === 0) {
-      return DEFAULT_CUSTOMER_STORIES.filter((s) => s.isActive);
-    }
     return rows.map(mapRowToDto);
   } catch {
-    return DEFAULT_CUSTOMER_STORIES.filter((s) => s.isActive);
+    return [];
   }
 }
 

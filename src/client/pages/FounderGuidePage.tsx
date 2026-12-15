@@ -13,19 +13,21 @@ import {
   FileCheck2,
   KeyRound,
   Lock,
-  Menu,
   ScanSearch,
   Server,
   ShieldCheck,
   Sparkles,
   Users,
-  X,
 } from 'lucide-react';
 import { DEFAULT_SOLUTIONS_PAGES } from '../../shared/config/solutionsDefaults.ts';
-import type { DomainConfigDTO, SolutionPageDTO } from '../../shared/types/models.ts';
+import type {
+  DomainConfigDTO,
+  ResourceSlug,
+  SolutionPageDTO,
+} from '../../shared/types/models.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
-import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
+import { PublicPageHeader } from '../components/PublicPageHeader.tsx';
 
 interface FounderGuidePageProps {
   domainConfig: DomainConfigDTO;
@@ -37,6 +39,9 @@ interface FounderGuidePageProps {
   onStartWithPrompt: (prompt: string, mode: 'build' | 'plan') => void;
   onOpenPricing: () => void;
   onOpenSolution: (slug: string) => void;
+  onOpenCapabilities?: () => void;
+  onOpenCommunity?: () => void;
+  onOpenResource?: (slug: ResourceSlug) => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
 }
 
@@ -198,6 +203,9 @@ export const FounderGuidePage: React.FC<FounderGuidePageProps> = ({
   onStartWithPrompt,
   onOpenPricing,
   onOpenSolution,
+  onOpenCapabilities,
+  onOpenCommunity,
+  onOpenResource,
   onOpenLegal,
 }) => {
   const [checkedControls, setCheckedControls] = useState<Record<string, boolean>>({
@@ -205,28 +213,11 @@ export const FounderGuidePage: React.FC<FounderGuidePageProps> = ({
     'chk-rbac': true,
   });
   const [openQaIdx, setOpenQaIdx] = useState<number | null>(0);
-  const [solutionsMenuOpen, setSolutionsMenuOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [expandedDrawerSolutions, setExpandedDrawerSolutions] = useState(false);
   const [bottomPrompt, setBottomPrompt] = useState('');
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
-
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prev;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [mobileMenuOpen]);
 
   const activeSolutionItems = useMemo(() => {
     const active = (solutionsPages ?? []).filter((p) => p.isActive);
@@ -254,284 +245,20 @@ export const FounderGuidePage: React.FC<FounderGuidePageProps> = ({
 
   return (
     <div className="min-h-screen w-full bg-[#FAF9F6] text-slate-900 overflow-x-hidden selection:bg-[#0B57D0]/15 selection:text-[#0B1F4A]">
-      {/* Sticky Top Bar (Strict 3-Zone Contract) */}
-      <header className="sticky top-0 z-40 h-16 px-4 sm:px-8 border-b border-slate-200/80 bg-[#FAF9F6]/90 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-6">
-          {/* Zone 1: Brand Wordmark */}
-          <button
-            type="button"
-            onClick={onBackHome}
-            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <BrandLogo size={28} className="shrink-0" />
-            <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0">
-              Selvix AI Builder
-            </span>
-          </button>
-
-          {/* Zone 2: Clean Single-Line Nav Links */}
-          <nav className="hidden lg:flex items-center gap-7 text-[13px] font-medium text-slate-600">
-            <button
-              type="button"
-              onClick={onBackToSecurity}
-              className="inline-flex items-center gap-1.5 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Security</span>
-            </button>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setSolutionsMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                aria-expanded={solutionsMenuOpen}
-              >
-                <span>Solutions</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform ${
-                    solutionsMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {solutionsMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setSolutionsMenuOpen(false)}
-                    aria-hidden="true"
-                  />
-                  <div className="absolute left-0 top-10 z-40 w-80 rounded-2xl border border-slate-200 bg-white shadow-xl p-2 space-y-1">
-                    {activeSolutionItems.map((item) => (
-                      <button
-                        key={item.slug}
-                        type="button"
-                        onClick={() => {
-                          setSolutionsMenuOpen(false);
-                          onOpenSolution(item.slug);
-                        }}
-                        className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer"
-                      >
-                        <div className="text-xs font-semibold text-slate-900 flex items-center justify-between gap-2">
-                          <span>{item.menuLabel}</span>
-                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        </div>
-                        {item.menuDescription && (
-                          <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
-                            {item.menuDescription}
-                          </p>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenPricing}
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Pricing
-            </button>
-
-            <a
-              href="#chapters"
-              className="text-slate-950 font-semibold whitespace-nowrap shrink-0"
-            >
-              Founder Guide
-            </a>
-
-            <a
-              href="#readiness-checklist"
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
-            >
-              Checklist
-            </a>
-          </nav>
-
-          {/* Zone 3: Primary CTA + Menu Drawer Trigger */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <PWAInstallButton variant="navbar" />
-
-            {!isAuthenticated && (
-              <button
-                type="button"
-                onClick={() => onOpenAuth('login')}
-                className="hidden sm:inline-flex px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 hover:bg-slate-200/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Log in
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onOpenAuth('signup')}
-              className="h-9 px-4 rounded-full bg-[#0B1F4A] text-white hover:bg-[#0B57D0] text-xs sm:text-[13px] font-semibold tracking-tight shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {isAuthenticated ? 'Open workspace' : 'Get started'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="w-9 h-9 rounded-full border border-slate-300/90 bg-white text-slate-800 flex items-center justify-center hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
-              aria-label="Open navigation menu"
-              aria-expanded={mobileMenuOpen}
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Mobile / Full-Screen Drawer */}
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -14 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-50 bg-[#FAF9F6] text-slate-900 flex flex-col justify-between"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Founder guide navigation menu"
-          >
-            <div className="h-16 px-4 sm:px-8 border-b border-slate-200/80 shrink-0">
-              <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onBackHome();
-                  }}
-                  className="flex items-center gap-2.5 cursor-pointer"
-                >
-                  <BrandLogo size={28} />
-                  <span className="font-display text-base font-bold text-slate-950">
-                    Selvix AI Builder
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="w-9 h-9 rounded-full border border-slate-300 bg-white text-slate-800 flex items-center justify-center hover:bg-slate-100 cursor-pointer"
-                  aria-label="Close menu"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 max-w-3xl w-full mx-auto divide-y divide-slate-200/80">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onBackToSecurity();
-                }}
-                className="w-full flex items-center justify-between py-4 text-lg font-semibold text-[#0B57D0] cursor-pointer"
-              >
-                <span>Back to Security Overview</span>
-                <ChevronRight className="w-4 h-4 text-[#0B57D0]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onBackHome();
-                }}
-                className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 cursor-pointer"
-              >
-                <span>Home</span>
-                <ChevronRight className="w-4 h-4 text-slate-400" />
-              </button>
-
-              <div className="py-3.5">
-                <button
-                  type="button"
-                  onClick={() => setExpandedDrawerSolutions((v) => !v)}
-                  className="w-full flex items-center justify-between py-1 text-lg font-semibold text-slate-900 cursor-pointer"
-                >
-                  <span>Solutions</span>
-                  <ChevronRight
-                    className={`w-4 h-4 text-slate-500 transition-transform ${
-                      expandedDrawerSolutions ? 'rotate-90' : ''
-                    }`}
-                  />
-                </button>
-                {expandedDrawerSolutions && (
-                  <div className="mt-2.5 pl-3 space-y-2 border-l border-slate-200">
-                    {activeSolutionItems.map((item) => (
-                      <button
-                        key={item.slug}
-                        type="button"
-                        onClick={() => {
-                          setMobileMenuOpen(false);
-                          onOpenSolution(item.slug);
-                        }}
-                        className="block w-full text-left py-1.5 text-sm text-slate-600 hover:text-[#0B57D0] cursor-pointer"
-                      >
-                        {item.menuLabel}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenPricing();
-                }}
-                className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 cursor-pointer"
-              >
-                <span>Pricing</span>
-                <ChevronRight className="w-4 h-4 text-slate-400" />
-              </button>
-
-              <a
-                href="#readiness-checklist"
-                onClick={() => setMobileMenuOpen(false)}
-                className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900"
-              >
-                <span>Due Diligence Checklist</span>
-                <ChevronRight className="w-4 h-4 text-slate-400" />
-              </a>
-            </div>
-
-            <div className="p-4 sm:px-8 border-t border-slate-200/80 bg-white shrink-0">
-              <div className="max-w-3xl mx-auto grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenAuth('login');
-                  }}
-                  className="h-12 rounded-full border border-slate-300 bg-white text-sm font-semibold text-slate-900 hover:bg-slate-50 cursor-pointer"
-                >
-                  Log in
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenAuth('signup');
-                  }}
-                  className="h-12 rounded-full bg-[#0B1F4A] text-white hover:bg-[#0B57D0] text-sm font-semibold cursor-pointer"
-                >
-                  Get started
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <PublicPageHeader
+        activeSection="founder-guide"
+        solutionsPages={solutionsPages}
+        isAuthenticated={isAuthenticated}
+        onBackHome={onBackHome}
+        onOpenAuth={onOpenAuth}
+        onOpenSolution={onOpenSolution}
+        onOpenCapabilities={() => onOpenCapabilities?.()}
+        onOpenCommunity={() => onOpenCommunity?.()}
+        onOpenResource={(resSlug) => onOpenResource?.(resSlug)}
+        onOpenPricing={onOpenPricing}
+        onOpenSecurity={onBackToSecurity}
+        onOpenFounderGuide={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+      />
 
       {/* EDITORIAL HERO SECTION */}
       <section className="relative pt-12 pb-14 px-4 sm:px-8 overflow-hidden border-b border-slate-200/75 bg-white">

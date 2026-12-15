@@ -259,28 +259,6 @@ let catalogSeeded = false;
 export async function ensurePlatformCatalogSeeded(): Promise<void> {
   if (catalogSeeded) return;
   await withRlsContext('system', 'system_auth', async (tx) => {
-    // Only seed starter templates on initial empty database boot — default OFF (isActive: false)
-    const existingPlans = await tx.select({ id: planConfigs.id }).from(planConfigs).limit(1);
-    if (existingPlans.length === 0) {
-      for (const tpl of STARTER_TEMPLATES) {
-        await tx
-          .insert(platformTemplates)
-          .values({
-            id: tpl.id,
-            name: tpl.name,
-            category: tpl.category,
-            tagline: tpl.tagline,
-            description: tpl.description,
-            targetUseCase: tpl.targetUseCase,
-            previewImage: tpl.previewImage ?? '',
-            filesJson: tpl.files,
-            isActive: false,
-            updatedBy: 'system',
-          })
-          .onConflictDoNothing({ target: platformTemplates.id });
-      }
-    }
-
     for (const plan of DEFAULT_PLAN_SEEDS) {
       await tx
         .insert(planConfigs)

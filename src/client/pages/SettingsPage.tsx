@@ -175,7 +175,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <ConfirmDialog
         open={confirmReset}
         title="Reset Local Workspace"
-        description="This clears all locally saved projects, chat history, and usage logs from browser storage and restores the initial demo project."
+        description="This clears all locally saved projects, chat history, and usage logs from browser storage."
         confirmLabel="Reset Workspace"
         onConfirm={() => {
           setConfirmReset(false);

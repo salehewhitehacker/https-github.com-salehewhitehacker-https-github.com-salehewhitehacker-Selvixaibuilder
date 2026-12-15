@@ -255,6 +255,8 @@ export interface PreviewBundleResult {
   }>;
 }
 
+export type ResourceSlug = 'hosting' | 'architecture' | 'payments' | 'connectors';
+
 export type AppRoute =
   | 'dashboard'
   | 'builder'
@@ -271,6 +273,9 @@ export type AppRoute =
   | 'privacy'
   | 'terms'
   | 'solutions'
+  | 'capabilities'
+  | 'community'
+  | 'resources'
   | 'pricing'
   | 'security'
   | 'founder-guide'

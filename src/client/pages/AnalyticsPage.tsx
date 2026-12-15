@@ -57,88 +57,50 @@ interface AnalyticsPageProps {
   onOpenInvite: () => void;
 }
 
-const SAMPLE_PREVIEW_OVERVIEW: AnalyticsOverviewDTO = {
+const EMPTY_ANALYTICS_OVERVIEW: AnalyticsOverviewDTO = {
   dataMode: 'demo_preview',
   range: '30d',
   projectId: 'all',
-  totalVisits: 24780,
-  uniqueVisitors: 18432,
-  pageViews: 67210,
-  avgDurationSec: 168,
-  bounceRatePct: 42.5,
+  totalVisits: 0,
+  uniqueVisitors: 0,
+  pageViews: 0,
+  avgDurationSec: 0,
+  bounceRatePct: 0,
   deltas: {
-    visitsPct: 24,
-    uniquePct: 20,
-    pageViewsPct: 32,
-    durationPct: 18,
-    bouncePct: -6,
+    visitsPct: 0,
+    uniquePct: 0,
+    pageViewsPct: 0,
+    durationPct: 0,
+    bouncePct: 0,
   },
   series: {
-    daily: [
-      { label: 'Oct 25', visits: 4200, unique: 3100 },
-      { label: 'Oct 29', visits: 5400, unique: 4100 },
-      { label: 'Nov 02', visits: 6800, unique: 5150 },
-      { label: 'Nov 06', visits: 7450, unique: 5600 },
-      { label: 'Nov 10', visits: 10900, unique: 8200 },
-      { label: 'Nov 14', visits: 13200, unique: 9850 },
-      { label: 'Nov 18', visits: 16850, unique: 12400 },
-      { label: 'Nov 24', visits: 18120, unique: 13540 },
-    ],
-    weekly: [
-      { label: 'Wk 1', visits: 4800, unique: 3600 },
-      { label: 'Wk 2', visits: 7100, unique: 5300 },
-      { label: 'Wk 3', visits: 12100, unique: 9100 },
-      { label: 'Wk 4', visits: 17480, unique: 13100 },
-    ],
-    monthly: [
-      { label: 'Sep', visits: 14200, unique: 10800 },
-      { label: 'Oct', visits: 19400, unique: 14500 },
-      { label: 'Nov', visits: 24780, unique: 18432 },
-    ],
+    daily: [],
+    weekly: [],
+    monthly: [],
   },
   sources: [
-    { name: 'Direct', visitors: 9960, percentage: 40.2, color: '#155EEF' },
-    { name: 'Google / SEO', visitors: 7954, percentage: 32.1, color: '#10B981' },
-    { name: 'Social Media', visitors: 4163, percentage: 16.8, color: '#FF9500' },
-    { name: 'Referral', visitors: 1859, percentage: 7.5, color: '#7C3AED' },
-    { name: 'Paid Ads', visitors: 844, percentage: 3.4, color: '#94A3B8' },
+    { name: 'Direct', visitors: 0, percentage: 0, color: '#155EEF' },
+    { name: 'Google / SEO', visitors: 0, percentage: 0, color: '#10B981' },
+    { name: 'Social Media', visitors: 0, percentage: 0, color: '#FF9500' },
+    { name: 'Referral', visitors: 0, percentage: 0, color: '#7C3AED' },
+    { name: 'Paid Ads', visitors: 0, percentage: 0, color: '#94A3B8' },
   ],
-  topPages: [
-    { url: '/', views: 21843, percentage: 32.5 },
-    { url: '/ai-website-builder', views: 18886, percentage: 28.1 },
-    { url: '/pricing', views: 12568, percentage: 18.7 },
-    { url: '/dashboard', views: 8334, percentage: 12.4 },
-    { url: '/about', views: 5579, percentage: 8.3 },
-  ],
+  topPages: [],
   devices: [
-    { name: 'Desktop', count: 15388, percentage: 62.1, color: '#155EEF' },
-    { name: 'Mobile', count: 8598, percentage: 34.7, color: '#10B981' },
-    { name: 'Tablet', count: 794, percentage: 3.2, color: '#FF9500' },
+    { name: 'Desktop', count: 0, percentage: 0, color: '#155EEF' },
+    { name: 'Mobile', count: 0, percentage: 0, color: '#10B981' },
+    { name: 'Tablet', count: 0, percentage: 0, color: '#FF9500' },
   ],
-  countries: [
-    { code: 'TZ', name: 'Tanzania', flag: '🇹🇿', visitors: 12960, percentage: 52.3 },
-    { code: 'KE', name: 'Kenya', flag: '🇰🇪', visitors: 4634, percentage: 18.7 },
-    { code: 'US', name: 'United States', flag: '🇺🇸', visitors: 2998, percentage: 12.1 },
-    { code: 'OTH', name: 'Others', flag: '🌍', visitors: 4188, percentage: 16.9 },
-  ],
+  countries: [],
   liveVisitors: {
-    onlineNow: 247,
-    activitySeries: [
-      { label: '8m', active: 185 },
-      { label: '7m', active: 204 },
-      { label: '6m', active: 198 },
-      { label: '5m', active: 220 },
-      { label: '4m', active: 215 },
-      { label: '3m', active: 232 },
-      { label: '2m', active: 241 },
-      { label: '1m', active: 247 },
-    ],
+    onlineNow: 0,
+    activitySeries: [],
   },
   platformSummary: {
-    totalRegisteredUsers: 12860,
-    totalPublishedProjects: 8742,
-    platformVisits: 642000,
-    estimatedMrrUsd: 12450,
+    totalRegisteredUsers: 0,
+    totalPublishedProjects: 0,
+    platformVisits: 0,
+    estimatedMrrUsd: 0,
   },
 };
 
@@ -173,7 +135,6 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const [liveData, setLiveData] = useState<AnalyticsOverviewDTO | null>(null);
-  const [previewSampleMode, setPreviewSampleMode] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -203,23 +164,10 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   }, [loadAnalytics]);
 
   const effectiveData: AnalyticsOverviewDTO = useMemo(() => {
-    if (previewSampleMode) return SAMPLE_PREVIEW_OVERVIEW;
-    if (liveData) return liveData;
-    return {
-      ...SAMPLE_PREVIEW_OVERVIEW,
-      dataMode: 'demo_preview',
-      totalVisits: 0,
-      uniqueVisitors: 0,
-      pageViews: 0,
-      avgDurationSec: 0,
-      bounceRatePct: 0,
-      series: { daily: [], weekly: [], monthly: [] },
-      topPages: [],
-      countries: [],
-    };
-  }, [liveData, previewSampleMode]);
+    return liveData ?? EMPTY_ANALYTICS_OVERVIEW;
+  }, [liveData]);
 
-  const isLive = effectiveData.dataMode === 'live' && !previewSampleMode;
+  const isLive = effectiveData.dataMode === 'live';
 
   const filteredTopPages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -303,7 +251,6 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       source: 'Direct',
       durationSec: 112,
     });
-    setPreviewSampleMode(false);
     await loadAnalytics();
   };
 
@@ -459,31 +406,21 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                     </select>
                   </div>
 
-                  {/* Strict Data Honesty Pill: Live vs Sample Preview */}
+                  {/* Live DB Status Pill */}
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
                       isLive
                         ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
-                        : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                        : 'border-slate-300 dark:border-white/15 bg-white dark:bg-[#0D1322] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     <Info className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {isLive
                         ? 'Live Tracked Database Events'
-                        : previewSampleMode
-                        ? 'Interactive Demo Preview Data'
                         : 'Live Tracking Active (0 External Hits Yet)'}
                     </span>
                   </span>
-
-                  <button
-                    type="button"
-                    onClick={() => setPreviewSampleMode((v) => !v)}
-                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[11px] font-semibold text-[#155EEF] dark:text-[#60A5FA] hover:border-[#155EEF]"
-                  >
-                    {previewSampleMode ? 'Show Real DB Data' : 'Preview Sample Dashboard'}
-                  </button>
                 </div>
 
                 {range === 'custom' && (
@@ -557,7 +494,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             )}
 
             {/* 5 Overview KPI Cards */}
-            {loading && !liveData && !previewSampleMode ? (
+            {loading && !liveData ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
                 {Array.from({ length: 5 }).map((_, i) => (
                   <div
@@ -625,15 +562,15 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               </div>
             )}
 
-            {/* Empty Live State Callout (if live DB has 0 events and sample preview is off) */}
-            {!loading && !isLive && !previewSampleMode && (
+            {/* Empty Live State Callout (if live DB has 0 events) */}
+            {!loading && !isLive && (
               <div className="rounded-2xl border border-dashed border-[#155EEF]/40 bg-white dark:bg-[#0D1322] p-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="text-sm font-bold text-slate-900 dark:text-white">
                     No External Page Views Recorded Yet
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
-                    Real analytics automatically populate whenever users visit SELVIX or any of your published <span className="font-mono">/app/:slug</span> sites. Record a real event now or toggle Sample Preview above.
+                    Real analytics automatically populate whenever visitors open SELVIX or any of your published <span className="font-mono">/app/:slug</span> sites.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -644,13 +581,6 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                   >
                     <TrendingUp className="w-3.5 h-3.5" />
                     <span>Log Real Visit Event</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewSampleMode(true)}
-                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/15 text-xs font-semibold hover:border-[#155EEF]"
-                  >
-                    View Sample Layout
                   </button>
                 </div>
               </div>

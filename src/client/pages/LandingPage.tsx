@@ -18,7 +18,6 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { DEFAULT_CUSTOMER_STORIES } from '../../shared/config/storiesDefaults.ts';
 import { DEFAULT_LANDING_MARQUEE } from '../../shared/config/landingMarqueeDefaults.ts';
 import { DEFAULT_SOLUTIONS_PAGES } from '../../shared/config/solutionsDefaults.ts';
 import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
@@ -28,9 +27,11 @@ import type {
   LandingMarqueeConfigDTO,
   PlanConfigDTO,
   PlatformTemplateSummary,
+  ResourceSlug,
   SolutionPageDTO,
   TemplateDefinition,
 } from '../../shared/types/models.ts';
+import { RESOURCE_MENU_ITEMS } from '../components/PublicPageHeader.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
@@ -49,8 +50,12 @@ interface LandingPageProps {
   onStartWithTemplate: (template: TemplateDefinition) => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
   onOpenSolution: (slug: string) => void;
+  onOpenCapabilities: () => void;
+  onOpenCommunity: () => void;
+  onOpenResource: (slug: ResourceSlug) => void;
   onOpenPricing: () => void;
   onOpenSecurity: () => void;
+  onOpenFounderGuide: () => void;
 }
 
 const HERO_TYPING_PROMPTS = [
@@ -132,8 +137,8 @@ const ORBITAL_ACTIVITY_CARDS = [
   },
   {
     id: 'selvix',
-    actor: 'Selvix PayBridge',
-    initials: 'SP',
+    actor: 'Selvix AI Builder',
+    initials: 'SB',
     avatarUrl: 'https://i.ibb.co/mWrQbyB/IMG-20261205-WA0183.jpg',
     avatarGradient: 'linear-gradient(135deg, #F97316 0%, #EC4899 100%)',
     verb: 'verified',
@@ -187,8 +192,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onStartWithTemplate,
   onOpenLegal,
   onOpenSolution,
+  onOpenCapabilities,
+  onOpenCommunity,
+  onOpenResource,
   onOpenPricing,
   onOpenSecurity,
+  onOpenFounderGuide,
 }) => {
   const { t } = useLanguage();
   const [heroPrompt, setHeroPrompt] = useState('');
@@ -200,6 +209,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [desktopSolutionsOpen, setDesktopSolutionsOpen] = useState(false);
+  const [desktopResourcesOpen, setDesktopResourcesOpen] = useState(false);
   const [expandedMenuGroup, setExpandedMenuGroup] = useState<'solutions' | 'resources' | null>(null);
   const [miniCardDark, setMiniCardDark] = useState(true);
   const [expandedStoryId, setExpandedStoryId] = useState<string | null>(null);
@@ -405,11 +415,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </button>
 
           {/* Zone 2: Clean Single-Line Nav Links (Desktop) */}
-          <nav className="hidden lg:flex items-center gap-7 text-[13px] font-medium text-slate-600 dark:text-slate-300">
+          <nav className="hidden lg:flex items-center gap-6 text-[13px] font-medium text-slate-600 dark:text-slate-300">
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setDesktopSolutionsOpen((v) => !v)}
+                onClick={() => {
+                  setDesktopResourcesOpen(false);
+                  setDesktopSolutionsOpen((v) => !v);
+                }}
                 className="inline-flex items-center gap-1 hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 aria-expanded={desktopSolutionsOpen}
               >
@@ -456,14 +469,79 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => scrollToSection(capabilitiesRef)}
+              onClick={onOpenCapabilities}
               className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Capabilities
             </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setDesktopSolutionsOpen(false);
+                  setDesktopResourcesOpen((v) => !v);
+                }}
+                className="inline-flex items-center gap-1 hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-expanded={desktopResourcesOpen}
+              >
+                <span>Resources</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    desktopResourcesOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {desktopResourcesOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setDesktopResourcesOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="absolute left-0 top-10 z-40 w-80 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] shadow-2xl p-2 space-y-1">
+                    {RESOURCE_MENU_ITEMS.map((item) => (
+                      <button
+                        key={item.slug}
+                        type="button"
+                        onClick={() => {
+                          setDesktopResourcesOpen(false);
+                          onOpenResource(item.slug);
+                        }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                      >
+                        <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center justify-between gap-2">
+                          <span>{item.title}</span>
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+                          {item.description}
+                        </p>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDesktopResourcesOpen(false);
+                        onOpenFounderGuide();
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer border-t border-slate-100 dark:border-white/10 mt-1"
+                    >
+                      <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center justify-between gap-2">
+                        <span>Founder Security Guide</span>
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+                        6-chapter production readiness &amp; due diligence manual
+                      </p>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
             <button
               type="button"
-              onClick={() => scrollToSection(storiesRef)}
+              onClick={onOpenCommunity}
               className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Community
@@ -623,6 +701,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </AnimatePresence>
               </motion.div>
 
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.06, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenCapabilities();
+                }}
+                className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
+              >
+                <span>Capabilities</span>
+                <ChevronRight className="w-4 h-4 text-slate-400" />
+              </motion.button>
+
               {/* Resources Expandable */}
               <motion.div
                 initial={{ opacity: 0, y: 12 }}
@@ -666,19 +759,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             Starter Templates Gallery
                           </button>
                         )}
+                        {RESOURCE_MENU_ITEMS.map((item) => (
+                          <button
+                            key={item.slug}
+                            type="button"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              onOpenResource(item.slug);
+                            }}
+                            className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] transition-colors cursor-pointer"
+                          >
+                            {item.title}
+                          </button>
+                        ))}
                         <button
                           type="button"
-                          onClick={() => scrollToSection(capabilitiesRef)}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onOpenFounderGuide();
+                          }}
                           className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] transition-colors cursor-pointer"
                         >
-                          Native Hosting &amp; Custom Domains
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => scrollToSection(solutionsRef)}
-                          className="block w-full text-left py-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-[#0B57D0] transition-colors cursor-pointer"
-                        >
-                          Multi-Agent Builder Architecture
+                          Founder Security Guide
                         </button>
                       </div>
                     </motion.div>
@@ -691,7 +793,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.12, duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                onClick={() => scrollToSection(storiesRef)}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenCommunity();
+                }}
                 className="w-full flex items-center justify-between py-4 text-lg font-semibold text-slate-900 dark:text-white cursor-pointer"
               >
                 <span>Community</span>
@@ -1149,7 +1254,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => scrollToSection(capabilitiesRef)}
+                onClick={onOpenCapabilities}
                 className="h-10 px-5 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-xs sm:text-sm font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Explore capabilities
@@ -1592,10 +1697,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </h2>
           <button
             type="button"
-            onClick={() => scrollToSection(storiesRef)}
+            onClick={onOpenCommunity}
             className="px-5 py-2.5 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-xs font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
-            See customer stories
+            Explore community &amp; stories
           </button>
         </div>
 
@@ -1671,28 +1776,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
 
       {/* 5. PROOF IN PRODUCTION & CUSTOMER STORIES (Admin-Editable + Animated Expandable Photo & Narrative) */}
-      <section ref={storiesRef} className="py-12 px-4 sm:px-8 max-w-5xl mx-auto space-y-5">
-        <div className="flex items-end justify-between gap-4">
-          <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
-            Proof in production
-          </h2>
-          <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline">
-            Real workflows shipped on Selvix
-          </span>
-        </div>
+      {(() => {
+        const activeStories = (customerStories ?? []).filter((s) => s.isActive);
+        if (activeStories.length === 0) return null;
+        const featuredStory =
+          activeStories.find((s) => s.isFeatured) ?? activeStories[0];
+        const secondaryStories = activeStories.filter((s) => s.id !== featuredStory.id);
+        const featuredBg = featuredStory.imageUrl || templates[0]?.previewImage || '';
 
-        {(() => {
-          const activeStories = (
-            customerStories && customerStories.length > 0
-              ? customerStories
-              : DEFAULT_CUSTOMER_STORIES
-          ).filter((s) => s.isActive);
-          const featuredStory =
-            activeStories.find((s) => s.isFeatured) ?? activeStories[0] ?? DEFAULT_CUSTOMER_STORIES[0];
-          const secondaryStories = activeStories.filter((s) => s.id !== featuredStory.id);
-          const featuredBg = featuredStory.imageUrl || templates[0]?.previewImage || '';
-
-          return (
+        return (
+          <section ref={storiesRef} className="py-12 px-4 sm:px-8 max-w-5xl mx-auto space-y-5">
+            <div className="flex items-end justify-between gap-4">
+              <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
+                Proof in production
+              </h2>
+              <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline">
+                Real workflows shipped on Selvix
+              </span>
+            </div>
             <>
               {/* Featured Editorial Story Card */}
               <div className="relative rounded-3xl overflow-hidden border border-slate-200/90 dark:border-white/10 bg-[#0B1222] text-white min-h-[340px] flex flex-col justify-between p-6 sm:p-10">
@@ -1898,9 +1999,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 })}
               </div>
             </>
-          );
-        })()}
-      </section>
+          </section>
+        );
+      })()}
 
       {/* 6. ECOSYSTEM & INTEGRATIONS (Reference Image 8) */}
       <section className="py-16 px-4 sm:px-8 max-w-5xl mx-auto space-y-10">
@@ -2098,12 +2199,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </li>
                 )}
                 <li>
+                  <button type="button" onClick={onOpenCapabilities} className="hover:text-white cursor-pointer">
+                    Capabilities
+                  </button>
+                </li>
+                <li>
                   <button type="button" onClick={onOpenPricing} className="hover:text-white cursor-pointer">
                     Plans &amp; Pricing
                   </button>
                 </li>
                 <li>
-                  <button type="button" onClick={() => scrollToSection(capabilitiesRef)} className="hover:text-white cursor-pointer">
+                  <button type="button" onClick={() => onOpenResource('hosting')} className="hover:text-white cursor-pointer">
                     Native Hosting
                   </button>
                 </li>
@@ -2131,8 +2237,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="font-bold text-white">Resources</div>
               <ul className="space-y-2 text-slate-400">
                 <li>
-                  <button type="button" onClick={() => scrollToSection(storiesRef)} className="hover:text-white cursor-pointer">
-                    Customer Stories
+                  <button type="button" onClick={() => onOpenResource('architecture')} className="hover:text-white text-left cursor-pointer">
+                    Multi-Agent Architecture
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => onOpenResource('payments')} className="hover:text-white text-left cursor-pointer">
+                    Local &amp; Global Payments
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => onOpenResource('connectors')} className="hover:text-white text-left cursor-pointer">
+                    Connectors &amp; APIs
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={onOpenCommunity} className="hover:text-white cursor-pointer">
+                    Community &amp; Stories
                   </button>
                 </li>
                 <li>
@@ -2141,8 +2262,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </button>
                 </li>
                 <li>
-                  <button type="button" onClick={() => onOpenAuth('login')} className="hover:text-white cursor-pointer">
-                    Sign In
+                  <button type="button" onClick={onOpenFounderGuide} className="hover:text-white text-left cursor-pointer">
+                    Founder Security Guide
                   </button>
                 </li>
               </ul>

@@ -1,19 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
-  ArrowLeft,
   ArrowRight,
   ArrowUp,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   Cloud,
   Database,
   KeyRound,
-  Layers,
   Loader2,
   Lock,
-  Menu,
   Mic,
   Plus,
   ShieldCheck,
@@ -22,6 +17,7 @@ import {
 import { DEFAULT_SOLUTIONS_PAGES } from '../../shared/config/solutionsDefaults.ts';
 import type {
   DomainConfigDTO,
+  ResourceSlug,
   SolutionMockupVariant,
   SolutionPageDTO,
   SolutionShowcaseCardDTO,
@@ -29,7 +25,7 @@ import type {
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
-import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
+import { PublicPageHeader } from '../components/PublicPageHeader.tsx';
 import { submitPublicDemoRequest } from '../services/adminApi.ts';
 
 interface SolutionsPageProps {
@@ -43,8 +39,12 @@ interface SolutionsPageProps {
   onStartWithPrompt: (prompt: string, mode: 'build' | 'plan') => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
   onOpenIntegrations?: () => void;
+  onOpenCapabilities?: () => void;
+  onOpenCommunity?: () => void;
+  onOpenResource?: (slug: ResourceSlug) => void;
   onOpenPricing?: () => void;
   onOpenSecurity?: () => void;
+  onOpenFounderGuide?: () => void;
 }
 
 const HUB_CONNECTOR_RINGS: Array<Array<{ id: string; name: string }>> = [
@@ -342,8 +342,12 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
   onStartWithPrompt,
   onOpenLegal,
   onOpenIntegrations,
+  onOpenCapabilities,
+  onOpenCommunity,
+  onOpenResource,
   onOpenPricing,
   onOpenSecurity,
+  onOpenFounderGuide,
 }) => {
   const pages = useMemo(() => {
     const active = solutionsPages.filter((p) => p.isActive);
@@ -354,8 +358,6 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
     return pages.find((p) => p.slug === slug) ?? pages[0] ?? DEFAULT_SOLUTIONS_PAGES[0];
   }, [pages, slug]);
 
-  const [solutionsMenuOpen, setSolutionsMenuOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [buildPromptInput, setBuildPromptInput] = useState('');
   const [demoModalOpen, setDemoModalOpen] = useState(false);
   const [demoForm, setDemoForm] = useState({
@@ -371,18 +373,7 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    setSolutionsMenuOpen(false);
-    setMobileMenuOpen(false);
   }, [currentPage.slug]);
-
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [mobileMenuOpen]);
 
   const handleBuildPromptSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -431,288 +422,20 @@ export const SolutionsPage: React.FC<SolutionsPageProps> = ({
 
   return (
     <div className="min-h-screen w-full bg-[#FAF9F6] dark:bg-[#05070D] text-slate-900 dark:text-slate-100 overflow-x-hidden">
-      {/* Top Bar Contract (3 Clean Zones) */}
-      <header className="sticky top-0 z-40 h-16 px-4 sm:px-8 border-b border-slate-200/70 dark:border-white/10 bg-[#FAF9F6]/90 dark:bg-[#05070D]/90 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-6">
-          {/* Zone 1: Brand Wordmark */}
-          <button
-            type="button"
-            onClick={onBackHome}
-            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <BrandLogo size={28} className="shrink-0" />
-            <span className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0">
-              Selvix AI Builder
-            </span>
-          </button>
-
-          {/* Zone 2: Clean Single-Line Nav Links */}
-          <nav className="hidden lg:flex items-center gap-7 text-[13px] font-medium text-slate-600 dark:text-slate-300">
-            <button
-              type="button"
-              onClick={onBackHome}
-              className="inline-flex items-center gap-1.5 hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Home</span>
-            </button>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setSolutionsMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1 text-slate-950 dark:text-white font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                aria-expanded={solutionsMenuOpen}
-              >
-                <span>Solutions</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform ${solutionsMenuOpen ? 'rotate-180' : ''}`}
-                />
-              </button>
-
-              {solutionsMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setSolutionsMenuOpen(false)}
-                    aria-hidden="true"
-                  />
-                  <div className="absolute left-0 top-10 z-40 w-80 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] shadow-2xl p-2 space-y-1">
-                    {pages.map((p) => {
-                      const active = p.slug === currentPage.slug;
-                      return (
-                        <button
-                          key={p.slug}
-                          type="button"
-                          onClick={() => {
-                            setSolutionsMenuOpen(false);
-                            onSelectSolution(p.slug);
-                          }}
-                          className={`w-full text-left px-3 py-2.5 rounded-xl transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#0B57D0]/10 text-[#0B57D0] dark:text-[#60A5FA]'
-                              : 'hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-800 dark:text-slate-200'
-                          }`}
-                        >
-                          <div className="text-xs font-semibold flex items-center justify-between gap-2">
-                            <span>{p.menuLabel}</span>
-                            <ChevronRight className="w-3.5 h-3.5 opacity-60 shrink-0" />
-                          </div>
-                          {p.menuDescription && (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
-                              {p.menuDescription}
-                            </p>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <a
-              href="#showcase"
-              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              Use cases
-            </a>
-            <a
-              href="#connectors"
-              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              Connectors
-            </a>
-            {onOpenPricing && (
-              <button
-                type="button"
-                onClick={onOpenPricing}
-                className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Pricing
-              </button>
-            )}
-            {onOpenSecurity ? (
-              <button
-                type="button"
-                onClick={onOpenSecurity}
-                className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Security
-              </button>
-            ) : (
-              <a
-                href="#security"
-                className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                Security
-              </a>
-            )}
-          </nav>
-
-          {/* Zone 3: Primary CTA + Menu Button */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <PWAInstallButton variant="navbar" />
-
-            <button
-              type="button"
-              onClick={() => onOpenAuth('signup')}
-              className="h-9 px-4 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-xs sm:text-[13px] font-semibold tracking-tight shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {currentPage.primaryCtaText || 'Get started'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="w-9 h-9 rounded-full border border-slate-300/90 dark:border-white/15 bg-white/90 dark:bg-white/[0.06] text-slate-800 dark:text-white flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/[0.12] transition-colors shrink-0 cursor-pointer"
-              aria-label="Open solutions navigation"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Full-Screen / Drawer Solutions Menu */}
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -14 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-50 bg-[#FAF9F6] dark:bg-[#05070D] flex flex-col justify-between"
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="h-16 px-4 sm:px-8 border-b border-slate-200/80 dark:border-white/10 shrink-0">
-              <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={onBackHome}
-                  className="flex items-center gap-2.5 cursor-pointer"
-                >
-                  <BrandLogo size={28} />
-                  <span className="font-display text-base font-bold text-slate-950 dark:text-white">
-                    Selvix AI Builder
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="w-9 h-9 rounded-full border border-slate-300 dark:border-white/15 bg-white dark:bg-white/[0.06] flex items-center justify-center cursor-pointer"
-                  aria-label="Close menu"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 max-w-3xl w-full mx-auto space-y-6">
-              <div className="flex flex-wrap items-center gap-4">
-                <button
-                  type="button"
-                  onClick={onBackHome}
-                  className="inline-flex items-center gap-2 text-sm font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>Back to Selvix AI Builder Home</span>
-                </button>
-                {onOpenPricing && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onOpenPricing();
-                    }}
-                    className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white hover:text-[#0B57D0] cursor-pointer"
-                  >
-                    <span>Pricing</span>
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                )}
-                {onOpenSecurity && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onOpenSecurity();
-                    }}
-                    className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white hover:text-[#0B57D0] cursor-pointer"
-                  >
-                    <span>Security</span>
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-slate-500">All Solutions</div>
-                <div className="divide-y divide-slate-200/80 dark:divide-white/10 border-y border-slate-200/80 dark:border-white/10">
-                  {pages.map((p) => {
-                    const active = p.slug === currentPage.slug;
-                    return (
-                      <button
-                        key={p.slug}
-                        type="button"
-                        onClick={() => {
-                          setMobileMenuOpen(false);
-                          onSelectSolution(p.slug);
-                        }}
-                        className="w-full py-4 flex items-center justify-between text-left cursor-pointer"
-                      >
-                        <div>
-                          <div
-                            className={`text-base font-semibold ${
-                              active
-                                ? 'text-[#0B57D0] dark:text-[#60A5FA]'
-                                : 'text-slate-900 dark:text-white'
-                            }`}
-                          >
-                            {p.menuLabel}
-                          </div>
-                          {p.menuDescription && (
-                            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                              {p.menuDescription}
-                            </div>
-                          )}
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 sm:px-8 border-t border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-[#070B14] shrink-0">
-              <div className="max-w-3xl mx-auto grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenAuth('login');
-                  }}
-                  className="h-12 rounded-full border border-slate-300 dark:border-white/20 bg-white dark:bg-[#0D1322] text-sm font-semibold text-slate-900 dark:text-white cursor-pointer"
-                >
-                  Log in
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenAuth('signup');
-                  }}
-                  className="h-12 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 text-sm font-semibold cursor-pointer"
-                >
-                  {currentPage.primaryCtaText || 'Get started'}
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <PublicPageHeader
+        activeSection="solutions"
+        solutionsPages={solutionsPages}
+        isAuthenticated={isAuthenticated}
+        onBackHome={onBackHome}
+        onOpenAuth={onOpenAuth}
+        onOpenSolution={onSelectSolution}
+        onOpenCapabilities={() => onOpenCapabilities?.()}
+        onOpenCommunity={() => onOpenCommunity?.()}
+        onOpenResource={(resSlug) => onOpenResource?.(resSlug)}
+        onOpenPricing={() => onOpenPricing?.()}
+        onOpenSecurity={() => onOpenSecurity?.()}
+        onOpenFounderGuide={onOpenFounderGuide}
+      />
 
       {/* 1. HERO SECTION (Matching Screenshot 1) */}
       <section className="px-4 sm:px-8 pt-12 sm:pt-16 pb-14 max-w-6xl mx-auto text-center space-y-8">
