@@ -14,17 +14,19 @@ import {
   Menu,
   Moon,
   Plus,
-  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
 import { DEFAULT_LANDING_MARQUEE } from '../../shared/config/landingMarqueeDefaults.ts';
+import { DEFAULT_LANDING_STACK } from '../../shared/config/landingStackDefaults.ts';
 import { DEFAULT_SOLUTIONS_PAGES } from '../../shared/config/solutionsDefaults.ts';
 import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
 import type {
   CustomerStoryDTO,
   DomainConfigDTO,
   LandingMarqueeConfigDTO,
+  LandingStackAccentTheme,
+  LandingStackConfigDTO,
   PlanConfigDTO,
   PlatformTemplateSummary,
   ResourceSlug,
@@ -45,6 +47,7 @@ interface LandingPageProps {
   customerStories?: CustomerStoryDTO[];
   solutionsPages?: SolutionPageDTO[];
   landingMarquee?: LandingMarqueeConfigDTO;
+  landingStack?: LandingStackConfigDTO;
   onOpenAuth: (mode: 'signup' | 'login') => void;
   onStartWithPrompt: (prompt: string, mode: 'build' | 'plan') => void;
   onStartWithTemplate: (template: TemplateDefinition) => void;
@@ -72,17 +75,65 @@ const QUICK_STARTER_PROMPTS = [
   'Design an agency portfolio site with case studies and booking form',
 ];
 
-const INTEGRATIONS_LIST = [
-  { name: 'Gemini AI', tag: 'Multi-Agent' },
-  { name: 'PostgreSQL', tag: 'Cloud SQL + RLS' },
-  { name: 'React & Vite', tag: 'Frontend' },
-  { name: 'M-Pesa / AzamPay', tag: 'Mobile Money' },
-  { name: 'Stripe', tag: 'Global Cards' },
-  { name: 'GitHub', tag: 'Version Control' },
-  { name: 'Resend', tag: 'Email Delivery' },
-  { name: 'Selvix Host', tag: 'Native Deploy' },
-  { name: 'Custom SSL', tag: 'DNS & TLS' },
-];
+const STACK_ACCENT_PALETTE: Record<
+  LandingStackAccentTheme,
+  { waveFrom: string; waveTo: string; glow: string; borderHover: string }
+> = {
+  sky: {
+    waveFrom: '#38BDF8',
+    waveTo: '#818CF8',
+    glow: 'rgba(56, 189, 248, 0.22)',
+    borderHover: 'hover:border-sky-300/90 dark:hover:border-sky-500/40',
+  },
+  violet: {
+    waveFrom: '#C084FC',
+    waveTo: '#818CF8',
+    glow: 'rgba(168, 85, 247, 0.20)',
+    borderHover: 'hover:border-violet-300/90 dark:hover:border-violet-500/40',
+  },
+  indigo: {
+    waveFrom: '#A855F7',
+    waveTo: '#EC4899',
+    glow: 'rgba(129, 140, 248, 0.20)',
+    borderHover: 'hover:border-indigo-300/90 dark:hover:border-indigo-500/40',
+  },
+  mint: {
+    waveFrom: '#2DD4BF',
+    waveTo: '#38BDF8',
+    glow: 'rgba(45, 212, 191, 0.22)',
+    borderHover: 'hover:border-teal-300/90 dark:hover:border-teal-500/40',
+  },
+  lavender: {
+    waveFrom: '#A5B4FC',
+    waveTo: '#C084FC',
+    glow: 'rgba(165, 180, 252, 0.24)',
+    borderHover: 'hover:border-indigo-300/90 dark:hover:border-indigo-500/40',
+  },
+  azure: {
+    waveFrom: '#38BDF8',
+    waveTo: '#60A5FA',
+    glow: 'rgba(59, 130, 246, 0.22)',
+    borderHover: 'hover:border-blue-300/90 dark:hover:border-blue-500/40',
+  },
+  rose: {
+    waveFrom: '#F472B6',
+    waveTo: '#FB7185',
+    glow: 'rgba(244, 114, 182, 0.22)',
+    borderHover: 'hover:border-pink-300/90 dark:hover:border-pink-500/40',
+  },
+  cyan: {
+    waveFrom: '#38BDF8',
+    waveTo: '#22D3EE',
+    glow: 'rgba(34, 211, 238, 0.22)',
+    borderHover: 'hover:border-cyan-300/90 dark:hover:border-cyan-500/40',
+  },
+  cobalt: {
+    waveFrom: '#818CF8',
+    waveTo: '#6366F1',
+    glow: 'rgba(99, 102, 241, 0.22)',
+    borderHover: 'hover:border-blue-300/90 dark:hover:border-blue-500/40',
+  },
+};
 
 const TRUSTED_SWIPE_COMPANIES: Array<{
   id: string;
@@ -187,6 +238,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   customerStories,
   solutionsPages,
   landingMarquee,
+  landingStack,
   onOpenAuth,
   onStartWithPrompt,
   onStartWithTemplate,
@@ -2003,49 +2055,208 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         );
       })()}
 
-      {/* 6. ECOSYSTEM & INTEGRATIONS (Reference Image 8) */}
-      <section className="py-16 px-4 sm:px-8 max-w-5xl mx-auto space-y-10">
-        <div className="text-center space-y-3 max-w-xl mx-auto">
-          <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
-            For building and beyond
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            Connect databases, payment rails, AI models, and custom domains inside one cohesive workspace.
-          </p>
-        </div>
+      {/* 6. ECOSYSTEM & INTEGRATIONS — "For building and beyond" Interactive Pastel Stack Grid */}
+      {(() => {
+        const effectiveStack = landingStack?.items?.length ? landingStack : DEFAULT_LANDING_STACK;
+        const visibleStackItems = effectiveStack.items
+          .filter((item) => item.isActive !== false)
+          .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+        const itemsToRender =
+          visibleStackItems.length > 0 ? visibleStackItems : DEFAULT_LANDING_STACK.items;
 
-        <div
-          className="rounded-3xl p-6 sm:p-10 text-white relative overflow-hidden"
-          style={{
-            background:
-              'linear-gradient(155deg, #0B1F4A 0%, #0B57D0 42%, #EC4899 82%, #F97316 100%)',
-          }}
-        >
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 max-w-3xl mx-auto">
-            {INTEGRATIONS_LIST.map((item) => (
+        const handleStackCardClick = (targetAction?: string) => {
+          const action = (targetAction || 'capabilities').trim().toLowerCase();
+          if (action === 'hosting') {
+            onOpenResource('hosting');
+          } else if (action === 'architecture') {
+            onOpenResource('architecture');
+          } else if (action === 'connectors') {
+            onOpenResource('connectors');
+          } else if (action === 'payments') {
+            onOpenSolution('for-finance');
+          } else if (action === 'security') {
+            onOpenSecurity();
+          } else if (action === 'pricing') {
+            onOpenPricing();
+          } else if (action === 'signup') {
+            onOpenAuth('signup');
+          } else {
+            onOpenCapabilities();
+          }
+        };
+
+        return (
+          <section className="py-16 px-4 sm:px-8 max-w-6xl mx-auto space-y-10">
+            <motion.div
+              initial={{ opacity: 0, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.3 }}
+              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              className="text-center space-y-3 max-w-2xl mx-auto"
+            >
+              <h2 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white">
+                {t(effectiveStack.heading || 'For building and beyond')}
+              </h2>
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
+                {t(
+                  effectiveStack.subheading ||
+                    'Connect databases, payment rails, AI models, and custom domains inside one cohesive workspace.'
+                )}
+              </p>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.12 }}
+              transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+              className="relative rounded-[32px] p-4 sm:p-8 lg:p-10 overflow-hidden border border-slate-200/80 dark:border-white/10 bg-gradient-to-br from-[#F4F7FF] via-[#EFF4FF] to-[#F5EEFF] dark:from-[#091124] dark:via-[#0D162B] dark:to-[#11142D] shadow-[0_24px_70px_-22px_rgba(37,137,255,0.18)]"
+            >
+              {/* Soft Pastel Atmospheric Corner Blobs */}
               <div
-                key={item.name}
-                className="rounded-2xl bg-white/15 backdrop-blur-md border border-white/20 px-4 py-3.5 flex items-center justify-between gap-2"
-              >
-                <div>
-                  <div className="text-xs sm:text-sm font-bold text-white">{item.name}</div>
-                  <div className="text-[11px] text-white/80">{item.tag}</div>
-                </div>
-                <Sparkles className="w-4 h-4 text-white/75 shrink-0" />
-              </div>
-            ))}
-          </div>
+                className="pointer-events-none absolute -top-24 -left-16 w-72 h-72 rounded-full blur-[70px] opacity-60 dark:opacity-25"
+                style={{ background: 'radial-gradient(circle, #BAE6FD 0%, transparent 72%)' }}
+                aria-hidden="true"
+              />
+              <div
+                className="pointer-events-none absolute -bottom-24 -right-12 w-80 h-80 rounded-full blur-[80px] opacity-65 dark:opacity-25"
+                style={{ background: 'radial-gradient(circle, #DDD6FE 0%, transparent 72%)' }}
+                aria-hidden="true"
+              />
 
-          <div className="text-center mt-8 space-y-1">
-            <div className="font-display text-lg sm:text-xl font-bold">
-              Your entire app stack, connected
-            </div>
-            <p className="text-xs text-white/85">
-              Deploy to preview routes immediately and bind your own domain whenever you launch.
-            </p>
-          </div>
-        </div>
-      </section>
+              <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                {itemsToRender.map((item, idx) => {
+                  const palette =
+                    STACK_ACCENT_PALETTE[item.accentTheme] ?? STACK_ACCENT_PALETTE.sky;
+                  const gradId = `stackWave-${item.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${idx}`;
+                  const isReady = item.badgeTone !== 'available';
+
+                  return (
+                    <motion.button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleStackCardClick(item.targetAction)}
+                      initial={{ opacity: 0, y: 20, scale: 0.97 }}
+                      whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                      viewport={{ once: true, amount: 0.15 }}
+                      transition={{
+                        duration: 0.45,
+                        delay: Math.min(idx * 0.05, 0.4),
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      whileHover={{ y: -5, scale: 1.012 }}
+                      whileTap={{ scale: 0.985 }}
+                      className={`group relative text-left rounded-[24px] border border-slate-200/80 dark:border-white/10 ${palette.borderHover} bg-white/95 dark:bg-[#0D1528]/95 backdrop-blur-xl p-5 sm:p-6 min-h-[168px] flex flex-col justify-between overflow-hidden shadow-[0_10px_28px_-14px_rgba(15,23,42,0.12)] hover:shadow-[0_20px_40px_-16px_rgba(11,87,208,0.22)] transition-shadow duration-300 cursor-pointer`}
+                    >
+                      {/* Flowing Pastel Corner Wave SVG (Matching Reference Design) */}
+                      <svg
+                        viewBox="0 0 220 140"
+                        className="pointer-events-none absolute -top-2 -right-2 w-44 h-28 opacity-55 dark:opacity-25 group-hover:opacity-80 dark:group-hover:opacity-35 transition-opacity duration-300"
+                        aria-hidden="true"
+                      >
+                        <defs>
+                          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stopColor={palette.waveFrom} stopOpacity="0.45" />
+                            <stop offset="100%" stopColor={palette.waveTo} stopOpacity="0.72" />
+                          </linearGradient>
+                        </defs>
+                        <path
+                          d="M72,-10 C98,28 128,62 172,74 C198,81 218,74 232,64 L232,-10 Z"
+                          fill={`url(#${gradId})`}
+                        />
+                        <path
+                          d="M112,-10 C134,26 164,46 232,42 L232,-10 Z"
+                          fill={`url(#${gradId})`}
+                          opacity="0.6"
+                        />
+                      </svg>
+
+                      {/* Logo + Title Block */}
+                      <div className="relative z-10 space-y-3.5">
+                        <div className="h-10 flex items-center">
+                          {item.logoUrl?.trim() ? (
+                            <div className="h-10 px-1.5 rounded-xl bg-white/95 dark:bg-white/95 border border-slate-100 shadow-xs inline-flex items-center justify-center">
+                              <img
+                                src={item.logoUrl}
+                                alt={item.name}
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                className="h-8 w-auto max-w-[110px] object-contain"
+                              />
+                            </div>
+                          ) : item.iconKey === 'stripe_wordmark' ? (
+                            <div className="h-10 inline-flex items-center">
+                              <BrandMarkSvg id={item.iconKey} name={item.name} size={28} />
+                            </div>
+                          ) : (
+                            <div className="w-10 h-10 rounded-xl bg-white dark:bg-white/[0.08] border border-slate-100 dark:border-white/10 shadow-xs flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
+                              <BrandMarkSvg
+                                id={item.iconKey || item.id}
+                                name={item.name}
+                                size={26}
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-0.5">
+                          <div className="font-display text-base sm:text-[17px] font-bold tracking-tight text-slate-900 dark:text-white leading-snug">
+                            {t(item.name)}
+                          </div>
+                          <div className="text-xs sm:text-[13px] font-medium text-slate-500 dark:text-slate-400 leading-snug">
+                            {t(item.subtitle)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Bottom Status Badge + Circular Arrow */}
+                      <div className="relative z-10 pt-4 flex items-center justify-between gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-tight ${
+                            isReady
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25'
+                              : 'bg-blue-50 text-blue-700 border border-blue-200/70 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/25'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isReady ? 'bg-emerald-500' : 'bg-blue-600 dark:bg-blue-400'
+                            }`}
+                          />
+                          <span>{t(item.badgeText || (isReady ? 'Ready to Use' : 'Available'))}</span>
+                        </span>
+
+                        <span className="w-8 h-8 rounded-full border border-slate-200/90 dark:border-white/15 bg-white dark:bg-white/[0.06] text-slate-600 dark:text-slate-200 group-hover:bg-[#0B57D0] group-hover:border-[#0B57D0] group-hover:text-white flex items-center justify-center shadow-xs transition-all duration-300">
+                          <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform duration-300" />
+                        </span>
+                      </div>
+                    </motion.button>
+                  );
+                })}
+              </div>
+
+              {/* Animated Footer Caption */}
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.3 }}
+                transition={{ duration: 0.5, delay: 0.15 }}
+                className="relative z-10 text-center mt-8 sm:mt-10 space-y-1.5"
+              >
+                <div className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+                  {t(effectiveStack.footerTitle || 'Your entire app stack, connected')}
+                </div>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl mx-auto">
+                  {t(
+                    effectiveStack.footerSubtitle ||
+                      'Deploy to preview routes immediately and bind your own domain whenever you launch.'
+                  )}
+                </p>
+              </motion.div>
+            </motion.div>
+          </section>
+        );
+      })()}
 
       {/* 7. TRANSPARENT PRICING PREVIEW */}
       <section ref={pricingRef} className="py-14 px-4 sm:px-8 max-w-6xl mx-auto space-y-8">

@@ -24,6 +24,10 @@ import {
   loginAdminWithGoogleOAuth,
   loginAdminWithPassword,
 } from '../services/adminApi.ts';
+import {
+  getGoogleOAuthConfig,
+  type GoogleOAuthConfigResponse,
+} from '../services/platformApi.ts';
 
 interface AdminLoginPageProps {
   onAuthenticated: (token: string, user: AdminSessionInfo) => void;
@@ -50,6 +54,54 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
 
   const onAuthenticatedRef = useRef(onAuthenticated);
   onAuthenticatedRef.current = onAuthenticated;
+  const googlePopupRef = useRef<Window | null>(null);
+  const googleOAuthCfgRef = useRef<GoogleOAuthConfigResponse | null>(null);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (typeof window !== 'undefined') {
+        const isAllowed =
+          event.origin === window.location.origin ||
+          event.origin.endsWith('.selvixtech.online') ||
+          event.origin.endsWith('.run.app');
+        if (!isAllowed) return;
+      }
+      const data = event.data as
+        | {
+            type?: string;
+            token?: string;
+            user?: AdminSessionInfo;
+            error?: string;
+          }
+        | undefined;
+      if (!data?.type) return;
+
+      if (data.type === 'SELVIX_ADMIN_GOOGLE_AUTH_SUCCESS' && data.token && data.user) {
+        googlePopupRef.current = null;
+        setGoogleLoading(false);
+        setError(null);
+        onAuthenticatedRef.current(data.token, data.user);
+      } else if (data.type === 'SELVIX_ADMIN_GOOGLE_AUTH_ERROR') {
+        googlePopupRef.current = null;
+        setGoogleLoading(false);
+        setError(data.error || 'Google Admin sign-in failed.');
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  useEffect(() => {
+    if (!googleLoading) return;
+    const poll = window.setInterval(() => {
+      if (googlePopupRef.current && googlePopupRef.current.closed) {
+        googlePopupRef.current = null;
+        setGoogleLoading(false);
+      }
+    }, 700);
+    return () => window.clearInterval(poll);
+  }, [googleLoading]);
 
   useEffect(() => {
     getAdminAuthStatus()
@@ -64,8 +116,23 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
       })
       .finally(() => setLoadingStatus(false));
 
+    getGoogleOAuthConfig('admin')
+      .then((cfg) => {
+        googleOAuthCfgRef.current = cfg;
+        if (cfg.mode === 'gis_client') {
+          void preloadGoogleIdentityScript().catch(() => {});
+        }
+      })
+      .catch(() => {});
+
     if (shouldUseGoogleIdentityPopup()) {
       void preloadGoogleIdentityScript().catch(() => {});
+      return;
+    }
+
+    const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+    const hasCustomFirebase = Boolean(import.meta.env.VITE_FIREBASE_API_KEY?.trim());
+    if (!hasCustomFirebase && !host.endsWith('.run.app') && host !== 'localhost' && host !== '127.0.0.1') {
       return;
     }
 
@@ -137,14 +204,78 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
     if (googleLoading) return;
     setError(null);
     setGoogleLoading(true);
+
+    const cachedCfg = googleOAuthCfgRef.current;
+
+    if (cachedCfg?.mode === 'server_oauth') {
+      const popup = window.open(
+        '',
+        'selvix_admin_google_oauth',
+        'width=540,height=680,menubar=no,toolbar=no,status=no'
+      );
+      if (!popup) {
+        setGoogleLoading(false);
+        setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
+        return;
+      }
+      googlePopupRef.current = popup;
+      try {
+        const freshCfg = await getGoogleOAuthConfig('admin');
+        googleOAuthCfgRef.current = freshCfg;
+        if (freshCfg.mode === 'server_oauth' && freshCfg.url) {
+          popup.location.replace(freshCfg.url);
+          return;
+        }
+        popup.close();
+        googlePopupRef.current = null;
+      } catch (err) {
+        popup.close();
+        googlePopupRef.current = null;
+        setGoogleLoading(false);
+        setError(err instanceof Error ? err.message : 'Google Admin sign-in failed.');
+        return;
+      }
+    }
+
     try {
-      if (shouldUseGoogleIdentityPopup()) {
+      const resolvedCfg = cachedCfg ?? (await getGoogleOAuthConfig('admin').catch(() => null));
+      if (resolvedCfg) {
+        googleOAuthCfgRef.current = resolvedCfg;
+      }
+
+      if (resolvedCfg?.mode === 'server_oauth' && resolvedCfg.url) {
+        const popup = window.open(
+          resolvedCfg.url,
+          'selvix_admin_google_oauth',
+          'width=540,height=680,menubar=no,toolbar=no,status=no'
+        );
+        if (!popup) {
+          setGoogleLoading(false);
+          setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
+          return;
+        }
+        googlePopupRef.current = popup;
+        return;
+      }
+
+      if (resolvedCfg?.mode === 'gis_client' || shouldUseGoogleIdentityPopup()) {
         const accessToken = await requestGoogleOAuthAccessToken({
+          clientId: resolvedCfg?.clientId,
           scopes: ['openid', 'email', 'profile'],
           prompt: 'select_account',
         });
         const verified = await loginAdminWithGoogleOAuth(accessToken);
         onAuthenticated(verified.token, verified.user);
+        return;
+      }
+
+      const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+      const hasCustomFirebase = Boolean(import.meta.env.VITE_FIREBASE_API_KEY?.trim());
+      if (!hasCustomFirebase && !host.endsWith('.run.app') && host !== 'localhost' && host !== '127.0.0.1') {
+        setError(
+          `Google Admin SSO requires Google Client ID & Secret configured in Admin Vault (Callback: ${resolvedCfg?.redirectUri || `${window.location.origin}/api/auth/google/callback`}). Sign in with Admin Username & Password first to save them.`
+        );
+        setGoogleLoading(false);
         return;
       }
 
@@ -168,8 +299,11 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
       } else {
         setError(formatFirebaseAuthError(err, 'Google Admin verification'));
       }
-    } finally {
       setGoogleLoading(false);
+    } finally {
+      if (!googlePopupRef.current) {
+        setGoogleLoading(false);
+      }
     }
   };
 

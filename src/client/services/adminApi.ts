@@ -15,6 +15,7 @@ import type {
   GoogleWorkspaceServiceType,
   IntegrationConfigSummary,
   LandingMarqueeConfigDTO,
+  LandingStackConfigDTO,
   LegalDocumentDTO,
   LegalDocumentId,
   LegalDocumentsBundleDTO,
@@ -39,6 +40,7 @@ export async function fetchPublicCatalog(uid?: string): Promise<{
   customerStories?: CustomerStoryDTO[];
   solutionsPages?: SolutionPageDTO[];
   landingMarquee?: LandingMarqueeConfigDTO;
+  landingStack?: LandingStackConfigDTO;
 }> {
   const qs = uid ? `?uid=${encodeURIComponent(uid)}` : '';
   const res = await fetch(`/api/public/catalog${qs}`);
@@ -1075,5 +1077,42 @@ export async function restoreAdminLandingMarqueeApi(token: string): Promise<Land
   if (!res.ok) throw new Error(data.error || 'Failed to restore default scrolling marquee.');
   return data.marquee;
 }
+
+export async function fetchAdminLandingStack(token: string): Promise<LandingStackConfigDTO> {
+  const res = await fetch('/api/admin/stack', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load stack showcase cards.');
+  return data.stack;
+}
+
+export async function saveAdminLandingStackApi(
+  token: string,
+  payload: LandingStackConfigDTO
+): Promise<LandingStackConfigDTO> {
+  const res = await fetch('/api/admin/stack', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save stack showcase cards.');
+  return data.stack;
+}
+
+export async function restoreAdminLandingStackApi(token: string): Promise<LandingStackConfigDTO> {
+  const res = await fetch('/api/admin/stack/restore-defaults', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to restore default stack showcase cards.');
+  return data.stack;
+}
+
 
 

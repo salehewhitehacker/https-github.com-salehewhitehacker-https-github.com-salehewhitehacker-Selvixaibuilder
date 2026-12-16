@@ -60,11 +60,13 @@ export function getGoogleOAuthClientId(): string {
     const isAiStudioOrLocal =
       host.endsWith('.run.app') || host === 'localhost' || host === '127.0.0.1';
     if (isAiStudioOrLocal) {
-      return cfgClientId || envClientId;
+      return envClientId || cfgClientId;
     }
+    // Custom domains (e.g. builder.selvixtech.online) must NEVER send AI Studio's .run.app Client ID
+    return envClientId;
   }
 
-  return envClientId || cfgClientId;
+  return envClientId;
 }
 
 export function shouldUseGoogleIdentityPopup(): boolean {
@@ -317,10 +319,12 @@ function createAuthCodedError(code: string, message: string): Error & { code: st
 }
 
 export async function requestGoogleOAuthAccessToken(params: {
+  clientId?: string;
   scopes: string[];
   prompt?: 'select_account' | 'consent select_account' | 'consent';
 }): Promise<string> {
-  const clientId = getGoogleOAuthClientId();
+  const clientId =
+    normalizeGoogleOAuthClientId(params.clientId) || getGoogleOAuthClientId();
   if (!clientId) {
     throw createAuthCodedError(
       'auth/configuration-not-found',

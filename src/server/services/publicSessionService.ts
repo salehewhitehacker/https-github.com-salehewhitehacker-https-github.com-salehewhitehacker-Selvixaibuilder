@@ -31,6 +31,14 @@ export interface GitHubOAuthStatePayload {
   exp: number;
 }
 
+export interface GoogleOAuthStatePayload {
+  nonce: string;
+  origin: string;
+  redirectUri: string;
+  target: 'public' | 'admin';
+  exp: number;
+}
+
 function signPayload(encodedPayload: string): string {
   return crypto
     .createHmac('sha256', getPublicHmacKey())
@@ -105,6 +113,27 @@ export function issueGitHubStateToken(params: {
 
 export function verifyGitHubStateToken(state: string): GitHubOAuthStatePayload | null {
   return verifySignedToken<GitHubOAuthStatePayload>(state);
+}
+
+export function issueGoogleStateToken(params: {
+  origin: string;
+  redirectUri: string;
+  target?: 'public' | 'admin';
+}): string {
+  const payload: GoogleOAuthStatePayload = {
+    nonce: crypto.randomBytes(16).toString('hex'),
+    origin: params.origin,
+    redirectUri: params.redirectUri,
+    target: params.target === 'admin' ? 'admin' : 'public',
+    exp: Date.now() + 10 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = signPayload(encoded);
+  return `${encoded}.${sig}`;
+}
+
+export function verifyGoogleStateToken(state: string): GoogleOAuthStatePayload | null {
+  return verifySignedToken<GoogleOAuthStatePayload>(state);
 }
 
 export function parseCookieValue(req: Request, cookieName: string): string | null {

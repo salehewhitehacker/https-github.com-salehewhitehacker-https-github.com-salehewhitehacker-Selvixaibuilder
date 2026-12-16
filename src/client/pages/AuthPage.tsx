@@ -27,12 +27,14 @@ import { LanguageSelector } from '../components/LanguageSelector.tsx';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
 import {
   getGitHubOAuthUrl,
+  getGoogleOAuthConfig,
   loginWithEmailPassword,
   registerWithEmailPassword,
   requestPasswordResetOtp,
   verifyFirebaseUserSession,
   verifyGoogleOAuthUserSession,
   verifyPasswordResetOtp,
+  type GoogleOAuthConfigResponse,
   type VerifiedPublicUserDTO,
 } from '../services/platformApi.ts';
 import { setPublicSessionToken } from '../services/sessionTokenStore.ts';
@@ -126,6 +128,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const githubPopupRef = useRef<Window | null>(null);
+  const googlePopupRef = useRef<Window | null>(null);
+  const googleOAuthCfgRef = useRef<GoogleOAuthConfigResponse | null>(null);
   const onAuthenticatedRef = useRef(onAuthenticated);
   onAuthenticatedRef.current = onAuthenticated;
 
@@ -160,6 +164,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         setBusyProvider(null);
         githubPopupRef.current = null;
         setError(data.error || 'Imeshindwa kuingia kwa GitHub.');
+      } else if (data.type === 'SELVIX_GOOGLE_AUTH_SUCCESS' && data.user && data.token) {
+        setPublicSessionToken(data.token);
+        setBusyProvider(null);
+        setError(null);
+        googlePopupRef.current = null;
+        onAuthenticatedRef.current(data.user, 'google');
+      } else if (data.type === 'SELVIX_GOOGLE_AUTH_ERROR') {
+        setBusyProvider(null);
+        googlePopupRef.current = null;
+        setError(data.error || 'Imeshindwa kuingia kwa Google.');
       }
     };
 
@@ -168,23 +182,54 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   }, [studioDomain]);
 
   useEffect(() => {
-    if (busyProvider !== 'github') return;
+    if (busyProvider !== 'github' && busyProvider !== 'google') return;
     const poll = window.setInterval(() => {
-      if (githubPopupRef.current && githubPopupRef.current.closed) {
+      if (busyProvider === 'github' && githubPopupRef.current && githubPopupRef.current.closed) {
         githubPopupRef.current = null;
         setBusyProvider((cur) => (cur === 'github' ? null : cur));
+      }
+      if (busyProvider === 'google' && googlePopupRef.current && googlePopupRef.current.closed) {
+        googlePopupRef.current = null;
+        setBusyProvider((cur) => (cur === 'google' ? null : cur));
       }
     }, 700);
     return () => window.clearInterval(poll);
   }, [busyProvider]);
 
   useEffect(() => {
+    let cancelled = false;
+
+    getGoogleOAuthConfig('public')
+      .then((cfg) => {
+        if (cancelled) return;
+        googleOAuthCfgRef.current = cfg;
+        if (cfg.mode === 'gis_client') {
+          void preloadGoogleIdentityScript().catch(() => {});
+        }
+      })
+      .catch(() => {});
+
     if (shouldUseGoogleIdentityPopup()) {
       void preloadGoogleIdentityScript().catch(() => {});
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
 
-    let cancelled = false;
+    const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+    const hasCustomFirebase = Boolean(import.meta.env.VITE_FIREBASE_API_KEY?.trim());
+    const allowFirebaseRedirectCheck =
+      hasCustomFirebase ||
+      host.endsWith('.run.app') ||
+      host === 'localhost' ||
+      host === '127.0.0.1';
+
+    if (!allowFirebaseRedirectCheck) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
     getRedirectResult(auth)
       .then(async (cred) => {
         if (cancelled || !cred?.user) return;
@@ -214,20 +259,86 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     };
   }, []);
 
-  // Google Sign-In via Google Identity Services OAuth popup (or Firebase popup fallback)
+  // Google Sign-In bound to active domain (Server OAuth Code -> Dynamic GIS -> Firebase when configured)
   const handleGoogle = async () => {
     if (busyProvider) return;
     setError(null);
     setResetSent(null);
     setBusyProvider('google');
+
+    const cachedCfg = googleOAuthCfgRef.current;
+
+    // 1. If server OAuth is already known active, open popup synchronously so browsers never block it
+    if (cachedCfg?.mode === 'server_oauth') {
+      const popup = window.open(
+        '',
+        'selvix_google_oauth',
+        'width=540,height=680,menubar=no,toolbar=no,status=no'
+      );
+      if (!popup) {
+        setBusyProvider(null);
+        setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
+        return;
+      }
+      googlePopupRef.current = popup;
+      try {
+        const freshCfg = await getGoogleOAuthConfig('public');
+        googleOAuthCfgRef.current = freshCfg;
+        if (freshCfg.mode === 'server_oauth' && freshCfg.url) {
+          popup.location.replace(freshCfg.url);
+          return;
+        }
+        popup.close();
+        googlePopupRef.current = null;
+      } catch (err) {
+        popup.close();
+        googlePopupRef.current = null;
+        setBusyProvider(null);
+        setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+        return;
+      }
+    }
+
     try {
-      if (shouldUseGoogleIdentityPopup()) {
+      // 2. If GIS mode is ready or local env GIS is configured, run GIS access token flow directly on click
+      const resolvedCfg = cachedCfg ?? (await getGoogleOAuthConfig('public').catch(() => null));
+      if (resolvedCfg) {
+        googleOAuthCfgRef.current = resolvedCfg;
+      }
+
+      if (resolvedCfg?.mode === 'server_oauth' && resolvedCfg.url) {
+        const popup = window.open(
+          resolvedCfg.url,
+          'selvix_google_oauth',
+          'width=540,height=680,menubar=no,toolbar=no,status=no'
+        );
+        if (!popup) {
+          setBusyProvider(null);
+          setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
+          return;
+        }
+        googlePopupRef.current = popup;
+        return;
+      }
+
+      if (resolvedCfg?.mode === 'gis_client' || shouldUseGoogleIdentityPopup()) {
         const accessToken = await requestGoogleOAuthAccessToken({
+          clientId: resolvedCfg?.clientId,
           scopes: ['openid', 'email', 'profile'],
           prompt: 'select_account',
         });
         const verified = await verifyGoogleOAuthUserSession(accessToken);
         onAuthenticated(verified, 'google');
+        return;
+      }
+
+      const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+      const hasCustomFirebase = Boolean(import.meta.env.VITE_FIREBASE_API_KEY?.trim());
+      if (!hasCustomFirebase && !host.endsWith('.run.app') && host !== 'localhost' && host !== '127.0.0.1') {
+        setError(
+          `Google Sign-In haijaunganishwa bado kwa ${window.location.origin}. Fungua Admin Vault > Google OAuth uweke Client ID & Client Secret (Callback: ${resolvedCfg?.redirectUri || `${window.location.origin}/api/auth/google/callback`}).`
+        );
+        setBusyProvider(null);
         return;
       }
 
@@ -251,8 +362,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       } else {
         setError(mapFirebaseAuthError(err, 'Google sign-in'));
       }
-    } finally {
       setBusyProvider(null);
+    } finally {
+      if (!googlePopupRef.current) {
+        setBusyProvider(null);
+      }
     }
   };
 
@@ -262,20 +376,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setError(null);
     setResetSent(null);
     setBusyProvider('github');
+    const authWindow = window.open(
+      '',
+      'selvix_github_oauth',
+      'width=620,height=720,menubar=no,toolbar=no,status=no'
+    );
+    if (!authWindow) {
+      setBusyProvider(null);
+      setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
+      return;
+    }
+    githubPopupRef.current = authWindow;
     try {
       const { url } = await getGitHubOAuthUrl();
-      const authWindow = window.open(
-        url,
-        'selvix_github_oauth',
-        'width=620,height=720,menubar=no,toolbar=no,status=no'
-      );
-      if (!authWindow) {
-        setBusyProvider(null);
-        setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
-        return;
-      }
-      githubPopupRef.current = authWindow;
+      authWindow.location.replace(url);
     } catch (err) {
+      authWindow.close();
+      githubPopupRef.current = null;
       setBusyProvider(null);
       setError(err instanceof Error ? err.message : 'GitHub sign-in failed.');
     }

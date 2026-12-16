@@ -553,6 +553,28 @@ async function getRequiredFirebaseBearerHeader(): Promise<Record<string, string>
   return headers;
 }
 
+export interface GoogleOAuthConfigResponse {
+  mode: 'server_oauth' | 'gis_client' | 'unconfigured';
+  url?: string;
+  clientId?: string;
+  redirectUri: string;
+  origin: string;
+}
+
+export async function getGoogleOAuthConfig(
+  target: 'public' | 'admin' = 'public'
+): Promise<GoogleOAuthConfigResponse> {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const qs = new URLSearchParams({ target });
+  if (origin) qs.set('origin', origin);
+  const res = await fetch(`/api/auth/google/url?${qs.toString()}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.mode) {
+    throw new Error(data.error || 'Imeshindwa kuandaa muunganisho wa Google Sign-In.');
+  }
+  return data as GoogleOAuthConfigResponse;
+}
+
 export async function getGitHubOAuthUrl(): Promise<{ url: string; redirectUri: string }> {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const qs = origin ? `?origin=${encodeURIComponent(origin)}` : '';

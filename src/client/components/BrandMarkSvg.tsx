@@ -420,6 +420,128 @@ export const BrandMarkSvg: React.FC<BrandMarkSvgProps> = ({
         </svg>
       );
 
+    case 'gemini':
+    case 'gemini_ai':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true">
+          <path fill="#4285F4" d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.5a4.7 4.7 0 0 1-2 3.1v2.6h3.3c1.9-1.8 3-4.4 3-7.6Z" />
+          <path fill="#34A853" d="M12 22c2.8 0 5.1-.9 6.8-2.5l-3.3-2.6c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.8v2.7A10 10 0 0 0 12 22Z" />
+          <path fill="#FBBC05" d="M6.2 13.6a6 6 0 0 1 0-3.2V7.7H2.8a10 10 0 0 0 0 8.6l3.4-2.7Z" />
+          <path fill="#EA4335" d="M12 6.1c1.5 0 2.9.5 4 1.6l3-3A10 10 0 0 0 2.8 7.7l3.4 2.7C7 7.9 9.3 6.1 12 6.1Z" />
+        </svg>
+      );
+
+    case 'postgresql':
+    case 'postgres':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true">
+          <path
+            fill="#336791"
+            d="M16.9 4.6c-1.5-.8-3.2-.6-4.5.3-.3.2-.5.2-.8 0-1.3-.9-3-1.1-4.5-.3C4.8 5.9 4.2 8.9 5 11.7c.7 2.5 2.4 5.2 4.3 5.2.9 0 1.4-.5 1.8-1.2.2-.4.3-.4.5 0 .3.6.7 1 1.4 1v2.6c0 1.1.8 1.9 1.9 1.9 1.1 0 1.9-.8 1.9-1.9v-4.9c1.9-1.7 2.8-4.7 2.1-7.4-.4-1.2-1.1-2-2-2.4Z"
+          />
+          <circle cx="9.6" cy="9.4" r="1.05" fill="#FFFFFF" />
+          <circle cx="14.4" cy="9.4" r="1.05" fill="#FFFFFF" />
+          <path
+            d="M12 11.2v4.6c0 .8-.5 1.3-1.1 1.3M15.4 12.2c.2 1.8-.3 3.4-1.3 4.3"
+            stroke="#FFFFFF"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+            fill="none"
+          />
+        </svg>
+      );
+
+    case 'react':
+    case 'react_vite':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true">
+          <circle cx="12" cy="12" r="2.1" fill="#06B6D4" />
+          <g fill="none" stroke="#06B6D4" strokeWidth="1.45">
+            <ellipse cx="12" cy="12" rx="9.5" ry="3.8" />
+            <ellipse cx="12" cy="12" rx="9.5" ry="3.8" transform="rotate(60 12 12)" />
+            <ellipse cx="12" cy="12" rx="9.5" ry="3.8" transform="rotate(120 12 12)" />
+          </g>
+        </svg>
+      );
+
+    case 'mpesa':
+    case 'm_pesa':
+      return (
+        <svg viewBox="0 0 28 24" width={Math.round(size * 1.15)} height={size} className={className} aria-hidden="true">
+          <rect x="8.5" y="1.5" width="11" height="14" rx="2.2" fill="#EF4444" />
+          <rect x="10.2" y="3.5" width="7.6" height="8" rx="1" fill="#FFFFFF" />
+          <path d="M12 7.5h4.2M14.5 5.4l2.1 2.1-2.1 2.1" stroke="#16A34A" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          <rect x="1.5" y="14.5" width="25" height="8" rx="2.5" fill="#16A34A" />
+          <text
+            x="14"
+            y="20.1"
+            textAnchor="middle"
+            fontSize="6.2"
+            fontWeight="800"
+            fill="#FFFFFF"
+            fontFamily="sans-serif"
+          >
+            m-pesa
+          </text>
+        </svg>
+      );
+
+    case 'stripe_wordmark':
+      return (
+        <svg viewBox="0 0 64 24" width={Math.round(size * 2.2)} height={size} className={className} aria-hidden="true">
+          <text
+            x="2"
+            y="18.5"
+            fontSize="19"
+            fontWeight="800"
+            letterSpacing="-0.8"
+            fill="#635BFF"
+            fontFamily="system-ui, -apple-system, sans-serif"
+          >
+            stripe
+          </text>
+        </svg>
+      );
+
+    case 'selvix_host':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true">
+          <path
+            d="M6.8 18.2h10.8a4.2 4.2 0 0 0 .8-8.3A5.8 5.8 0 0 0 7 8.4a4.6 4.6 0 0 0-.2 9.8Z"
+            fill="#E0F2FE"
+            stroke="#0284C7"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+          <rect x="8" y="10.2" width="8" height="2.6" rx="0.9" fill="#0B57D0" />
+          <rect x="8" y="13.8" width="8" height="2.6" rx="0.9" fill="#0284C7" />
+          <circle cx="9.6" cy="11.5" r="0.6" fill="#FFFFFF" />
+          <circle cx="9.6" cy="15.1" r="0.6" fill="#FFFFFF" />
+        </svg>
+      );
+
+    case 'custom_ssl':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true">
+          <path
+            d="M12 2.4 4.4 5.6v5.7c0 4.9 3.2 9.3 7.6 10.6 4.4-1.3 7.6-5.7 7.6-10.6V5.6L12 2.4Z"
+            fill="#1D4ED8"
+          />
+          <path
+            d="M12 2.4 4.4 5.6v5.7c0 4.9 3.2 9.3 7.6 10.6V2.4Z"
+            fill="#2563EB"
+          />
+          <rect x="9.1" y="11" width="5.8" height="4.8" rx="1.2" fill="#FFFFFF" />
+          <path
+            d="M10.2 11V9.5a1.8 1.8 0 0 1 3.6 0V11"
+            stroke="#FFFFFF"
+            strokeWidth="1.5"
+            fill="none"
+          />
+          <circle cx="12" cy="13.4" r="0.7" fill="#1D4ED8" />
+        </svg>
+      );
+
     default: {
       const letter = (name || id || 'S').trim().charAt(0).toUpperCase();
       return (

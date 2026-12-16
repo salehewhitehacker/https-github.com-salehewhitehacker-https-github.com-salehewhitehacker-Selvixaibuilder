@@ -1,6 +1,7 @@
 import type { DomainConfigDTO } from '../types/models.ts';
 
-const FALLBACK_DEV_DOMAIN = 'selvixtech.online';
+const FALLBACK_DEV_DOMAIN = 'builder.selvixtech.online';
+const FALLBACK_PUBLISH_DOMAIN = 'selvixtech.online';
 
 export function normalizeDomainHost(raw?: string | null): string {
   if (!raw || typeof raw !== 'string') return '';
@@ -39,12 +40,16 @@ export function getEnvDomainDefaults(): DomainConfigDTO {
     normalizeDomainHost(typeof viteEnv.VITE_SELVIX_PUBLISH_DOMAIN === 'string' ? viteEnv.VITE_SELVIX_PUBLISH_DOMAIN : '');
 
   const studioDomain = isValidFqdn(envStudio) ? envStudio : FALLBACK_DEV_DOMAIN;
-  const publishDomain = isValidFqdn(envPublish) ? envPublish : studioDomain;
+  const publishDomain = isValidFqdn(envPublish)
+    ? envPublish
+    : studioDomain === FALLBACK_DEV_DOMAIN
+    ? FALLBACK_PUBLISH_DOMAIN
+    : studioDomain;
 
   const rawSupport =
     procEnv.SELVIX_SUPPORT_EMAIL?.trim() ||
     (typeof viteEnv.VITE_SELVIX_SUPPORT_EMAIL === 'string' ? viteEnv.VITE_SELVIX_SUPPORT_EMAIL.trim() : '');
-  const supportEmail = rawSupport && rawSupport.includes('@') ? rawSupport : `support@${studioDomain}`;
+  const supportEmail = rawSupport && rawSupport.includes('@') ? rawSupport : `support@${publishDomain}`;
 
   return {
     studioDomain,

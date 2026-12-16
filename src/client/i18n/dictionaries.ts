@@ -137,12 +137,20 @@ const SW_DICTIONARY: PhraseDict = {
   'Deploy to preview routes immediately and bind your own domain whenever you launch.':
     'Chapisha kwenye hakikisho mara moja na uunganishe kikoa chako utakapokuwa tayari kuzindua.',
   'Multi-Agent': 'Mawakala Wengi',
+  'Multi-Agent AI': 'AI ya Mawakala Wengi',
+  'Cloud Database': 'Hifadhidata ya Wingu',
   'Frontend': 'Kiolesura cha Mbele',
+  'Mobile Money': 'Malipo ya Simu',
   'Global Cards': 'Kadi za Kimataifa',
   'Version Control': 'Udhibiti wa Matoleo',
   'Email Delivery': 'Utumaji Barua pepe',
   'Native Deploy': 'Uchapishaji Asili',
+  'App Deployment': 'Uchapishaji wa Programu',
   'DNS & TLS': 'DNS na TLS',
+  'Ready to Use': 'Tayari Kutumika',
+  'Available': 'Inapatikana',
+  'Connected': 'Imeunganishwa',
+  'Coming Soon': 'Inakuja Karibuni',
 
   // Landing Pricing Cards & Bottom CTA & Footer & Modals
   'Flexible plans from TZS 2,000 to Enterprise': 'Vifurushi nafuu kuanzia TZS 2,000 hadi Biashara Kubwa',
@@ -529,7 +537,6 @@ const SW_DICTIONARY: PhraseDict = {
   'Add custom': 'Ongeza maalum',
   'Refresh integrations': 'Onyesha upya viunganishi',
   'All integrations': 'Viunganishi vyote',
-  'Connected': 'Imeunganishwa',
   'Google Workspace': 'Google Workspace',
   'Developer': 'Wasanidi',
   'Payments': 'Malipo',

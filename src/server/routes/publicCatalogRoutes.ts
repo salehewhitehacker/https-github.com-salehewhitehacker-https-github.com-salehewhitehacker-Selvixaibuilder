@@ -9,6 +9,7 @@ import {
 import { createGeminiClientWithKey } from '../services/ai/geminiClient.ts';
 import { getPublicLegalDocuments } from '../services/admin/legalDocumentsService.ts';
 import { getPublicLandingMarquee } from '../services/admin/landingMarqueeService.ts';
+import { getPublicLandingStack } from '../services/admin/landingStackService.ts';
 import { getPublicSolutionsPages } from '../services/admin/solutionsService.ts';
 import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
 
@@ -90,6 +91,17 @@ publicCatalogRouter.get('/marquee', async (_req, res) => {
   } catch (err) {
     console.error('[Public Marquee Error]', err);
     res.status(500).json({ error: 'Failed to load marquee companies.' });
+  }
+});
+
+publicCatalogRouter.get('/stack', async (_req, res) => {
+  try {
+    const stack = await getPublicLandingStack();
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.json({ stack });
+  } catch (err) {
+    console.error('[Public Stack Error]', err);
+    res.status(500).json({ error: 'Failed to load stack showcase.' });
   }
 });
 

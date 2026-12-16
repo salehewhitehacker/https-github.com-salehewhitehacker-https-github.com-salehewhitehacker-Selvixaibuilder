@@ -21,10 +21,17 @@ import {
 } from '../services/emailService.ts';
 import {
   issueGitHubStateToken,
+  issueGoogleStateToken,
   issuePublicSessionToken,
   resolveAuthenticatedPublicUser,
   verifyGitHubStateToken,
+  verifyGoogleStateToken,
 } from '../services/publicSessionService.ts';
+import {
+  isLikelyValidGitHubClientId,
+  normalizeGoogleClientIdValue,
+  parseStoredOAuthPair,
+} from '../services/admin/oauthConfigHelper.ts';
 import {
   AdminRequest,
   DEFAULT_OWNER_EMAIL,
@@ -297,12 +304,10 @@ async function isAllowedOriginUrl(rawOrigin: string, req?: Request): Promise<boo
   }
 }
 
-async function resolveGitHubCallbackUri(
-  req: Request
-): Promise<{ origin: string; redirectUri: string; supabaseRedirectUri: string }> {
+async function resolvePublicStudioOrigin(req: Request): Promise<string> {
   let resolvedOrigin = '';
 
-  // 1. Prefer explicit browser origin sent by client when valid & non-local (or local dev)
+  // 1. Prefer explicit browser origin sent by client when valid & non-local
   const queryOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
   if (queryOrigin && (await isAllowedOriginUrl(queryOrigin, req))) {
     const parsedQuery = new URL(queryOrigin);
@@ -322,7 +327,15 @@ async function resolveGitHubCallbackUri(
     }
   }
 
-  // 3. Next prefer configured public APP_URL (non-local)
+  // 3. Next prefer Admin-configured Studio Domain (takes precedence over stale .env APP_URL)
+  if (!resolvedOrigin) {
+    const domainCfg = await getEffectiveDomainConfig().catch(() => null);
+    if (domainCfg?.studioUrl && !isLocalHostName(domainCfg.studioDomain)) {
+      resolvedOrigin = domainCfg.studioUrl;
+    }
+  }
+
+  // 4. Next prefer configured public APP_URL (non-local)
   if (!resolvedOrigin) {
     const envAppUrl = process.env.APP_URL?.trim();
     if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
@@ -337,21 +350,24 @@ async function resolveGitHubCallbackUri(
     }
   }
 
-  // 4. Next prefer Admin-configured Studio Domain (never falling back to localhost if a domain is configured)
-  if (!resolvedOrigin) {
-    const domainCfg = await getEffectiveDomainConfig().catch(() => null);
-    if (domainCfg?.studioUrl && !isLocalHostName(domainCfg.studioDomain)) {
-      resolvedOrigin = domainCfg.studioUrl;
-    }
-  }
-
   // 5. Localhost fallback ONLY when truly running locally with no public domain
   if (!resolvedOrigin) {
     const reqOrigin = getRequestPublicOrigin(req);
     resolvedOrigin = reqOrigin || 'http://localhost:3000';
   }
 
-  // Optional explicit override (only when non-localhost and not Firebase handler)
+  return resolvedOrigin;
+}
+
+async function resolveOAuthCallbackUris(req: Request): Promise<{
+  origin: string;
+  githubRedirectUri: string;
+  supabaseRedirectUri: string;
+  googleRedirectUri: string;
+}> {
+  const resolvedOrigin = await resolvePublicStudioOrigin(req);
+
+  let githubRedirectUri = `${resolvedOrigin}/api/auth/github/callback`;
   const explicitCallback = process.env.GITHUB_REDIRECT_URI?.trim();
   if (explicitCallback && !explicitCallback.includes('/__/auth/handler')) {
     try {
@@ -360,11 +376,7 @@ async function resolveGitHubCallbackUri(
         !isLocalHostName(parsedExplicit.hostname) &&
         parsedExplicit.origin === resolvedOrigin
       ) {
-        return {
-          origin: resolvedOrigin,
-          redirectUri: explicitCallback,
-          supabaseRedirectUri: `${resolvedOrigin}/api/auth/github/supabase-callback`,
-        };
+        githubRedirectUri = explicitCallback;
       }
     } catch {
       // Ignore invalid override
@@ -373,17 +385,21 @@ async function resolveGitHubCallbackUri(
 
   return {
     origin: resolvedOrigin,
-    redirectUri: `${resolvedOrigin}/api/auth/github/callback`,
+    githubRedirectUri,
     supabaseRedirectUri: `${resolvedOrigin}/api/auth/github/supabase-callback`,
+    googleRedirectUri: `${resolvedOrigin}/api/auth/google/callback`,
   };
 }
 
-function isLikelyValidGitHubClientId(raw: string): boolean {
-  const cleaned = raw.trim();
-  if (!cleaned) return false;
-  // Reject domain names (e.g. "builder.selvixtech.online") or URLs mistakenly entered as Client ID
-  if (cleaned.includes('.') || cleaned.includes('/') || cleaned.includes(':')) return false;
-  return /^[A-Za-z0-9_-]{12,64}$/.test(cleaned);
+async function resolveGitHubCallbackUri(
+  req: Request
+): Promise<{ origin: string; redirectUri: string; supabaseRedirectUri: string }> {
+  const uris = await resolveOAuthCallbackUris(req);
+  return {
+    origin: uris.origin,
+    redirectUri: uris.githubRedirectUri,
+    supabaseRedirectUri: uris.supabaseRedirectUri,
+  };
 }
 
 function normalizeSupabaseProjectUrl(raw?: string | null): string {
@@ -441,32 +457,10 @@ async function resolveGitHubAuthConfig(): Promise<{
     };
   }).catch(() => ({ githubRaw: '', supabaseRaw: '' }));
 
-  let dbGithubClientId = '';
-  let dbGithubSecret = dbSecrets.githubRaw.trim();
-  if (dbGithubSecret.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(dbGithubSecret) as { clientId?: unknown; clientSecret?: unknown };
-      if (typeof parsed.clientId === 'string' && isLikelyValidGitHubClientId(parsed.clientId)) {
-        dbGithubClientId = parsed.clientId.trim();
-      }
-      if (typeof parsed.clientSecret === 'string') {
-        dbGithubSecret = parsed.clientSecret.trim();
-      }
-    } catch {
-      // Keep raw secret
-    }
-  } else if (dbGithubSecret.includes(':') && !dbGithubSecret.startsWith('http')) {
-    const idx = dbGithubSecret.indexOf(':');
-    const maybeId = dbGithubSecret.slice(0, idx).trim();
-    const maybeSec = dbGithubSecret.slice(idx + 1).trim();
-    if (isLikelyValidGitHubClientId(maybeId) && maybeSec) {
-      dbGithubClientId = maybeId;
-      dbGithubSecret = maybeSec;
-    }
-  }
+  const dbPair = parseStoredOAuthPair(dbSecrets.githubRaw, 'github');
 
-  const effectiveClientId = envClientId || dbGithubClientId;
-  const effectiveSecret = envSecret || dbGithubSecret;
+  const effectiveClientId = envClientId || dbPair.clientId;
+  const effectiveSecret = envSecret || dbPair.clientSecret;
 
   const supabaseUrl =
     normalizeSupabaseProjectUrl(process.env.SUPABASE_URL) ||
@@ -660,30 +654,7 @@ publicAuthRouter.get(['/oauth-sdk.js', '/gsi-client.js'], async (_req, res) => {
   }
 });
 
-function normalizeGoogleOAuthClientId(raw?: string | null): string {
-  if (!raw || typeof raw !== 'string') return '';
-  const cleaned = raw
-    .trim()
-    .replace(/^['"]+|['"]+$/g, '')
-    .replace(/^https?:\/\//i, '')
-    .replace(/\/.*$/, '')
-    .trim();
-  if (!cleaned || /\s/.test(cleaned) || cleaned.includes('/')) {
-    return '';
-  }
-  return cleaned;
-}
-
-function resolveAllowedGoogleOAuthClientIds(): string[] {
-  const ids = new Set<string>();
-  const addId = (raw?: unknown) => {
-    const normalized = typeof raw === 'string' ? normalizeGoogleOAuthClientId(raw) : '';
-    if (normalized) ids.add(normalized);
-  };
-
-  addId(process.env.GOOGLE_OAUTH_CLIENT_ID);
-  addId(process.env.VITE_GOOGLE_OAUTH_CLIENT_ID);
-
+function readAiStudioGoogleClientId(): string {
   const candidatePaths = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
     typeof __dirname !== 'undefined'
@@ -697,12 +668,101 @@ function resolveAllowedGoogleOAuthClientIds(): string[] {
         const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
           oAuthClientId?: unknown;
         };
-        addId(parsed.oAuthClientId);
+        const normalized =
+          typeof parsed.oAuthClientId === 'string'
+            ? normalizeGoogleClientIdValue(parsed.oAuthClientId)
+            : '';
+        if (normalized) return normalized;
       }
     } catch {
-      // Ignore unreadable config and continue lookup
+      // Ignore unreadable config
     }
   }
+  return '';
+}
+
+function isPreviewOrLocalOrigin(origin?: string): boolean {
+  if (!origin) return false;
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return host.endsWith('.run.app') || isLocalHostName(host);
+  } catch {
+    return false;
+  }
+}
+
+async function resolveGoogleAuthConfig(origin?: string): Promise<{
+  clientId: string;
+  clientSecret: string;
+  source: 'database' | 'env' | 'aistudio_preview' | 'none';
+}> {
+  const envClientId = normalizeGoogleClientIdValue(
+    process.env.GOOGLE_OAUTH_CLIENT_ID || process.env.VITE_GOOGLE_OAUTH_CLIENT_ID
+  );
+  const envSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() || '';
+
+  const dbRaw = await withRlsContext('system', 'system_auth', async (tx) => {
+    const rows = await tx
+      .select()
+      .from(platformIntegrations)
+      .where(eq(platformIntegrations.id, 'default'));
+    const row = rows[0];
+    return row?.netlifyTokenEncrypted ? decryptSecret(row.netlifyTokenEncrypted) ?? '' : '';
+  }).catch(() => '');
+
+  const dbPair = parseStoredOAuthPair(dbRaw, 'google');
+  const clientId = dbPair.clientId || envClientId;
+  const clientSecret = dbPair.clientSecret || envSecret;
+
+  if (clientId) {
+    return {
+      clientId,
+      clientSecret,
+      source: dbPair.clientId ? 'database' : 'env',
+    };
+  }
+
+  // Only fall back to AI Studio's preview OAuth Client ID on .run.app or localhost — NEVER on builder.selvixtech.online
+  if (isPreviewOrLocalOrigin(origin)) {
+    const previewClientId = readAiStudioGoogleClientId();
+    if (previewClientId) {
+      return {
+        clientId: previewClientId,
+        clientSecret: '',
+        source: 'aistudio_preview',
+      };
+    }
+  }
+
+  return {
+    clientId: '',
+    clientSecret: '',
+    source: 'none',
+  };
+}
+
+async function resolveAllowedGoogleOAuthClientIds(): Promise<string[]> {
+  const ids = new Set<string>();
+  const addId = (raw?: unknown) => {
+    const normalized = typeof raw === 'string' ? normalizeGoogleClientIdValue(raw) : '';
+    if (normalized) ids.add(normalized);
+  };
+
+  addId(process.env.GOOGLE_OAUTH_CLIENT_ID);
+  addId(process.env.VITE_GOOGLE_OAUTH_CLIENT_ID);
+  addId(readAiStudioGoogleClientId());
+
+  const dbRaw = await withRlsContext('system', 'system_auth', async (tx) => {
+    const rows = await tx
+      .select()
+      .from(platformIntegrations)
+      .where(eq(platformIntegrations.id, 'default'));
+    const row = rows[0];
+    return row?.netlifyTokenEncrypted ? decryptSecret(row.netlifyTokenEncrypted) ?? '' : '';
+  }).catch(() => '');
+  const dbPair = parseStoredOAuthPair(dbRaw, 'google');
+  addId(dbPair.clientId);
+
   return Array.from(ids);
 }
 
@@ -735,10 +795,10 @@ async function verifyGoogleOAuthAccessToken(
     expires_in?: string | number;
   };
 
-  const allowedClientIds = resolveAllowedGoogleOAuthClientIds();
+  const allowedClientIds = await resolveAllowedGoogleOAuthClientIds();
   if (allowedClientIds.length > 0) {
-    const tokenAud = normalizeGoogleOAuthClientId(tokenInfo.aud);
-    const tokenAzp = normalizeGoogleOAuthClientId(tokenInfo.azp);
+    const tokenAud = normalizeGoogleClientIdValue(tokenInfo.aud);
+    const tokenAzp = normalizeGoogleClientIdValue(tokenInfo.azp);
     if (!allowedClientIds.includes(tokenAud) && !allowedClientIds.includes(tokenAzp)) {
       throw new Error('Google authentication token was not issued for this application.');
     }
@@ -804,6 +864,411 @@ async function verifyGoogleOAuthAccessToken(
   };
 }
 
+async function syncAndIssuePublicGoogleSession(params: {
+  req: Request;
+  res: Response;
+  verified: VerifiedGoogleTokenResult;
+  requestedName?: string;
+}): Promise<{
+  suspended: boolean;
+  token?: string;
+  user?: ReturnType<typeof formatPublicUserDto>;
+}> {
+  const { req, res, verified, requestedName } = params;
+  const fullName = (requestedName && requestedName.trim()) || verified.fullName;
+
+  const synced = await syncUserWithDefaultRole({
+    uid: verified.uid,
+    email: verified.email,
+    fullName,
+    workspaceName: `${fullName.split(' ')[0]} Studio`,
+    allowOwnerBootstrap: false,
+  });
+
+  const { userRecord, authRow, isFirstSignup } = await withRlsContext(
+    synced.uid,
+    'system_auth',
+    async (tx) => {
+      const [uRows, authRows] = await Promise.all([
+        tx.select().from(users).where(eq(users.uid, synced.uid)),
+        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, verified.email)),
+      ]);
+
+      const existingAuth = authRows[0] ?? null;
+      const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
+      providers.add('google');
+
+      let savedAuthRow: typeof userAuthAccounts.$inferSelect | null = existingAuth;
+      if (existingAuth) {
+        const updatedAuth = await tx
+          .update(userAuthAccounts)
+          .set({
+            uid: synced.uid,
+            authProvidersJson: Array.from(providers),
+            avatarUrl: existingAuth.avatarUrl || verified.picture,
+            emailVerified: true,
+            updatedAt: new Date(),
+          })
+          .where(eq(userAuthAccounts.id, existingAuth.id))
+          .returning();
+        savedAuthRow = updatedAuth[0] ?? existingAuth;
+      } else {
+        const insertedAuth = await tx
+          .insert(userAuthAccounts)
+          .values({
+            uid: synced.uid,
+            email: verified.email,
+            authProvidersJson: Array.from(providers),
+            avatarUrl: verified.picture,
+            emailVerified: true,
+          })
+          .returning();
+        savedAuthRow = insertedAuth[0] ?? null;
+      }
+
+      return {
+        userRecord: uRows[0] ?? null,
+        authRow: savedAuthRow,
+        isFirstSignup: !existingAuth?.welcomeEmailSentAt,
+      };
+    }
+  );
+
+  if (userRecord?.status === 'suspended') {
+    return { suspended: true };
+  }
+
+  if (isFirstSignup) {
+    sendWelcomeEmail({
+      toEmail: verified.email,
+      fullName: userRecord?.fullName ?? fullName,
+      loginProvider: 'google',
+    })
+      .then(async (mailRes) => {
+        if (mailRes.sent) {
+          await withRlsContext(synced.uid, 'system_auth', async (tx) => {
+            await tx
+              .update(userAuthAccounts)
+              .set({ welcomeEmailSentAt: new Date() })
+              .where(eq(userAuthAccounts.email, verified.email));
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+
+  const sessionToken = issuePublicSessionToken({
+    uid: synced.uid,
+    email: verified.email,
+    role: synced.role,
+    provider: 'google',
+  });
+  setPublicSessionCookie(req, res, sessionToken);
+
+  return {
+    suspended: false,
+    token: sessionToken,
+    user: formatPublicUserDto(
+      userRecord,
+      {
+        uid: synced.uid,
+        email: verified.email,
+        fullName: userRecord?.fullName ?? fullName,
+        role: synced.role,
+      },
+      authRow
+    ),
+  };
+}
+
+/**
+ * GET /api/auth/google/url
+ * Returns Google OAuth Authorization Code URL bound to the active domain (e.g. https://builder.selvixtech.online)
+ * when Client ID + Secret are configured, or falls back cleanly to dynamic GIS Client ID.
+ */
+publicAuthRouter.get('/google/url', async (req, res) => {
+  try {
+    const { origin, googleRedirectUri } = await resolveOAuthCallbackUris(req);
+    const target: 'public' | 'admin' = req.query.target === 'admin' ? 'admin' : 'public';
+    const googleCfg = await resolveGoogleAuthConfig(origin);
+
+    if (googleCfg.clientId && googleCfg.clientSecret) {
+      const state = issueGoogleStateToken({
+        origin,
+        redirectUri: googleRedirectUri,
+        target,
+      });
+      const params = new URLSearchParams({
+        client_id: googleCfg.clientId,
+        redirect_uri: googleRedirectUri,
+        response_type: 'code',
+        scope: 'openid email profile',
+        access_type: 'offline',
+        prompt: 'select_account',
+        state,
+      });
+      res.json({
+        mode: 'server_oauth',
+        url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+        clientId: googleCfg.clientId,
+        redirectUri: googleRedirectUri,
+        origin,
+      });
+      return;
+    }
+
+    if (googleCfg.clientId) {
+      res.json({
+        mode: 'gis_client',
+        clientId: googleCfg.clientId,
+        redirectUri: googleRedirectUri,
+        origin,
+      });
+      return;
+    }
+
+    res.json({
+      mode: 'unconfigured',
+      redirectUri: googleRedirectUri,
+      origin,
+    });
+  } catch (err) {
+    console.error('[Google OAuth URL Error]', err);
+    res.status(500).json({ error: 'Failed to prepare Google sign-in URL.' });
+  }
+});
+
+/**
+ * GET /api/auth/google/callback (and trailing slash)
+ * Exchanges Google OAuth 2.0 authorization code bound to https://builder.selvixtech.online/api/auth/google/callback,
+ * verifies tokeninfo/userinfo, creates/syncs PostgreSQL public OR admin session, and notifies window.opener.
+ */
+async function handleGoogleOAuthCallback(req: Request, res: Response): Promise<void> {
+  const oauthError = typeof req.query.error === 'string' ? req.query.error : '';
+  const oauthErrorDesc =
+    typeof req.query.error_description === 'string' ? req.query.error_description : '';
+  const stateParam = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+  const parsedState = stateParam ? verifyGoogleStateToken(stateParam) : null;
+  const target: 'public' | 'admin' = parsedState?.target === 'admin' ? 'admin' : 'public';
+  const errEventType =
+    target === 'admin' ? 'SELVIX_ADMIN_GOOGLE_AUTH_ERROR' : 'SELVIX_GOOGLE_AUTH_ERROR';
+
+  if (oauthError) {
+    res.send(
+      renderOAuthPopupHtml(
+        {
+          type: errEventType,
+          error: oauthErrorDesc || `Google authorization cancelled (${oauthError}).`,
+        },
+        'Google Sign-In Cancelled',
+        parsedState?.origin
+      )
+    );
+    return;
+  }
+
+  const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+  if (!code || !parsedState) {
+    res.status(400).send(
+      renderOAuthPopupHtml(
+        {
+          type: errEventType,
+          error: 'Invalid or expired Google OAuth state. Please try signing in again.',
+        },
+        'Google Sign-In Failed',
+        parsedState?.origin
+      )
+    );
+    return;
+  }
+
+  try {
+    const googleCfg = await resolveGoogleAuthConfig(parsedState.origin);
+    if (!googleCfg.clientId || !googleCfg.clientSecret) {
+      res.status(500).send(
+        renderOAuthPopupHtml(
+          {
+            type: errEventType,
+            error: 'Google OAuth Client ID and Client Secret are not configured on the server.',
+          },
+          'Google Sign-In Failed',
+          parsedState.origin
+        )
+      );
+      return;
+    }
+
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        code,
+        client_id: googleCfg.clientId,
+        client_secret: googleCfg.clientSecret,
+        redirect_uri: parsedState.redirectUri,
+        grant_type: 'authorization_code',
+      }).toString(),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+      access_token?: string;
+      error?: string;
+      error_description?: string;
+    };
+
+    if (!tokenRes.ok || !tokenJson.access_token) {
+      res.status(400).send(
+        renderOAuthPopupHtml(
+          {
+            type: errEventType,
+            error:
+              tokenJson.error_description ||
+              tokenJson.error ||
+              'Failed to exchange Google authorization code.',
+          },
+          'Google Sign-In Failed',
+          parsedState.origin
+        )
+      );
+      return;
+    }
+
+    const verified = await verifyGoogleOAuthAccessToken(tokenJson.access_token);
+
+    if (target === 'admin') {
+      const ipAddress = extractClientIp(req);
+      const synced = await syncUserWithDefaultRole({
+        uid: verified.uid,
+        email: verified.email,
+        fullName: verified.fullName,
+        allowOwnerBootstrap: true,
+      });
+
+      if (synced.bootstrappedOwner) {
+        await recordAuditLog(
+          { uid: synced.uid, email: verified.email, role: synced.role },
+          'OWNER_BOOTSTRAP',
+          'auth',
+          synced.uid,
+          { method: 'google_oauth', email: verified.email },
+          ipAddress
+        );
+      }
+
+      if (synced.role === 'user') {
+        await recordAuditLog(
+          { uid: synced.uid, email: verified.email, role: 'user' },
+          'ADMIN_LOGIN_DENIED',
+          'auth',
+          synced.uid,
+          { reason: 'Standard user attempted admin Google login' },
+          ipAddress
+        );
+        res.status(403).send(
+          renderOAuthPopupHtml(
+            {
+              type: 'SELVIX_ADMIN_GOOGLE_AUTH_ERROR',
+              error:
+                'Access Denied: Your account does not have an Admin, Support, or Super Admin role.',
+            },
+            'Admin Access Denied',
+            parsedState.origin
+          )
+        );
+        return;
+      }
+
+      const token = await issueAdminSession({
+        uid: synced.uid,
+        role: synced.role,
+        authMethod: 'firebase_oauth',
+        ipAddress,
+      });
+
+      await recordAuditLog(
+        { uid: synced.uid, email: verified.email, role: synced.role },
+        'ADMIN_LOGIN_SUCCESS',
+        'auth',
+        synced.uid,
+        { authMethod: 'google_oauth_code' },
+        ipAddress
+      );
+
+      res.send(
+        renderOAuthPopupHtml(
+          {
+            type: 'SELVIX_ADMIN_GOOGLE_AUTH_SUCCESS',
+            token,
+            user: {
+              uid: synced.uid,
+              email: verified.email,
+              fullName: verified.fullName,
+              role: synced.role,
+              authMethod: 'firebase_oauth',
+              twoFactorEnabled: false,
+            },
+          },
+          'Admin Sign-In Successful',
+          parsedState.origin
+        )
+      );
+      return;
+    }
+
+    const sessionResult = await syncAndIssuePublicGoogleSession({
+      req,
+      res,
+      verified,
+    });
+
+    if (sessionResult.suspended) {
+      res.status(403).send(
+        renderOAuthPopupHtml(
+          {
+            type: 'SELVIX_GOOGLE_AUTH_ERROR',
+            error: 'Akaunti yako imesitishwa kwa muda. Wasiliana na msaada wa Selvix.',
+          },
+          'Account Suspended',
+          parsedState.origin
+        )
+      );
+      return;
+    }
+
+    res.send(
+      renderOAuthPopupHtml(
+        {
+          type: 'SELVIX_GOOGLE_AUTH_SUCCESS',
+          token: sessionResult.token,
+          user: sessionResult.user,
+        },
+        'Google Sign-In Successful',
+        parsedState.origin
+      )
+    );
+  } catch (err) {
+    console.error('[Google OAuth Callback Error]', err);
+    res.status(500).send(
+      renderOAuthPopupHtml(
+        {
+          type: errEventType,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Imeshindwa kukamilisha kuingia kupitia Google. Tafadhali jaribu tena.',
+        },
+        'Google Sign-In Error',
+        parsedState.origin
+      )
+    );
+  }
+}
+
+publicAuthRouter.get(['/google/callback', '/google/callback/'], handleGoogleOAuthCallback);
+
 /**
  * POST /api/auth/google-verify
  * Verifies a Google OAuth 2.0 access token directly against Google tokeninfo/userinfo,
@@ -840,113 +1305,26 @@ publicAuthRouter.post('/google-verify', async (req, res) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const requestedName =
-      typeof body.fullName === 'string' && body.fullName.trim() ? body.fullName.trim() : '';
-    const fullName = requestedName || verified.fullName;
+      typeof body.fullName === 'string' && body.fullName.trim() ? body.fullName.trim() : undefined;
 
-    const synced = await syncUserWithDefaultRole({
-      uid: verified.uid,
-      email: verified.email,
-      fullName,
-      workspaceName: `${fullName.split(' ')[0]} Studio`,
-      allowOwnerBootstrap: false,
+    const sessionResult = await syncAndIssuePublicGoogleSession({
+      req,
+      res,
+      verified,
+      requestedName,
     });
 
-    const { userRecord, authRow, isFirstSignup } = await withRlsContext(
-      synced.uid,
-      'system_auth',
-      async (tx) => {
-        const [uRows, authRows] = await Promise.all([
-          tx.select().from(users).where(eq(users.uid, synced.uid)),
-          tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, verified.email)),
-        ]);
-
-        const existingAuth = authRows[0] ?? null;
-        const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
-        providers.add('google');
-
-        let savedAuthRow: typeof userAuthAccounts.$inferSelect | null = existingAuth;
-        if (existingAuth) {
-          const updatedAuth = await tx
-            .update(userAuthAccounts)
-            .set({
-              uid: synced.uid,
-              authProvidersJson: Array.from(providers),
-              avatarUrl: existingAuth.avatarUrl || verified.picture,
-              emailVerified: true,
-              updatedAt: new Date(),
-            })
-            .where(eq(userAuthAccounts.id, existingAuth.id))
-            .returning();
-          savedAuthRow = updatedAuth[0] ?? existingAuth;
-        } else {
-          const insertedAuth = await tx
-            .insert(userAuthAccounts)
-            .values({
-              uid: synced.uid,
-              email: verified.email,
-              authProvidersJson: Array.from(providers),
-              avatarUrl: verified.picture,
-              emailVerified: true,
-            })
-            .returning();
-          savedAuthRow = insertedAuth[0] ?? null;
-        }
-
-        return {
-          userRecord: uRows[0] ?? null,
-          authRow: savedAuthRow,
-          isFirstSignup: !existingAuth?.welcomeEmailSentAt,
-        };
-      }
-    );
-
-    if (userRecord?.status === 'suspended') {
+    if (sessionResult.suspended) {
       res.status(403).json({
         error: 'Akaunti yako imesitishwa kwa muda. Wasiliana na msaada wa Selvix.',
       });
       return;
     }
 
-    if (isFirstSignup) {
-      sendWelcomeEmail({
-        toEmail: verified.email,
-        fullName: userRecord?.fullName ?? fullName,
-        loginProvider: 'google',
-      })
-        .then(async (mailRes) => {
-          if (mailRes.sent) {
-            await withRlsContext(synced.uid, 'system_auth', async (tx) => {
-              await tx
-                .update(userAuthAccounts)
-                .set({ welcomeEmailSentAt: new Date() })
-                .where(eq(userAuthAccounts.email, verified.email));
-            }).catch(() => {});
-          }
-        })
-        .catch(() => {});
-    }
-
-    const sessionToken = issuePublicSessionToken({
-      uid: synced.uid,
-      email: verified.email,
-      role: synced.role,
-      provider: 'google',
-    });
-    setPublicSessionCookie(req, res, sessionToken);
-
     res.json({
       ok: true,
-      token: sessionToken,
-      user: formatPublicUserDto(
-        userRecord,
-        {
-          uid: synced.uid,
-          email: verified.email,
-          fullName: userRecord?.fullName ?? fullName,
-          role: synced.role,
-        },
-        authRow
-      ),
+      token: sessionResult.token,
+      user: sessionResult.user,
     });
   } catch (err) {
     console.error('[Google Public Verify DB Sync Error]', err);

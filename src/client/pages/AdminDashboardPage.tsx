@@ -71,6 +71,10 @@ import type {
   IntegrationConfigSummary,
   LandingMarqueeBrandDTO,
   LandingMarqueeConfigDTO,
+  LandingStackAccentTheme,
+  LandingStackBadgeTone,
+  LandingStackConfigDTO,
+  LandingStackItemDTO,
   LegalDocumentDTO,
   LegalDocumentId,
   LegalDocumentsBundleDTO,
@@ -92,6 +96,7 @@ import type {
 } from '../../shared/types/models.ts';
 import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
 import { DEFAULT_LANDING_MARQUEE } from '../../shared/config/landingMarqueeDefaults.ts';
+import { DEFAULT_LANDING_STACK } from '../../shared/config/landingStackDefaults.ts';
 import {
   DEFAULT_LEGAL_DOCUMENTS,
   interpolateLegalDocument,
@@ -126,6 +131,7 @@ import {
   fetchAdminDomains,
   fetchAdminIntegrations,
   fetchAdminLandingMarquee,
+  fetchAdminLandingStack,
   fetchAdminLegalDocuments,
   fetchAdminMe,
   fetchAdminOverview,
@@ -142,11 +148,13 @@ import {
   resetAdminLegalDocument,
   restoreAdminCustomerStoriesApi,
   restoreAdminLandingMarqueeApi,
+  restoreAdminLandingStackApi,
   restoreAdminSolutionsApi,
   restoreAdminWorkspaceIntegrationsApi,
   restoreDefaultAdminTemplates,
   saveAdminCustomerStoryApi,
   saveAdminLandingMarqueeApi,
+  saveAdminLandingStackApi,
   saveAdminSolutionPageApi,
   saveAdminWorkspaceIntegrationApi,
   setupTwoFactor,
@@ -183,6 +191,7 @@ type AdminTab =
   | 'templates'
   | 'stories'
   | 'marquee'
+  | 'stack'
   | 'solutions'
   | 'plans'
   | 'api-vault'
@@ -512,7 +521,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     cloudflareToken: string;
     cloudflareZoneId: string;
     hostingBaseDomain: string;
+    githubClientId: string;
     githubOauthSecret: string;
+    googleClientId: string;
+    googleClientSecret: string;
     supabaseOauthSecret: string;
     cpanelHost: string;
     cpanelUsername: string;
@@ -549,7 +561,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     cloudflareToken: '',
     cloudflareZoneId: '',
     hostingBaseDomain: defaultDomains.publishDomain,
+    githubClientId: '',
     githubOauthSecret: '',
+    googleClientId: '',
+    googleClientSecret: '',
     supabaseOauthSecret: '',
     cpanelHost: '',
     cpanelUsername: '',
@@ -713,6 +728,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [savingMarquee, setSavingMarquee] = useState(false);
   const [restoringMarquee, setRestoringMarquee] = useState(false);
 
+  // Landing Stack Showcase ("For building and beyond") CMS state
+  const [stackForm, setStackForm] = useState<LandingStackConfigDTO>(() => ({
+    heading: DEFAULT_LANDING_STACK.heading,
+    subheading: DEFAULT_LANDING_STACK.subheading,
+    footerTitle: DEFAULT_LANDING_STACK.footerTitle,
+    footerSubtitle: DEFAULT_LANDING_STACK.footerSubtitle,
+    items: DEFAULT_LANDING_STACK.items.map((item) => ({ ...item })),
+  }));
+  const [savingStack, setSavingStack] = useState(false);
+  const [restoringStack, setRestoringStack] = useState(false);
+
   const notify = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
     if (type === 'ok') {
@@ -747,6 +773,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         wsIntegrationsData,
         solutionsData,
         marqueeData,
+        stackData,
       ] = await Promise.all([
         fetchAdminOverview(token),
         fetchAdminUsers(token),
@@ -766,6 +793,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         fetchAdminWorkspaceIntegrations(token).catch(() => [] as WorkspaceIntegrationCatalogItemDTO[]),
         fetchAdminSolutions(token).catch(() => [] as SolutionPageDTO[]),
         fetchAdminLandingMarquee(token).catch(() => DEFAULT_LANDING_MARQUEE),
+        fetchAdminLandingStack(token).catch(() => DEFAULT_LANDING_STACK),
       ]);
 
       setOverview(ov);
@@ -834,6 +862,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             domCfg?.config.publishDomain || intCfg.hostingBaseDomain || defaultDomains.publishDomain,
           cpanelHost: intCfg.cpanelHost || '',
           cpanelUsername: intCfg.cpanelUsername || '',
+          githubClientId: intCfg.githubClientId || '',
+          googleClientId: intCfg.googleClientId || '',
           supportEmail:
             domCfg?.config.supportEmail || intCfg.supportEmail || defaultDomains.supportEmail,
           primaryDomain:
@@ -883,6 +913,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           })),
           updatedBy: marqueeData.updatedBy ?? null,
           updatedAt: marqueeData.updatedAt ?? null,
+        });
+      }
+      if (stackData && Array.isArray(stackData.items)) {
+        setStackForm({
+          heading: stackData.heading || DEFAULT_LANDING_STACK.heading,
+          subheading: stackData.subheading || DEFAULT_LANDING_STACK.subheading,
+          footerTitle: stackData.footerTitle || DEFAULT_LANDING_STACK.footerTitle,
+          footerSubtitle: stackData.footerSubtitle || DEFAULT_LANDING_STACK.footerSubtitle,
+          items: stackData.items.map((item, i) => ({
+            ...item,
+            sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : i,
+          })),
+          updatedBy: stackData.updatedBy ?? null,
+          updatedAt: stackData.updatedAt ?? null,
         });
       }
     } catch (err) {
@@ -1300,7 +1344,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     if (intForm.paypalKey.trim()) payload.paypalKey = intForm.paypalKey.trim();
     if (intForm.vpsAgentSecret.trim()) payload.vpsAgentSecret = intForm.vpsAgentSecret.trim();
     if (intForm.cloudflareToken.trim()) payload.cloudflareToken = intForm.cloudflareToken.trim();
-    if (intForm.githubOauthSecret.trim()) payload.githubOauth = intForm.githubOauthSecret.trim();
+    if (intForm.githubClientId.trim()) payload.githubClientId = intForm.githubClientId.trim();
+    if (intForm.githubOauthSecret.trim()) {
+      if (intForm.githubOauthSecret.includes(':')) {
+        payload.githubOauth = intForm.githubOauthSecret.trim();
+      } else {
+        payload.githubClientSecret = intForm.githubOauthSecret.trim();
+      }
+    }
+    if (intForm.googleClientId.trim()) payload.googleClientId = intForm.googleClientId.trim();
+    if (intForm.googleClientSecret.trim()) {
+      payload.googleClientSecret = intForm.googleClientSecret.trim();
+    }
     if (intForm.supabaseOauthSecret.trim()) payload.supabaseOauth = intForm.supabaseOauthSecret.trim();
     if (intForm.cpanelToken.trim()) payload.cpanelToken = intForm.cpanelToken.trim();
     if (intForm.resendKey.trim()) payload.resendKey = intForm.resendKey.trim();
@@ -1325,6 +1380,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       vpsAgentSecret: '',
       cloudflareToken: '',
       githubOauthSecret: '',
+      googleClientSecret: '',
       supabaseOauthSecret: '',
       cpanelToken: '',
       resendKey: '',
@@ -2105,6 +2161,138 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const handleStackLogoUpload = async (index: number, file: File) => {
+    try {
+      const dataUrl = await compressBrandLogoImage(file);
+      setStackForm((prev) => ({
+        ...prev,
+        items: prev.items.map((item, i) => (i === index ? { ...item, logoUrl: dataUrl } : item)),
+      }));
+      notify('ok', 'Logo uploaded cleanly. Click "Save & Publish Stack Cards" to go live.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Logo upload failed.');
+    }
+  };
+
+  const handleAddStackCard = () => {
+    const idx = stackForm.items.length;
+    const accents: LandingStackAccentTheme[] = [
+      'sky',
+      'violet',
+      'indigo',
+      'mint',
+      'lavender',
+      'azure',
+      'rose',
+      'cyan',
+      'cobalt',
+    ];
+    const newId = `stack-${Date.now().toString(36)}`;
+    setStackForm((prev) => ({
+      ...prev,
+      items: [
+        ...prev.items,
+        {
+          id: newId,
+          name: 'New Integration',
+          subtitle: 'Platform Module',
+          badgeText: 'Ready to Use',
+          badgeTone: 'ready',
+          iconKey: 'gemini',
+          logoUrl: '',
+          accentTheme: accents[idx % accents.length],
+          targetAction: 'capabilities',
+          isActive: true,
+          sortOrder: idx,
+        },
+      ],
+    }));
+  };
+
+  const handleMoveStackCard = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= stackForm.items.length) return;
+    setStackForm((prev) => {
+      const next = [...prev.items];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return {
+        ...prev,
+        items: next.map((item, i) => ({ ...item, sortOrder: i })),
+      };
+    });
+  };
+
+  const handleSaveStack = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedItems: LandingStackItemDTO[] = stackForm.items
+      .map((item, idx) => ({
+        ...item,
+        name: item.name.trim(),
+        subtitle: item.subtitle.trim(),
+        badgeText:
+          item.badgeText.trim() ||
+          (item.badgeTone === 'available' ? 'Available' : 'Ready to Use'),
+        iconKey: (item.iconKey || item.id || 'gemini').trim(),
+        logoUrl: (item.logoUrl || '').trim(),
+        sortOrder: idx,
+      }))
+      .filter((item) => item.name || item.logoUrl);
+
+    if (cleanedItems.length === 0) {
+      notify('err', 'Please include at least one integration card.');
+      return;
+    }
+
+    setSavingStack(true);
+    try {
+      const saved = await saveAdminLandingStackApi(token, {
+        heading: stackForm.heading.trim() || DEFAULT_LANDING_STACK.heading,
+        subheading: stackForm.subheading.trim() || DEFAULT_LANDING_STACK.subheading,
+        footerTitle: stackForm.footerTitle.trim() || DEFAULT_LANDING_STACK.footerTitle,
+        footerSubtitle: stackForm.footerSubtitle.trim() || DEFAULT_LANDING_STACK.footerSubtitle,
+        items: cleanedItems,
+      });
+      setStackForm({
+        heading: saved.heading,
+        subheading: saved.subheading,
+        footerTitle: saved.footerTitle,
+        footerSubtitle: saved.footerSubtitle,
+        items: saved.items,
+        updatedBy: saved.updatedBy ?? null,
+        updatedAt: saved.updatedAt ?? null,
+      });
+      onCatalogUpdated();
+      notify('ok', `Stack showcase updated live with ${saved.items.length} cards.`);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to save stack showcase.');
+    } finally {
+      setSavingStack(false);
+    }
+  };
+
+  const handleRestoreStack = async () => {
+    setRestoringStack(true);
+    try {
+      const restored = await restoreAdminLandingStackApi(token);
+      setStackForm({
+        heading: restored.heading,
+        subheading: restored.subheading,
+        footerTitle: restored.footerTitle,
+        footerSubtitle: restored.footerSubtitle,
+        items: restored.items,
+        updatedBy: restored.updatedBy ?? null,
+        updatedAt: restored.updatedAt ?? null,
+      });
+      onCatalogUpdated();
+      notify('ok', 'Default stack showcase cards restored.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to restore default stack cards.');
+    } finally {
+      setRestoringStack(false);
+    }
+  };
+
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
@@ -2117,6 +2305,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'templates', label: 'Templates & Images', icon: LayoutTemplate },
     { id: 'stories', label: 'Proof & Stories', icon: BookOpen },
     { id: 'marquee', label: 'Marquee Logos', icon: Sparkles },
+    { id: 'stack', label: 'Stack Cards & Logos', icon: Boxes },
     { id: 'solutions', label: 'Solutions Pages', icon: Layers },
     { id: 'plans', label: 'Plans & Features', icon: CreditCard },
     { id: 'api-vault', label: 'All APIs & Vault', icon: KeyRound },
@@ -5249,36 +5438,148 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </p>
                     </div>
 
-                    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                    <div className="grid md:grid-cols-2 gap-4">
+                      {/* Google OAuth Credentials */}
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5">
                         <div className="flex items-center justify-between text-xs font-bold">
-                          <span>GitHub OAuth (ClientID:Secret)</span>
-                          <span className="text-[10px] font-mono text-slate-400">GITHUB_OAUTH_SECRET</span>
+                          <span>Google Sign-In OAuth (Production Domain)</span>
+                          <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                            {integrations?.hasGoogleOauth ? 'Configured' : 'GOOGLE_OAUTH_CLIENT_ID'}
+                          </span>
                         </div>
-                        <input
-                          type="password"
-                          disabled={!isSuperAdmin}
-                          value={intForm.githubOauthSecret}
-                          onChange={(e) =>
-                            setIntForm((f) => ({ ...f, githubOauthSecret: e.target.value }))
-                          }
-                          placeholder={
-                            integrations?.hasGithubOauth
-                              ? `Saved: ${integrations.maskedGithubOauth}`
-                              : 'CLIENT_ID:CLIENT_SECRET or Secret'
-                          }
-                          className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                        />
-                        <p className="text-[10px] text-slate-400 font-mono break-all">
-                          Callback: https://{domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/auth/github/callback
-                        </p>
+                        <div className="grid sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            disabled={!isSuperAdmin}
+                            value={intForm.googleClientId}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, googleClientId: e.target.value }))
+                            }
+                            placeholder={
+                              integrations?.googleClientId || 'xxxx.apps.googleusercontent.com'
+                            }
+                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                          <input
+                            type="password"
+                            disabled={!isSuperAdmin}
+                            value={intForm.googleClientSecret}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, googleClientSecret: e.target.value }))
+                            }
+                            placeholder={
+                              integrations?.hasGoogleOauth
+                                ? `Saved: ${integrations.maskedGoogleOauth}`
+                                : 'Google Client Secret (GOCSPX-...)'
+                            }
+                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 space-y-1 font-mono break-all">
+                          <div className="flex items-center justify-between gap-2">
+                            <span>
+                              JS Origin: https://{domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyDnsValue(
+                                  'google-origin',
+                                  `https://${domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}`
+                                )
+                              }
+                              className="text-[#0B57D0] hover:underline shrink-0"
+                            >
+                              {copiedDnsId === 'google-origin' ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span>
+                              Redirect URI: https://{domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/auth/google/callback
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyDnsValue(
+                                  'google-callback',
+                                  `https://${domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/auth/google/callback`
+                                )
+                              }
+                              className="text-[#0B57D0] hover:underline shrink-0"
+                            >
+                              {copiedDnsId === 'google-callback' ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                        </div>
+                        {isSuperAdmin && integrations?.hasGoogleOauth && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearIntegrationSecret('clearGoogleOauth', 'Google OAuth Credentials')}
+                            className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
+                          >
+                            Clear Google OAuth
+                          </button>
+                        )}
+                      </div>
+
+                      {/* GitHub OAuth Credentials */}
+                      <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5">
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span>GitHub Sign-In OAuth</span>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            {integrations?.hasGithubOauth ? 'Configured' : 'GITHUB_CLIENT_ID'}
+                          </span>
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            disabled={!isSuperAdmin}
+                            value={intForm.githubClientId}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, githubClientId: e.target.value }))
+                            }
+                            placeholder={integrations?.githubClientId || 'GitHub Client ID (Ov23li...)'}
+                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                          <input
+                            type="password"
+                            disabled={!isSuperAdmin}
+                            value={intForm.githubOauthSecret}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, githubOauthSecret: e.target.value }))
+                            }
+                            placeholder={
+                              integrations?.hasGithubOauth
+                                ? `Saved: ${integrations.maskedGithubOauth}`
+                                : 'GitHub Client Secret'
+                            }
+                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400 font-mono break-all">
+                          <span>
+                            Callback: https://{domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/auth/github/callback
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyDnsValue(
+                                'github-callback',
+                                `https://${domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/auth/github/callback`
+                              )
+                            }
+                            className="text-[#0B57D0] hover:underline shrink-0"
+                          >
+                            {copiedDnsId === 'github-callback' ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
                         {isSuperAdmin && integrations?.keySources?.github === 'database' && (
                           <button
                             type="button"
                             onClick={() => handleClearIntegrationSecret('clearGithubOauth', 'GitHub OAuth Secret')}
                             className="px-2 py-1 rounded border border-red-200 text-red-600 text-[10px] font-semibold"
                           >
-                            Clear
+                            Clear GitHub OAuth
                           </button>
                         )}
                       </div>
@@ -6108,10 +6409,47 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <p className="text-[11px] text-slate-500 mb-3">
                         Used server-side only for OAuth integrations and platform emails. Universal Web Bundle (.zip) exports require no VPS or Cloudflare secrets.
                       </p>
-                      <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
+                          <label className="block text-xs font-bold">Google OAuth (Domain Sign-In)</label>
+                          <input
+                            type="text"
+                            value={intForm.googleClientId}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, googleClientId: e.target.value }))
+                            }
+                            placeholder={integrations?.googleClientId || 'Google Client ID'}
+                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                          <input
+                            type="password"
+                            value={intForm.googleClientSecret}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, googleClientSecret: e.target.value }))
+                            }
+                            placeholder={
+                              integrations?.hasGoogleOauth
+                                ? `Saved: ${integrations.maskedGoogleOauth}`
+                                : 'Google Client Secret'
+                            }
+                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                          <p className="text-[10px] text-slate-400 font-mono break-all">
+                            Callback: https://{domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/auth/google/callback
+                          </p>
+                        </div>
 
                         <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
-                          <label className="block text-xs font-bold">GitHub OAuth (ClientID:Secret)</label>
+                          <label className="block text-xs font-bold">GitHub OAuth (Client ID &amp; Secret)</label>
+                          <input
+                            type="text"
+                            value={intForm.githubClientId}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, githubClientId: e.target.value }))
+                            }
+                            placeholder={integrations?.githubClientId || 'GitHub Client ID'}
+                            className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
                           <input
                             type="password"
                             value={intForm.githubOauthSecret}
@@ -6121,10 +6459,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             placeholder={
                               integrations?.hasGithubOauth
                                 ? `Saved: ${integrations.maskedGithubOauth}`
-                                : 'CLIENT_ID:CLIENT_SECRET or Secret'
+                                : 'GitHub Client Secret'
                             }
                             className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
                           />
+                          <p className="text-[10px] text-slate-400 font-mono break-all">
+                            Callback: https://{domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/auth/github/callback
+                          </p>
                         </div>
 
                         <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2">
@@ -9731,6 +10072,524 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <CheckCircle2 className="w-3.5 h-3.5" />
                           )}
                           <span>Save &amp; Publish Marquee</span>
+                        </button>
+                      </div>
+                    )}
+                  </form>
+                </div>
+              )}
+
+              {/* Landing Page "For building and beyond" Stack Cards CMS */}
+              {activeTab === 'stack' && (
+                <div className="space-y-6">
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                        For Building &amp; Beyond — Stack Cards &amp; Logos
+                      </h2>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Add, upload custom logos, edit names/subtitles/badges, choose pastel waves, reorder, or hide any integration card live on the Landing Page.
+                      </p>
+                    </div>
+                    {canEditCatalog && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleAddStackCard}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add Integration Card</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={restoringStack}
+                          onClick={handleRestoreStack}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#060B16] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Restore Defaults</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Live Frosted Preview */}
+                  <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-gradient-to-br from-[#F4F7FF] via-[#EFF4FF] to-[#F5EEFF] dark:from-[#091124] dark:via-[#0D162B] dark:to-[#11142D] p-5 space-y-4">
+                    <div className="text-center space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#0B57D0] dark:text-[#60A5FA]">
+                        Live Grid Preview
+                      </div>
+                      <div className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                        {stackForm.heading || 'For building and beyond'}
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        {stackForm.subheading}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {stackForm.items
+                        .filter((item) => item.isActive !== false)
+                        .map((item, idx) => (
+                          <div
+                            key={`${item.id}-${idx}`}
+                            className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#0D1528] p-4 flex flex-col justify-between gap-3"
+                          >
+                            <div className="space-y-2">
+                              <div className="h-8 flex items-center">
+                                {item.logoUrl?.trim() ? (
+                                  <img
+                                    src={item.logoUrl}
+                                    alt={item.name}
+                                    className="h-7 w-auto max-w-[96px] object-contain"
+                                  />
+                                ) : (
+                                  <BrandMarkSvg
+                                    id={item.iconKey || item.id}
+                                    name={item.name}
+                                    size={24}
+                                  />
+                                )}
+                              </div>
+                              <div>
+                                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                                  {item.name}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {item.subtitle}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  item.badgeTone === 'available'
+                                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+                                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    item.badgeTone === 'available' ? 'bg-blue-600' : 'bg-emerald-500'
+                                  }`}
+                                />
+                                {item.badgeText ||
+                                  (item.badgeTone === 'available' ? 'Available' : 'Ready to Use')}
+                              </span>
+                              <span className="w-6 h-6 rounded-full border border-slate-200 dark:border-white/15 flex items-center justify-center text-xs">
+                                →
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+
+                  {/* Stack Section Settings + Cards Editor */}
+                  <form
+                    onSubmit={handleSaveStack}
+                    className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-6"
+                  >
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Section Heading
+                        </label>
+                        <input
+                          type="text"
+                          value={stackForm.heading}
+                          disabled={!canEditCatalog}
+                          onChange={(e) =>
+                            setStackForm((p) => ({ ...p, heading: e.target.value }))
+                          }
+                          placeholder="For building and beyond"
+                          className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Section Subheading
+                        </label>
+                        <input
+                          type="text"
+                          value={stackForm.subheading}
+                          disabled={!canEditCatalog}
+                          onChange={(e) =>
+                            setStackForm((p) => ({ ...p, subheading: e.target.value }))
+                          }
+                          placeholder="Connect databases, payment rails, AI models..."
+                          className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Footer Title
+                        </label>
+                        <input
+                          type="text"
+                          value={stackForm.footerTitle}
+                          disabled={!canEditCatalog}
+                          onChange={(e) =>
+                            setStackForm((p) => ({ ...p, footerTitle: e.target.value }))
+                          }
+                          placeholder="Your entire app stack, connected"
+                          className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Footer Subtitle
+                        </label>
+                        <input
+                          type="text"
+                          value={stackForm.footerSubtitle}
+                          disabled={!canEditCatalog}
+                          onChange={(e) =>
+                            setStackForm((p) => ({ ...p, footerSubtitle: e.target.value }))
+                          }
+                          placeholder="Deploy to preview routes immediately..."
+                          className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid md:grid-cols-2 gap-4">
+                      {stackForm.items.map((item, idx) => (
+                        <div
+                          key={`${item.id}-${idx}`}
+                          className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-4 space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-9 h-9 rounded-lg border border-slate-200 dark:border-white/10 bg-white flex items-center justify-center shrink-0">
+                                {item.logoUrl?.trim() ? (
+                                  <img
+                                    src={item.logoUrl}
+                                    alt={item.name}
+                                    className="h-6 w-6 object-contain"
+                                  />
+                                ) : (
+                                  <BrandMarkSvg
+                                    id={item.iconKey || item.id}
+                                    name={item.name}
+                                    size={22}
+                                  />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                  #{idx + 1} · {item.name || 'Integration'}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {item.logoUrl ? 'Custom image logo' : `Icon: ${item.iconKey}`}
+                                </div>
+                              </div>
+                            </div>
+
+                            {canEditCatalog && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveStackCard(idx, -1)}
+                                  className="px-1.5 py-1 rounded border border-slate-200 dark:border-white/15 text-[10px] font-semibold disabled:opacity-30"
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === stackForm.items.length - 1}
+                                  onClick={() => handleMoveStackCard(idx, 1)}
+                                  className="px-1.5 py-1 rounded border border-slate-200 dark:border-white/15 text-[10px] font-semibold disabled:opacity-30"
+                                >
+                                  ↓
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setStackForm((p) => ({
+                                      ...p,
+                                      items: p.items.filter((_, i) => i !== idx),
+                                    }))
+                                  }
+                                  className="p-1.5 rounded text-slate-400 hover:text-red-500"
+                                  title="Delete card"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-semibold text-slate-500">Title</label>
+                              <input
+                                type="text"
+                                value={item.name}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setStackForm((p) => ({
+                                    ...p,
+                                    items: p.items.map((row, i) =>
+                                      i === idx ? { ...row, name: e.target.value } : row
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-semibold text-slate-500">Subtitle</label>
+                              <input
+                                type="text"
+                                value={item.subtitle}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setStackForm((p) => ({
+                                    ...p,
+                                    items: p.items.map((row, i) =>
+                                      i === idx ? { ...row, subtitle: e.target.value } : row
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-semibold text-slate-500">Badge Text</label>
+                              <input
+                                type="text"
+                                value={item.badgeText}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setStackForm((p) => ({
+                                    ...p,
+                                    items: p.items.map((row, i) =>
+                                      i === idx ? { ...row, badgeText: e.target.value } : row
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-semibold text-slate-500">Badge Color</label>
+                              <select
+                                value={item.badgeTone}
+                                disabled={!canEditCatalog}
+                                onChange={(e) => {
+                                  const tone: LandingStackBadgeTone =
+                                    e.target.value === 'available' ? 'available' : 'ready';
+                                  setStackForm((p) => ({
+                                    ...p,
+                                    items: p.items.map((row, i) =>
+                                      i === idx
+                                        ? {
+                                            ...row,
+                                            badgeTone: tone,
+                                            badgeText:
+                                              row.badgeText === 'Ready to Use' ||
+                                              row.badgeText === 'Available'
+                                                ? tone === 'available'
+                                                  ? 'Available'
+                                                  : 'Ready to Use'
+                                                : row.badgeText,
+                                          }
+                                        : row
+                                    ),
+                                  }));
+                                }}
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                              >
+                                <option value="ready">Green (Ready to Use)</option>
+                                <option value="available">Blue (Available)</option>
+                              </select>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-semibold text-slate-500">Built-in Icon</label>
+                              <select
+                                value={item.iconKey}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setStackForm((p) => ({
+                                    ...p,
+                                    items: p.items.map((row, i) =>
+                                      i === idx ? { ...row, iconKey: e.target.value } : row
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                              >
+                                <option value="gemini">Gemini / Google G</option>
+                                <option value="postgresql">PostgreSQL</option>
+                                <option value="react">React &amp; Vite</option>
+                                <option value="mpesa">M-Pesa</option>
+                                <option value="stripe_wordmark">Stripe Wordmark</option>
+                                <option value="stripe">Stripe Icon</option>
+                                <option value="github">GitHub</option>
+                                <option value="resend">Resend</option>
+                                <option value="selvix_host">Selvix Host</option>
+                                <option value="custom_ssl">Custom SSL</option>
+                                <option value="supabase">Supabase</option>
+                                <option value="openai">OpenAI</option>
+                                <option value="paypal">PayPal</option>
+                                <option value="azampay">AzamPay</option>
+                              </select>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-semibold text-slate-500">Wave Accent</label>
+                              <select
+                                value={item.accentTheme}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setStackForm((p) => ({
+                                    ...p,
+                                    items: p.items.map((row, i) =>
+                                      i === idx
+                                        ? {
+                                            ...row,
+                                            accentTheme: e.target.value as LandingStackAccentTheme,
+                                          }
+                                        : row
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                              >
+                                <option value="sky">Sky Blue</option>
+                                <option value="violet">Violet</option>
+                                <option value="indigo">Indigo</option>
+                                <option value="mint">Mint</option>
+                                <option value="lavender">Lavender</option>
+                                <option value="azure">Azure</option>
+                                <option value="rose">Rose</option>
+                                <option value="cyan">Cyan</option>
+                                <option value="cobalt">Cobalt</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-semibold text-slate-500">Click Action</label>
+                              <select
+                                value={item.targetAction || 'capabilities'}
+                                disabled={!canEditCatalog}
+                                onChange={(e) =>
+                                  setStackForm((p) => ({
+                                    ...p,
+                                    items: p.items.map((row, i) =>
+                                      i === idx ? { ...row, targetAction: e.target.value } : row
+                                    ),
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                              >
+                                <option value="capabilities">Capabilities Page</option>
+                                <option value="hosting">Native Hosting Page</option>
+                                <option value="architecture">Architecture Page</option>
+                                <option value="connectors">Connectors Page</option>
+                                <option value="payments">Payments Solution</option>
+                                <option value="security">Security Page</option>
+                                <option value="pricing">Pricing Page</option>
+                                <option value="signup">Open Sign Up</option>
+                              </select>
+                            </div>
+                            <div className="flex items-end pb-1">
+                              <label className="inline-flex items-center gap-2 text-[11px] font-medium cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={item.isActive !== false}
+                                  disabled={!canEditCatalog}
+                                  onChange={(e) =>
+                                    setStackForm((p) => ({
+                                      ...p,
+                                      items: p.items.map((row, i) =>
+                                        i === idx ? { ...row, isActive: e.target.checked } : row
+                                      ),
+                                    }))
+                                  }
+                                  className="rounded border-slate-300 text-[#0B57D0]"
+                                />
+                                <span>Visible on Landing Page</span>
+                              </label>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={item.logoUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setStackForm((p) => ({
+                                  ...p,
+                                  items: p.items.map((row, i) =>
+                                    i === idx ? { ...row, logoUrl: e.target.value } : row
+                                  ),
+                                }))
+                              }
+                              placeholder="Custom image URL or upload PNG/JPG/WEBP/SVG"
+                              className="flex-1 min-w-[160px] px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                            />
+                            {canEditCatalog && (
+                              <div className="flex items-center gap-1.5">
+                                {item.logoUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setStackForm((p) => ({
+                                        ...p,
+                                        items: p.items.map((row, i) =>
+                                          i === idx ? { ...row, logoUrl: '' } : row
+                                        ),
+                                      }))
+                                    }
+                                    className="px-2 py-1 text-[10px] font-semibold text-red-500 hover:underline"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-[11px] font-semibold cursor-pointer">
+                                  <Upload className="w-3 h-3" />
+                                  <span>Upload Logo</span>
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                    className="sr-only"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) handleStackLogoUpload(idx, file);
+                                      e.currentTarget.value = '';
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {canEditCatalog && (
+                      <div className="pt-4 border-t border-slate-100 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {stackForm.updatedAt
+                            ? `Last saved ${new Date(stackForm.updatedAt).toLocaleString()}`
+                            : 'Default stack seed active'}
+                        </span>
+                        <button
+                          type="submit"
+                          disabled={savingStack}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-60 transition-colors"
+                        >
+                          {savingStack ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>Save &amp; Publish Stack Cards</span>
                         </button>
                       </div>
                     )}

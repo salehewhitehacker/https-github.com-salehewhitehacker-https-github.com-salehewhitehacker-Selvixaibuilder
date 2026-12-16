@@ -602,6 +602,10 @@ export interface IntegrationConfigSummary {
   hostingBaseDomain: string;
   hasGithubOauth: boolean;
   maskedGithubOauth: string;
+  githubClientId?: string;
+  hasGoogleOauth?: boolean;
+  maskedGoogleOauth?: string;
+  googleClientId?: string;
   hasSupabaseOauth: boolean;
   maskedSupabaseOauth: string;
   cpanelHost: string;
@@ -975,5 +979,43 @@ export interface LandingMarqueeConfigDTO {
   updatedBy?: string | null;
   updatedAt?: string | null;
 }
+
+export type LandingStackBadgeTone = 'ready' | 'available';
+
+export type LandingStackAccentTheme =
+  | 'sky'
+  | 'violet'
+  | 'indigo'
+  | 'mint'
+  | 'lavender'
+  | 'azure'
+  | 'rose'
+  | 'cyan'
+  | 'cobalt';
+
+export interface LandingStackItemDTO {
+  id: string;
+  name: string;
+  subtitle: string;
+  badgeText: string;
+  badgeTone: LandingStackBadgeTone;
+  iconKey: string;
+  logoUrl: string;
+  accentTheme: LandingStackAccentTheme;
+  targetAction?: string;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface LandingStackConfigDTO {
+  heading: string;
+  subheading: string;
+  footerTitle: string;
+  footerSubtitle: string;
+  items: LandingStackItemDTO[];
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
 
 

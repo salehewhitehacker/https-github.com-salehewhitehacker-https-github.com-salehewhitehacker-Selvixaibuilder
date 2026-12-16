@@ -94,6 +94,12 @@ import {
   restoreDefaultLandingMarquee,
   saveAdminLandingMarquee,
 } from '../services/admin/landingMarqueeService.ts';
+import {
+  getAdminLandingStack,
+  restoreDefaultLandingStack,
+  saveAdminLandingStack,
+} from '../services/admin/landingStackService.ts';
+import { mergeAndEncryptOAuthPair } from '../services/admin/oauthConfigHelper.ts';
 
 export const adminRouter = Router();
 
@@ -2072,6 +2078,10 @@ adminRouter.patch(
           typeof body.githubOauth === 'string' && body.githubOauth.trim()
             ? body.githubOauth
             : body.githubOauthSecret;
+        const incomingGoogle =
+          typeof body.googleOauth === 'string' && body.googleOauth.trim()
+            ? body.googleOauth
+            : body.googleOauthSecret;
         const incomingSupabase =
           typeof body.supabaseOauth === 'string' && body.supabaseOauth.trim()
             ? body.supabaseOauth
@@ -2153,11 +2163,22 @@ adminRouter.patch(
                 ? body.whatsappEnabled
                 : row?.whatsappEnabled ?? false,
             paymentGatewayRulesJson: mergedRules,
-            githubOauthEncrypted: maybeEncrypt(
-              incomingGithub,
-              body.clearGithubOauth,
-              row?.githubOauthEncrypted
-            ),
+            githubOauthEncrypted: mergeAndEncryptOAuthPair({
+              provider: 'github',
+              existingEncrypted: row?.githubOauthEncrypted,
+              clearFlag: body.clearGithubOauth,
+              combinedInput: incomingGithub,
+              clientIdInput: body.githubClientId,
+              clientSecretInput: body.githubClientSecret,
+            }),
+            netlifyTokenEncrypted: mergeAndEncryptOAuthPair({
+              provider: 'google',
+              existingEncrypted: row?.netlifyTokenEncrypted,
+              clearFlag: body.clearGoogleOauth,
+              combinedInput: incomingGoogle,
+              clientIdInput: body.googleClientId,
+              clientSecretInput: body.googleClientSecret,
+            }),
             supabaseOauthEncrypted: maybeEncrypt(
               incomingSupabase,
               body.clearSupabaseOauth,
@@ -2225,6 +2246,8 @@ adminRouter.patch(
           hostingBaseDomain: integrations.hostingBaseDomain,
           hasCpanelToken: integrations.hasCpanelToken,
           hasResendKey: integrations.hasResendKey,
+          hasGithubOauth: integrations.hasGithubOauth,
+          hasGoogleOauth: integrations.hasGoogleOauth,
           primaryDomain: integrations.primaryDomain,
         },
         actor.ipAddress
@@ -3308,6 +3331,91 @@ adminRouter.post(
     }
   }
 );
+
+/**
+ * GET /api/admin/stack
+ * Returns the "For building and beyond" stack cards configuration for Landing Page.
+ */
+adminRouter.get('/stack', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const stack = await getAdminLandingStack(actor.uid, actor.role);
+    res.json({ stack });
+  } catch (err) {
+    console.error('[Admin Stack Fetch Error]', err);
+    res.status(500).json({ error: 'Failed to load stack showcase cards.' });
+  }
+});
+
+/**
+ * PUT /api/admin/stack
+ * Updates headings, stack integration cards, logos, badges, order, and active flags.
+ */
+adminRouter.put(
+  '/stack',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const stack = await saveAdminLandingStack({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        payload: body,
+      });
+
+      await recordAuditLog(
+        actor,
+        'LANDING_STACK_UPDATED',
+        'landing_stack',
+        'landing',
+        { heading: stack.heading, count: stack.items.length },
+        actor.ipAddress
+      );
+
+      invalidatePublicCatalogCache();
+      res.json({ ok: true, stack });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save stack showcase cards.';
+      res
+        .status(msg.includes('Please ') || msg.includes('must ') || msg.includes('exceeds') ? 400 : 500)
+        .json({ error: msg });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/stack/restore-defaults
+ */
+adminRouter.post(
+  '/stack/restore-defaults',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const stack = await restoreDefaultLandingStack({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+      });
+
+      await recordAuditLog(
+        actor,
+        'LANDING_STACK_RESTORED',
+        'landing_stack',
+        'defaults',
+        { count: stack.items.length },
+        actor.ipAddress
+      );
+
+      invalidatePublicCatalogCache();
+      res.json({ ok: true, stack });
+    } catch (err) {
+      console.error('[Admin Stack Restore Error]', err);
+      res.status(500).json({ error: 'Failed to restore default stack showcase cards.' });
+    }
+  }
+);
+
 
 
 

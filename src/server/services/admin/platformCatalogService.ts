@@ -22,6 +22,7 @@ import type {
   GeneratedFile,
   IntegrationConfigSummary,
   LandingMarqueeConfigDTO,
+  LandingStackConfigDTO,
   LegalDocumentsBundleDTO,
   LinkAccessPermission,
   PaymentGatewayId,
@@ -37,8 +38,10 @@ import type {
   WatermarkOverride,
 } from '../../../shared/types/models.ts';
 import { decryptSecret, maskApiKey } from './cryptoSecurity.ts';
+import { summarizeStoredOAuthPair } from './oauthConfigHelper.ts';
 import { getPublicCustomerStories } from './customerStoriesService.ts';
 import { getPublicLandingMarquee } from './landingMarqueeService.ts';
+import { getPublicLandingStack } from './landingStackService.ts';
 import { getPublicLegalDocuments } from './legalDocumentsService.ts';
 import { getPublicSolutionsPages } from './solutionsService.ts';
 import { getEffectiveDomainConfig } from '../deployment/domainManagementService.ts';
@@ -473,6 +476,7 @@ interface PublicCatalogPayload {
   customerStories: CustomerStoryDTO[];
   solutionsPages: SolutionPageDTO[];
   landingMarquee: LandingMarqueeConfigDTO;
+  landingStack: LandingStackConfigDTO;
 }
 
 const PUBLIC_CATALOG_CACHE_TTL_MS = 30_000;
@@ -489,12 +493,13 @@ export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalog
 
   await ensurePlatformCatalogSeeded();
   const starterById = new Map(STARTER_TEMPLATES.map((t) => [t.id, t]));
-  const [domains, legalDocs, stories, solutions, landingMarquee] = await Promise.all([
+  const [domains, legalDocs, stories, solutions, landingMarquee, landingStack] = await Promise.all([
     getEffectiveDomainConfig(),
     getPublicLegalDocuments(),
     getPublicCustomerStories(),
     getPublicSolutionsPages(),
     getPublicLandingMarquee(),
+    getPublicLandingStack(),
   ]);
   const payload = await withRlsContext(
     ownerUid || 'public',
@@ -573,6 +578,7 @@ export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalog
         customerStories: stories,
         solutionsPages: solutions,
         landingMarquee,
+        landingStack,
       };
     }
   );
@@ -760,7 +766,18 @@ export async function getSafeIntegrationsSummary(
   const flw = resolve(row?.flutterwaveKeyEncrypted, process.env.FLUTTERWAVE_SECRET_KEY);
   const stripe = resolve(row?.stripeKeyEncrypted, process.env.STRIPE_SECRET_KEY);
   const paypal = resolve(row?.paypalKeyEncrypted, process.env.PAYPAL_CLIENT_SECRET);
-  const github = resolve(row?.githubOauthEncrypted, process.env.GITHUB_OAUTH_SECRET);
+  const githubOauth = summarizeStoredOAuthPair(
+    row?.githubOauthEncrypted,
+    process.env.GITHUB_CLIENT_ID,
+    process.env.GITHUB_OAUTH_SECRET,
+    'github'
+  );
+  const googleOauth = summarizeStoredOAuthPair(
+    row?.netlifyTokenEncrypted,
+    process.env.GOOGLE_OAUTH_CLIENT_ID || process.env.VITE_GOOGLE_OAUTH_CLIENT_ID,
+    process.env.GOOGLE_OAUTH_CLIENT_SECRET,
+    'google'
+  );
   const supabase = resolve(row?.supabaseOauthEncrypted, process.env.SUPABASE_OAUTH_SECRET);
   const cpanel = resolve(row?.cpanelTokenEncrypted, process.env.CPANEL_API_TOKEN);
   const resend = resolve(row?.resendKeyEncrypted, process.env.RESEND_API_KEY);
@@ -796,8 +813,12 @@ export async function getSafeIntegrationsSummary(
     maskedCloudflareToken: hosting.maskedCloudflareToken,
     cloudflareZoneId: hosting.cloudflareZoneId,
     hostingBaseDomain: hosting.hostingBaseDomain,
-    hasGithubOauth: Boolean(github.effective),
-    maskedGithubOauth: maskApiKey(github.effective),
+    hasGithubOauth: githubOauth.configured,
+    maskedGithubOauth: githubOauth.maskedDisplay,
+    githubClientId: githubOauth.clientId,
+    hasGoogleOauth: googleOauth.configured,
+    maskedGoogleOauth: googleOauth.maskedDisplay,
+    googleClientId: googleOauth.clientId,
     hasSupabaseOauth: Boolean(supabase.effective),
     maskedSupabaseOauth: maskApiKey(supabase.effective),
     cpanelHost: row?.cpanelHost?.trim() || process.env.CPANEL_HOST?.trim() || '',
@@ -817,7 +838,8 @@ export async function getSafeIntegrationsSummary(
       paypal: paypal.source,
       vpsAgentSecret: hosting.keySources.vpsAgentSecret,
       cloudflareToken: hosting.keySources.cloudflareToken,
-      github: github.source,
+      github: githubOauth.source,
+      google: googleOauth.source,
       supabase: supabase.source,
       cpanel: cpanel.source,
       resend: resend.source,

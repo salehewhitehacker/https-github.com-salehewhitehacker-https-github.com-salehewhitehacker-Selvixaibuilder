@@ -12,6 +12,7 @@ import type {
   CustomerStoryDTO,
   DomainConfigDTO,
   LandingMarqueeConfigDTO,
+  LandingStackConfigDTO,
   LegalDocumentId,
   LegalDocumentsBundleDTO,
   PlanConfigDTO,
@@ -25,6 +26,7 @@ import type {
 } from './shared/types/models.ts';
 import { getEnvDomainDefaults } from './shared/config/domainConfig.ts';
 import { DEFAULT_LANDING_MARQUEE } from './shared/config/landingMarqueeDefaults.ts';
+import { DEFAULT_LANDING_STACK } from './shared/config/landingStackDefaults.ts';
 import { DEFAULT_LEGAL_DOCUMENTS } from './shared/config/legalDefaults.ts';
 import { DEFAULT_SOLUTIONS_PAGES } from './shared/config/solutionsDefaults.ts';
 import { setClientDomainConfig } from './client/services/domainRuntime.ts';
@@ -258,6 +260,9 @@ export default function App() {
   const [landingMarquee, setLandingMarquee] = useState<LandingMarqueeConfigDTO>(
     DEFAULT_LANDING_MARQUEE
   );
+  const [landingStack, setLandingStack] = useState<LandingStackConfigDTO>(
+    DEFAULT_LANDING_STACK
+  );
   const [selectedSolutionSlug, setSelectedSolutionSlug] = useState<string>(
     () => resolveSolutionSlugFromPath() ?? 'for-work'
   );
@@ -315,6 +320,9 @@ export default function App() {
         }
         if (catalog.landingMarquee && Array.isArray(catalog.landingMarquee.brands)) {
           setLandingMarquee(catalog.landingMarquee);
+        }
+        if (catalog.landingStack && Array.isArray(catalog.landingStack.items)) {
+          setLandingStack(catalog.landingStack);
         }
       })
       .catch(() => {});
@@ -1430,6 +1438,7 @@ export default function App() {
         customerStories={customerStories}
         solutionsPages={solutionsPages}
         landingMarquee={landingMarquee}
+        landingStack={landingStack}
         onOpenAuth={(mode) => setPublicAuthScreen(mode)}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
         onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
