@@ -112,12 +112,23 @@ function compactProjectsForStorage(
   }));
 }
 
+function dedupeStorageProjects(list: Project[]): Project[] {
+  const seen = new Set<string>();
+  const out: Project[] = [];
+  for (const p of list) {
+    if (!p || !p.id || p.id === REMOVED_DEMO_PROJECT_ID || seen.has(p.id)) continue;
+    seen.add(p.id);
+    out.push(p);
+  }
+  return out;
+}
+
 export const localProjectStorage: ProjectStorageAdapter = {
   getProjects(uid?: string): Project[] {
     const key = scopedKey(KEYS.projectsBase, uid);
     const activeKey = scopedKey(KEYS.activeProjectBase, uid);
     const stored = safeReadJson<Project[]>(key, []);
-    const cleaned = stored.filter((p) => p.id !== REMOVED_DEMO_PROJECT_ID);
+    const cleaned = dedupeStorageProjects(stored);
     if (cleaned.length !== stored.length) {
       safeWriteJson(key, cleaned);
       try {
@@ -133,7 +144,7 @@ export const localProjectStorage: ProjectStorageAdapter = {
 
   saveProjects(projects: Project[], uid?: string): void {
     const key = scopedKey(KEYS.projectsBase, uid);
-    const filtered = projects.filter((p) => p.id !== REMOVED_DEMO_PROJECT_ID);
+    const filtered = dedupeStorageProjects(projects);
     const versionBudgets = [15, 6, 2, 1, 0];
     for (const budget of versionBudgets) {
       try {

@@ -39,8 +39,34 @@ function inferLanguage(path: string): FileLanguage {
   return 'javascript';
 }
 
+function dedupeProjectsById(list: Project[]): Project[] {
+  const byId = new Map<string, Project>();
+  for (const proj of list) {
+    if (!proj || !proj.id) continue;
+    const existing = byId.get(proj.id);
+    if (!existing) {
+      byId.set(proj.id, proj);
+      continue;
+    }
+    const existingScore =
+      (existing.isShared ? 0 : 1000) +
+      (existing.messages?.length ?? 0) * 10 +
+      Object.keys(existing.files ?? {}).length;
+    const nextScore =
+      (proj.isShared ? 0 : 1000) +
+      (proj.messages?.length ?? 0) * 10 +
+      Object.keys(proj.files ?? {}).length;
+    const existingTime = Date.parse(existing.updatedAt) || 0;
+    const nextTime = Date.parse(proj.updatedAt) || 0;
+    if (nextScore > existingScore || (nextScore === existingScore && nextTime > existingTime)) {
+      byId.set(proj.id, proj);
+    }
+  }
+  return Array.from(byId.values());
+}
+
 function sanitizeLoadedProjects(list: Project[]): Project[] {
-  return list.map((proj) => {
+  return dedupeProjectsById(list).map((proj) => {
     if (
       !proj.templateId &&
       !proj.publishedAt &&
@@ -146,7 +172,7 @@ export function useProjects() {
         createdAt: now,
         updatedAt: now,
       };
-      setProjects((prev) => [newProject, ...prev]);
+      setProjects((prev) => [newProject, ...prev.filter((p) => p.id !== newProject.id)]);
       setActiveProjectId(newProject.id);
       return newProject;
     },
@@ -190,7 +216,7 @@ export function useProjects() {
         createdAt: now,
         updatedAt: now,
       };
-      setProjects((prev) => [newProject, ...prev]);
+      setProjects((prev) => [newProject, ...prev.filter((p) => p.id !== newProject.id)]);
       setActiveProjectId(newProject.id);
       return newProject;
     },
@@ -502,8 +528,12 @@ export function useProjects() {
             (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
           )
         );
+        const ownedIdSet = new Set(mergedOwned.map((p) => p.id));
+        const uniqueShared = dedupeProjectsById(
+          sharedProjects.filter((p) => !ownedIdSet.has(p.id))
+        );
 
-        return [...mergedOwned, ...sharedProjects];
+        return dedupeProjectsById([...mergedOwned, ...uniqueShared]);
       });
 
       setActiveProjectId((curr) => {
@@ -517,34 +547,36 @@ export function useProjects() {
 
   const mergeSharedProjects = useCallback((sharedList: Project[]) => {
     setProjects((prev) => {
-      const owned = prev.filter((p) => !p.isShared);
+      const owned = dedupeProjectsById(prev.filter((p) => !p.isShared));
       const ownedIds = new Set(owned.map((p) => p.id));
       const existingSharedMap = new Map(
         prev.filter((p) => p.isShared).map((p) => [p.id, p])
       );
-      const nextShared = sharedList
-        .filter((sp) => !ownedIds.has(sp.id))
-        .map((sp) => {
-          const prevCopy = existingSharedMap.get(sp.id);
-          return prevCopy
-            ? {
-                ...sp,
-                starred: prevCopy.starred,
-                messages:
-                  prevCopy.messages.length > sp.messages.length
-                    ? prevCopy.messages
-                    : sp.messages,
-              }
-            : sp;
-        });
-      return [...owned, ...nextShared];
+      const nextShared = dedupeProjectsById(
+        sharedList
+          .filter((sp) => !ownedIds.has(sp.id))
+          .map((sp) => {
+            const prevCopy = existingSharedMap.get(sp.id);
+            return prevCopy
+              ? {
+                  ...sp,
+                  starred: prevCopy.starred,
+                  messages:
+                    prevCopy.messages.length > sp.messages.length
+                      ? prevCopy.messages
+                      : sp.messages,
+                }
+              : sp;
+          })
+      );
+      return dedupeProjectsById([...owned, ...nextShared]);
     });
   }, []);
 
   const upsertSharedProject = useCallback((sharedProj: Project) => {
     setProjects((prev) => {
       const others = prev.filter((p) => p.id !== sharedProj.id);
-      return [sharedProj, ...others];
+      return dedupeProjectsById([sharedProj, ...others]);
     });
     setActiveProjectId(sharedProj.id);
   }, []);
