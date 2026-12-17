@@ -1017,6 +1017,16 @@ publicAuthRouter.get('/google/url', async (req, res) => {
       return;
     }
 
+    if (googleCfg.source === 'aistudio_preview') {
+      res.json({
+        mode: 'firebase_popup',
+        clientId: googleCfg.clientId,
+        redirectUri: googleRedirectUri,
+        origin,
+      });
+      return;
+    }
+
     if (googleCfg.clientId) {
       res.json({
         mode: 'gis_client',

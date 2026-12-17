@@ -70,23 +70,8 @@ export function getGoogleOAuthClientId(): string {
 }
 
 export function shouldUseGoogleIdentityPopup(): boolean {
-  const clientId = getGoogleOAuthClientId();
-  if (!clientId) return false;
-
   const envGoogleId = normalizeGoogleOAuthClientId(import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID);
-  if (envGoogleId) return true;
-
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname.toLowerCase();
-    if (host.endsWith('.run.app') || host === 'localhost' || host === '127.0.0.1') {
-      return true;
-    }
-  }
-
-  const envFirebaseKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
-  if (envFirebaseKey) return false;
-
-  return true;
+  return Boolean(envGoogleId);
 }
 
 let scriptLoadPromise: Promise<void> | null = null;

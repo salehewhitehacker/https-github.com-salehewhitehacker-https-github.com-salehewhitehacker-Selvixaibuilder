@@ -299,8 +299,63 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       }
     }
 
+    // 2. If Firebase Auth popup mode is active (AI Studio preview), invoke signInWithPopup synchronously
+    if (cachedCfg?.mode === 'firebase_popup' && !shouldUseGoogleIdentityPopup()) {
+      try {
+        const cred = await signInWithPopup(auth, googleAuthProvider);
+        const idToken = await cred.user.getIdToken();
+        const verified = await verifyFirebaseUserSession(idToken);
+        onAuthenticated(verified, 'google');
+        return;
+      } catch (err) {
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          setError(mapFirebaseAuthError(err, 'Google sign-in'));
+          setBusyProvider(null);
+          return;
+        }
+        if (
+          (code === 'auth/internal-error' ||
+            code === 'auth/unauthorized-domain' ||
+            code === 'auth/operation-not-allowed') &&
+          cachedCfg.clientId
+        ) {
+          try {
+            const accessToken = await requestGoogleOAuthAccessToken({
+              clientId: cachedCfg.clientId,
+              scopes: ['openid', 'email', 'profile'],
+              prompt: 'select_account',
+            });
+            const verified = await verifyGoogleOAuthUserSession(accessToken);
+            onAuthenticated(verified, 'google');
+            return;
+          } catch (gisErr) {
+            setError(mapFirebaseAuthError(gisErr, 'Google sign-in'));
+            setBusyProvider(null);
+            return;
+          }
+        }
+        if (
+          code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment'
+        ) {
+          try {
+            await signInWithRedirect(auth, googleAuthProvider);
+            return;
+          } catch (redirectErr) {
+            setError(mapFirebaseAuthError(redirectErr, 'Google sign-in'));
+            setBusyProvider(null);
+            return;
+          }
+        }
+        setError(mapFirebaseAuthError(err, 'Google sign-in'));
+        setBusyProvider(null);
+        return;
+      }
+    }
+
     try {
-      // 2. If GIS mode is ready or local env GIS is configured, run GIS access token flow directly on click
+      // 3. Resolve config and execute server_oauth -> gis_client -> Firebase popup
       const resolvedCfg = cachedCfg ?? (await getGoogleOAuthConfig('public').catch(() => null));
       if (resolvedCfg) {
         googleOAuthCfgRef.current = resolvedCfg;

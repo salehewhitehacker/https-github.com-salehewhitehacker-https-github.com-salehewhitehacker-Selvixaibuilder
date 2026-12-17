@@ -237,6 +237,60 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
       }
     }
 
+    if (cachedCfg?.mode === 'firebase_popup' && !shouldUseGoogleIdentityPopup()) {
+      try {
+        const cred = await signInWithPopup(auth, googleAuthProvider);
+        const idToken = await cred.user.getIdToken();
+        const verified = await loginAdminWithFirebase(idToken);
+        onAuthenticated(verified.token, verified.user);
+        return;
+      } catch (err) {
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          setError(formatFirebaseAuthError(err, 'Google Admin verification'));
+          setGoogleLoading(false);
+          return;
+        }
+        if (
+          (code === 'auth/internal-error' ||
+            code === 'auth/unauthorized-domain' ||
+            code === 'auth/operation-not-allowed') &&
+          cachedCfg.clientId
+        ) {
+          try {
+            const accessToken = await requestGoogleOAuthAccessToken({
+              clientId: cachedCfg.clientId,
+              scopes: ['openid', 'email', 'profile'],
+              prompt: 'select_account',
+            });
+            const verified = await loginAdminWithGoogleOAuth(accessToken);
+            onAuthenticated(verified.token, verified.user);
+            return;
+          } catch (gisErr) {
+            setError(formatFirebaseAuthError(gisErr, 'Google Admin verification'));
+            setGoogleLoading(false);
+            return;
+          }
+        }
+        if (
+          code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment'
+        ) {
+          try {
+            await signInWithRedirect(auth, googleAuthProvider);
+            return;
+          } catch (redirectErr) {
+            setError(formatFirebaseAuthError(redirectErr, 'Google Admin verification'));
+            setGoogleLoading(false);
+            return;
+          }
+        }
+        setError(formatFirebaseAuthError(err, 'Google Admin verification'));
+        setGoogleLoading(false);
+        return;
+      }
+    }
+
     try {
       const resolvedCfg = cachedCfg ?? (await getGoogleOAuthConfig('admin').catch(() => null));
       if (resolvedCfg) {

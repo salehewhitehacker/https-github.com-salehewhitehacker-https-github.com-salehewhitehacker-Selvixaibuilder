@@ -1,31 +1,65 @@
 import { getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim() || defaultFirebaseConfig.apiKey,
-  authDomain:
-    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || defaultFirebaseConfig.authDomain,
-  projectId:
-    import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() || defaultFirebaseConfig.projectId,
-  storageBucket:
-    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || defaultFirebaseConfig.storageBucket,
-  messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() ||
-    defaultFirebaseConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim() || defaultFirebaseConfig.appId,
+const rawCfg = defaultFirebaseConfig as {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+  firestoreDatabaseId?: string;
 };
 
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim() || rawCfg.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || rawCfg.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() || rawCfg.projectId,
+  storageBucket:
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || rawCfg.storageBucket,
+  messagingSenderId:
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() ||
+    rawCfg.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim() || rawCfg.appId,
+};
+
+const firestoreDatabaseId =
+  (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim() ||
+  rawCfg.firestoreDatabaseId?.trim();
+
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+
+export const db =
+  firestoreDatabaseId && firestoreDatabaseId !== '(default)'
+    ? getFirestore(app, firestoreDatabaseId)
+    : getFirestore(app);
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+
+async function testConnection(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+void testConnection();
 
 export function formatFirebaseAuthError(err: unknown, providerLabel?: string): string {
   const code = (err as { code?: string })?.code ?? '';
   const msg = err instanceof Error ? err.message : '';
 
-  if (code === 'auth/permission-denied-on-the-service' || msg.includes('permission-denied-on-the-service')) {
+  if (
+    code === 'auth/permission-denied-on-the-service' ||
+    msg.includes('permission-denied-on-the-service')
+  ) {
     return `Firebase Authentication service (Identity Toolkit API) is currently blocked on project "${firebaseConfig.projectId}". Enable Identity Toolkit API & verify API key permissions in Google Cloud Console (or complete Firebase setup), then retry.`;
   }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {

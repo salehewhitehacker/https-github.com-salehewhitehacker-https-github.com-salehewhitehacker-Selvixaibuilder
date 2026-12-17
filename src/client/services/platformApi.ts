@@ -554,7 +554,7 @@ async function getRequiredFirebaseBearerHeader(): Promise<Record<string, string>
 }
 
 export interface GoogleOAuthConfigResponse {
-  mode: 'server_oauth' | 'gis_client' | 'unconfigured';
+  mode: 'server_oauth' | 'gis_client' | 'firebase_popup' | 'unconfigured';
   url?: string;
   clientId?: string;
   redirectUri: string;

@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { signOut } from 'firebase/auth';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { Menu } from 'lucide-react';
 import { auth } from './lib/firebase.ts';
+import {
+  syncAuthenticatedUserToFirestore,
+  syncWorkspaceProjectToFirestore,
+} from './lib/firestoreSync.ts';
 import {
   preloadGoogleIdentityScript,
   shouldUseGoogleIdentityPopup,
@@ -589,6 +593,56 @@ export default function App() {
     }, 600);
     return () => window.clearTimeout(timer);
   }, [isAuthenticated, ownedSyncReadyUid, userProfile.id, userProfile.email, projects]);
+
+  // Firebase Auth readiness gate + quota-safe Firestore mirror sync (only when signed into Firebase with verified email)
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const [firebaseAuthUid, setFirebaseAuthUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseAuthUid(fbUser && fbUser.emailVerified ? fbUser.uid : null);
+      setFirebaseAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseAuthReady || !firebaseAuthUid || !isAuthenticated) return;
+    void syncAuthenticatedUserToFirestore({
+      displayName: userProfile.fullName,
+      workspaceName: userProfile.workspaceName,
+      marketRegion: userProfile.region,
+    }).catch((err) => {
+      console.error('Firestore profile sync skipped:', err);
+    });
+  }, [
+    firebaseAuthReady,
+    firebaseAuthUid,
+    isAuthenticated,
+    userProfile.fullName,
+    userProfile.workspaceName,
+    userProfile.region,
+  ]);
+
+  useEffect(() => {
+    if (!firebaseAuthReady || !firebaseAuthUid || !isAuthenticated) return;
+    const ownedProjects = projects.filter((p) => !p.isShared).slice(0, 10);
+    if (ownedProjects.length === 0) return;
+
+    const timer = window.setTimeout(() => {
+      for (const proj of ownedProjects) {
+        void syncWorkspaceProjectToFirestore({
+          id: proj.id,
+          name: proj.name,
+          description: proj.description,
+          status: 'ready',
+        }).catch((err) => {
+          console.error('Firestore project sync skipped:', err);
+        });
+      }
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [firebaseAuthReady, firebaseAuthUid, isAuthenticated, projects]);
 
   // Sync authoritative plan tier & per-user templatesEnabled from PostgreSQL on initial boot / route return
   useEffect(() => {
