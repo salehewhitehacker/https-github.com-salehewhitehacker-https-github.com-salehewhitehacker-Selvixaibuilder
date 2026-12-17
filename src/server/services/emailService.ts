@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { getDecryptedIntegrationTokens } from './admin/platformCatalogService.ts';
 import { getEffectiveDomainConfig } from './deployment/domainManagementService.ts';
@@ -45,6 +46,44 @@ function sanitizeHttpUrl(rawUrl: string): string | null {
   }
 }
 
+function isLocalOrEphemeralHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase();
+  return (
+    !h ||
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '0.0.0.0' ||
+    h.endsWith('.local') ||
+    h.endsWith('.run.app')
+  );
+}
+
+function sanitizePublicImageUrl(rawUrl?: string): string | null {
+  if (!rawUrl) return null;
+  const clean = sanitizeHttpUrl(rawUrl);
+  if (!clean) return null;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:' || isLocalOrEphemeralHost(parsed.hostname)) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function extractEmailAddress(raw: string): string {
+  const match = raw.match(/<([^>]+)>/);
+  return (match ? match[1] : raw).trim().toLowerCase();
+}
+
+function extractEmailDomain(raw: string): string {
+  const addr = extractEmailAddress(raw);
+  const atIdx = addr.lastIndexOf('@');
+  return atIdx !== -1 ? addr.slice(atIdx + 1).trim().toLowerCase() : '';
+}
+
 function readSmtpConfig(supportEmail: string): SmtpRuntimeConfig | null {
   const host = process.env.SMTP_HOST?.trim() || '';
   const user = process.env.SMTP_USER?.trim() || '';
@@ -57,7 +96,7 @@ function readSmtpConfig(supportEmail: string): SmtpRuntimeConfig | null {
   const secureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
   const secure =
     secureEnv === 'true' ? true : secureEnv === 'false' ? false : port === 465;
-  const rawFrom = process.env.SMTP_FROM?.trim() || user || supportEmail;
+  const rawFrom = process.env.SMTP_FROM?.trim() || (user.includes('@') ? user : supportEmail);
   const from = rawFrom.includes('<') ? rawFrom : `Selvix AI Builder <${rawFrom}>`;
 
   return { host, port, secure, user, pass, from };
@@ -96,6 +135,7 @@ async function deliverEmail(params: {
   text: string;
   html: string;
   unsubscribeUrl?: string;
+  isTransactional?: boolean;
 }): Promise<EmailSendResult> {
   const to = params.toEmail.trim().toLowerCase();
   if (!to || !to.includes('@')) {
@@ -111,10 +151,21 @@ async function deliverEmail(params: {
     getDecryptedIntegrationTokens().catch(() => ({ resendKey: '' })),
   ]);
 
+  const includeUnsubscribeHeaders = Boolean(params.unsubscribeUrl) && !params.isTransactional;
   const smtp = readSmtpConfig(domainCfg.supportEmail);
   if (smtp) {
     try {
+      const fromAddr = extractEmailAddress(smtp.from);
+      const fromDomain = extractEmailDomain(fromAddr) || domainCfg.studioDomain || 'selvixtech.online';
+      const supportDomain = extractEmailDomain(domainCfg.supportEmail);
+      const safeReplyTo =
+        supportDomain && supportDomain === fromDomain ? domainCfg.supportEmail : undefined;
+      const envelopeFrom = smtp.user.includes('@')
+        ? extractEmailAddress(smtp.user)
+        : fromAddr;
+
       const transporter = nodemailer.createTransport({
+        name: fromDomain,
         host: smtp.host,
         port: smtp.port,
         secure: smtp.secure,
@@ -130,14 +181,17 @@ async function deliverEmail(params: {
       await transporter.sendMail({
         from: smtp.from,
         to,
-        replyTo: domainCfg.supportEmail,
+        ...(envelopeFrom ? { envelope: { from: envelopeFrom, to } } : {}),
+        ...(safeReplyTo && safeReplyTo !== fromAddr ? { replyTo: safeReplyTo } : {}),
+        messageId: `<${crypto.randomUUID()}@${fromDomain}>`,
         subject: params.subject,
         text: params.text,
         html: params.html,
-        ...(params.unsubscribeUrl
+        ...(includeUnsubscribeHeaders && params.unsubscribeUrl
           ? {
               headers: {
                 'List-Unsubscribe': `<${params.unsubscribeUrl}>`,
+                'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
               },
             }
           : {}),
@@ -169,8 +223,13 @@ async function deliverEmail(params: {
           subject: params.subject,
           text: params.text,
           html: params.html,
-          ...(params.unsubscribeUrl
-            ? { headers: { 'List-Unsubscribe': `<${params.unsubscribeUrl}>` } }
+          ...(includeUnsubscribeHeaders && params.unsubscribeUrl
+            ? {
+                headers: {
+                  'List-Unsubscribe': `<${params.unsubscribeUrl}>`,
+                  'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+                },
+              }
             : {}),
         }),
       });
@@ -235,7 +294,6 @@ export function renderSelvixBrandedEmailHtml(params: {
   branding: EmailBrandingConfigDTO;
   bannerImageUrl?: string;
   unsubscribeUrl?: string;
-  structuredMarkupHtml?: string;
 }): string {
   const safeStudioUrl = sanitizeHttpUrl(params.studioUrl) || 'https://builder.selvixtech.online';
   const privacyUrl = `${safeStudioUrl.replace(/\/+$/, '')}/privacy`;
@@ -244,10 +302,10 @@ export function renderSelvixBrandedEmailHtml(params: {
     params.unsubscribeUrl ||
     `${safeStudioUrl.replace(/\/+$/, '')}/api/auth/unsubscribe?email=${encodeURIComponent(params.recipientEmail)}&sig=${encodeURIComponent(signUnsubscribeToken(params.recipientEmail))}`;
   const logoImgUrl = `${safeStudioUrl.replace(/\/+$/, '')}/favicon-96x96.png`;
-  const safeBanner = params.bannerImageUrl ? sanitizeHttpUrl(params.bannerImageUrl) : null;
+  const safeBanner = sanitizePublicImageUrl(params.bannerImageUrl);
 
   const verifiedTickHtml = params.branding.verifiedBadgeEnabled
-    ? `<span title="Verified Sender" style="display:inline-block;vertical-align:middle;margin-left:6px;width:18px;height:18px;line-height:18px;text-align:center;border-radius:999px;background:#3B82F6;color:#FFFFFF;font-size:11px;font-weight:800;">✓</span>`
+    ? `<span title="Verified Sender" style="display:inline-block;vertical-align:middle;margin-left:6px;width:16px;height:16px;line-height:16px;text-align:center;border-radius:999px;background:#3B82F6;color:#FFFFFF;font-size:10px;font-weight:700;">✓</span>`
     : '';
 
   const socialHtml = buildSocialIconsRowHtml(params.branding);
@@ -258,14 +316,12 @@ export function renderSelvixBrandedEmailHtml(params: {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(params.heading)}</title>
-  ${params.structuredMarkupHtml || ''}
 </head>
 <body style="margin:0;padding:0;background:#0C0C0B;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#F5F5F4;">
-  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(params.preheader)}</div>
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0C0C0B;padding:24px 12px 0;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0C0C0B;padding:24px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;background:#161513;border-radius:20px 20px 0 0;border:1px solid #2A2926;border-bottom:none;overflow:hidden;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;background:#161513;border-radius:20px;border:1px solid #2A2926;overflow:hidden;">
           <!-- Brand Header with Logo & Verified Badge -->
           <tr>
             <td style="padding:26px 28px 18px;">
@@ -296,7 +352,7 @@ export function renderSelvixBrandedEmailHtml(params: {
           <!-- Main Heading & Body -->
           <tr>
             <td style="padding:4px 28px 24px;">
-              <h1 style="margin:0 0 18px;font-size:26px;line-height:1.22;font-weight:800;letter-spacing:-0.025em;color:#FFFFFF;">${escapeHtml(params.heading)}</h1>
+              <h1 style="margin:0 0 18px;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:#FFFFFF;">${escapeHtml(params.heading)}</h1>
               <div style="font-size:15px;line-height:1.68;color:#D6D3D1;">
                 ${params.bodyHtml}
               </div>
@@ -317,11 +373,11 @@ export function renderSelvixBrandedEmailHtml(params: {
           <!-- Footer Notice, Terms / Privacy / Unsubscribe, Socials, Company Info -->
           <tr>
             <td style="padding:24px 28px 18px;text-align:center;">
-              <p style="margin:0 0 20px;font-size:12px;line-height:1.6;color:#A8A29E;">
+              <p style="margin:0 0 18px;font-size:12px;line-height:1.6;color:#A8A29E;">
                 We sent this email to <span style="color:#60A5FA;text-decoration:none;">${escapeHtml(params.recipientEmail)}</span> because you have a <strong>Selvix AI Builder</strong> account. ${escapeHtml(params.branding.footerTagline)} You can unsubscribe at any time using the link below.
               </p>
 
-              <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto 22px;">
+              <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto 20px;">
                 <tr>
                   <td style="padding:0 16px;">
                     <a href="${escapeHtml(termsUrl)}" style="font-size:13px;color:#E7E5E4;text-decoration:underline;">Terms</a>
@@ -345,10 +401,10 @@ export function renderSelvixBrandedEmailHtml(params: {
             </td>
           </tr>
 
-          <!-- Signature Giant Cropped Selvix Wordmark -->
+          <!-- Signature Selvix Wordmark -->
           <tr>
-            <td style="padding:10px 16px 0;text-align:center;overflow:hidden;max-height:74px;">
-              <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:98px;line-height:0.74;font-weight:900;letter-spacing:-0.055em;color:#FFFFFF;user-select:none;">Selvix</div>
+            <td style="padding:12px 20px 22px;text-align:center;">
+              <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:32px;line-height:1.1;font-weight:800;letter-spacing:-0.03em;color:#FFFFFF;">Selvix</div>
             </td>
           </tr>
         </table>
@@ -357,6 +413,35 @@ export function renderSelvixBrandedEmailHtml(params: {
   </table>
 </body>
 </html>`;
+}
+
+function renderSelvixBrandedEmailText(params: {
+  heading: string;
+  bodyText: string;
+  recipientEmail: string;
+  studioUrl: string;
+  supportEmail: string;
+  branding: EmailBrandingConfigDTO;
+  unsubscribeUrl: string;
+}): string {
+  const base = params.studioUrl.replace(/\/+$/, '');
+  return [
+    `Selvix AI Builder`,
+    `${params.heading}`,
+    '',
+    params.bodyText.trim(),
+    '',
+    'Best,',
+    'Team Selvix AI Builder',
+    '',
+    '---',
+    `We sent this email to ${params.recipientEmail} because you have a Selvix AI Builder account. ${params.branding.footerTagline}`,
+    `Terms: ${base}/terms`,
+    `Privacy: ${base}/privacy`,
+    `Unsubscribe: ${params.unsubscribeUrl}`,
+    `${params.branding.companyName} | ${params.branding.companyAddress}`,
+    `Support: ${params.supportEmail}`,
+  ].join('\n');
 }
 
 async function resolveMailContext(recipientEmail: string, explicitStudioUrl?: string) {
@@ -368,7 +453,19 @@ async function resolveMailContext(recipientEmail: string, explicitStudioUrl?: st
     })),
     getEmailBrandingConfig(),
   ]);
-  const studioUrl = sanitizeHttpUrl(explicitStudioUrl || domainCfg.studioUrl) || 'https://builder.selvixtech.online';
+  const fallbackStudioUrl = sanitizeHttpUrl(domainCfg.studioUrl) || 'https://builder.selvixtech.online';
+  const candidateUrl = explicitStudioUrl ? sanitizeHttpUrl(explicitStudioUrl) : null;
+  let studioUrl = fallbackStudioUrl;
+  if (candidateUrl) {
+    try {
+      const parsed = new URL(candidateUrl);
+      if (parsed.protocol === 'https:' && !isLocalOrEphemeralHost(parsed.hostname)) {
+        studioUrl = candidateUrl;
+      }
+    } catch {
+      studioUrl = fallbackStudioUrl;
+    }
+  }
   const unsubscribeUrl = `${studioUrl.replace(/\/+$/, '')}/api/auth/unsubscribe?email=${encodeURIComponent(recipientEmail.trim().toLowerCase())}&sig=${encodeURIComponent(signUnsubscribeToken(recipientEmail))}`;
   return { domainCfg, branding, studioUrl, unsubscribeUrl };
 }
@@ -393,9 +490,10 @@ export async function sendWelcomeEmail(params: {
       ? 'Apple'
       : 'Email & Password';
 
+  const heading = `Karibu Selvix AI Builder, ${params.fullName || 'Builder'}`;
   const html = renderSelvixBrandedEmailHtml({
-    preheader: `Karibu Selvix AI Builder, ${params.fullName || 'Builder'}!`,
-    heading: `Karibu Selvix AI Builder, ${params.fullName || 'Builder'}!`,
+    preheader: heading,
+    heading,
     recipientEmail: params.toEmail,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
@@ -407,18 +505,27 @@ export async function sendWelcomeEmail(params: {
       <div style="margin:22px 0;">
         <a href="${escapeHtml(studioUrl)}" style="display:inline-block;padding:12px 24px;border-radius:11px;background:#2563EB;color:#FFFFFF;font-weight:700;font-size:14px;text-decoration:none;">Fungua Workspace Yako &rarr;</a>
       </div>
-      <p style="margin:0;font-size:13px;color:#A8A29E;">Welcome aboard! Describe what you want to build and launch live anytime.</p>
+      <p style="margin:0;font-size:13px;color:#A8A29E;">Welcome aboard. Describe what you want to build and launch live anytime.</p>
     `,
   });
 
-  const text = `Habari ${params.fullName || 'Builder'},\n\nKaribu SELVIX AI BUILDER! Akaunti yako imefunguliwa kikamilifu kupitia ${providerLabel}.\n\nFungua workspace yako hapa: ${studioUrl}\nPrivacy: ${studioUrl}/privacy\nMsaada: ${domainCfg.supportEmail}`;
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Habari ${params.fullName || 'Builder'},\n\nAkaunti yako ya Selvix AI Builder imefunguliwa kikamilifu kupitia ${providerLabel}. Sasa unaweza kuunda tovuti, maduka ya mtandaoni yenye M-Pesa, na mifumo ya biashara.\n\nFungua workspace yako: ${studioUrl}`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
 
   return deliverEmail({
     toEmail: params.toEmail,
-    subject: 'Karibu Selvix AI Builder — Akaunti yako iko tayari!',
+    subject: 'Karibu Selvix AI Builder - Akaunti yako iko tayari',
     text,
     html,
     unsubscribeUrl,
+    isTransactional: true,
   });
 }
 
@@ -438,55 +545,52 @@ export async function sendPasswordResetOtpEmail(params: {
     .map(
       (d) =>
         `<td style="padding:0 4px;">
-          <div style="width:40px;height:48px;line-height:48px;text-align:center;border-radius:10px;background:#22211E;border:1px solid #3F3E39;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;font-weight:800;color:#FFFFFF;">${escapeHtml(d)}</div>
+          <div style="width:40px;height:48px;line-height:48px;text-align:center;border-radius:10px;background:#22211E;border:1px solid #3F3E39;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;font-weight:700;color:#FFFFFF;">${escapeHtml(d)}</div>
         </td>`
     )
     .join('');
 
-  const structuredMarkupHtml = `<script type="application/ld+json">
-  {
-    "@context": "http://schema.org",
-    "@type": "EmailMessage",
-    "potentialAction": {
-      "@type": "ConfirmAction",
-      "name": "Copy code ${escapeHtml(params.otpCode)}"
-    },
-    "description": "Your verification code is ${escapeHtml(params.otpCode)}"
-  }
-  </script>`;
-
+  const heading = `${firstName}, here is your PIN ${params.otpCode}`;
   const html = renderSelvixBrandedEmailHtml({
-    preheader: `${firstName}, here's your PIN ${params.otpCode}`,
-    heading: `${firstName}, here's your PIN ${params.otpCode}`,
+    preheader: heading,
+    heading,
     recipientEmail: params.toEmail,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
     branding,
     unsubscribeUrl,
-    structuredMarkupHtml,
     bodyHtml: `
       <p style="margin:0 0 12px;">Hi <strong>${safeFirstName}</strong>,</p>
-      <p style="margin:0 0 18px;">Enter this code to complete your password reset on <strong>Selvix AI Builder</strong>:</p>
+      <p style="margin:0 0 18px;">Enter this verification code to complete your password reset on <strong>Selvix AI Builder</strong>:</p>
       <div style="margin:18px 0;padding:18px 16px;border-radius:14px;background:#1F1E1B;border:1px solid #33312D;text-align:center;">
-        <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#93C5FD;margin-bottom:12px;">Verification PIN · Tap or Copy</div>
+        <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#93C5FD;margin-bottom:12px;">Verification PIN</div>
         <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto 12px;">
           <tr>${digitBoxesHtml}</tr>
         </table>
-        <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:22px;font-weight:800;letter-spacing:4px;color:#FFFFFF;user-select:all;">${escapeHtml(params.otpCode)}</div>
+        <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:22px;font-weight:700;letter-spacing:4px;color:#FFFFFF;">${escapeHtml(params.otpCode)}</div>
       </div>
       <p style="margin:0 0 8px;font-size:13px;color:#A8A29E;">Namba hii itaisha muda wake baada ya <strong>dakika ${ttl}</strong>. Usimpe mtu yeyote namba hii.</p>
-      <p style="margin:0;font-size:13px;color:#78716C;">If you didn't request this PIN, you can safely ignore this email.</p>
+      <p style="margin:0;font-size:13px;color:#78716C;">If you did not request this PIN, you can safely ignore this email.</p>
     `,
   });
 
-  const text = `${firstName}, here's your PIN ${params.otpCode}\n\nYour verification code is ${params.otpCode}\n\nEnter this code to complete the reset on SELVIX AI BUILDER (expires in ${ttl} minutes).`;
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Hi ${firstName},\n\nEnter this verification code to complete your password reset on Selvix AI Builder:\n\nVerification PIN: ${params.otpCode}\n\nThis code expires in ${ttl} minutes. If you did not request this PIN, you can safely ignore this email.`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
 
   return deliverEmail({
     toEmail: params.toEmail,
-    subject: `${firstName}, here's your PIN ${params.otpCode}`,
+    subject: `${firstName}, your Selvix AI Builder verification code: ${params.otpCode}`,
     text,
     html,
     unsubscribeUrl,
+    isTransactional: true,
   });
 }
 
@@ -496,10 +600,11 @@ export async function sendPasswordChangedEmail(params: {
 }): Promise<EmailSendResult> {
   const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(params.toEmail);
   const safeName = escapeHtml(params.fullName || 'Builder');
+  const heading = 'Nenosiri Limebadilishwa kwa Usalama';
 
   const html = renderSelvixBrandedEmailHtml({
     preheader: 'Nenosiri la akaunti yako ya Selvix AI Builder limebadilishwa.',
-    heading: 'Nenosiri Limebadilishwa kwa Usalama',
+    heading,
     recipientEmail: params.toEmail,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
@@ -515,14 +620,23 @@ export async function sendPasswordChangedEmail(params: {
     `,
   });
 
-  const text = `Habari ${params.fullName || 'Builder'},\n\nNenosiri la akaunti yako ya SELVIX AI BUILDER limebadilishwa kikamilifu.\nIngia hapa: ${studioUrl}`;
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Habari ${params.fullName || 'Builder'},\n\nNenosiri la akaunti yako ya Selvix AI Builder limebadilishwa kikamilifu.\n\nIngia hapa: ${studioUrl}`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
 
   return deliverEmail({
     toEmail: params.toEmail,
-    subject: 'Usalama wa Akaunti — Nenosiri lako limebadilishwa',
+    subject: 'Usalama wa Akaunti - Nenosiri lako limebadilishwa',
     text,
     html,
     unsubscribeUrl,
+    isTransactional: true,
   });
 }
 
@@ -551,9 +665,10 @@ export async function sendProjectInviteVerificationEmail(params: {
       ? 'Owner'
       : 'Can view';
 
+  const heading = `Mwaliko wa Mradi: ${params.projectName}`;
   const html = renderSelvixBrandedEmailHtml({
     preheader: `${params.ownerName} amekualika kwenye mradi "${params.projectName}"`,
-    heading: `Mwaliko wa Mradi: ${params.projectName}`,
+    heading,
     recipientEmail: params.toEmail,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
@@ -576,7 +691,15 @@ export async function sendProjectInviteVerificationEmail(params: {
     `,
   });
 
-  const text = `Habari ${params.inviteeName || params.toEmail},\n\n${params.ownerName} (${params.ownerEmail}) amekualika kwenye mradi "${params.projectName}" (${roleLabel}) katika SELVIX AI BUILDER.\n\nFungua na uone mradi moja kwa moja hapa:\n${safeVerifyUrl}\n`;
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Habari ${params.inviteeName || params.toEmail},\n\n${params.ownerName} (${params.ownerEmail}) amekualika kwenye mradi "${params.projectName}" (${roleLabel}) katika Selvix AI Builder.\n\nFungua mradi hapa:\n${safeVerifyUrl}`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
 
   return deliverEmail({
     toEmail: params.toEmail,
@@ -584,6 +707,7 @@ export async function sendProjectInviteVerificationEmail(params: {
     text,
     html,
     unsubscribeUrl,
+    isTransactional: true,
   });
 }
 
@@ -596,10 +720,11 @@ export async function sendProjectInviteAcceptedEmail(params: {
   role: string;
 }): Promise<EmailSendResult> {
   const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(params.toEmail);
+  const heading = `Mshirika Amejiunga: ${params.projectName}`;
 
   const html = renderSelvixBrandedEmailHtml({
     preheader: `${params.collaboratorName} amejiunga kwenye mradi "${params.projectName}"`,
-    heading: `Mshirika Amejiunga: ${params.projectName}`,
+    heading,
     recipientEmail: params.toEmail,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
@@ -614,7 +739,15 @@ export async function sendProjectInviteAcceptedEmail(params: {
     `,
   });
 
-  const text = `Habari ${params.ownerName},\n\n${params.collaboratorName} (${params.collaboratorEmail}) amekubali mwaliko wa mradi "${params.projectName}".\nFungua workspace: ${studioUrl}`;
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Habari ${params.ownerName || 'Builder'},\n\n${params.collaboratorName} (${params.collaboratorEmail}) amekubali mwaliko wa mradi "${params.projectName}".\n\nFungua workspace: ${studioUrl}`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
 
   return deliverEmail({
     toEmail: params.toEmail,
@@ -622,6 +755,7 @@ export async function sendProjectInviteAcceptedEmail(params: {
     text,
     html,
     unsubscribeUrl,
+    isTransactional: true,
   });
 }
 
@@ -634,10 +768,11 @@ export async function sendDeploymentLiveEmail(params: {
 }): Promise<EmailSendResult> {
   const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(params.toEmail);
   const safeLiveUrl = sanitizeHttpUrl(params.liveUrl) || studioUrl;
+  const heading = `${params.projectName} Iko Hewani Sasa`;
 
   const html = renderSelvixBrandedEmailHtml({
-    preheader: `App yako "${params.projectName}" iko hewani!`,
-    heading: `${params.projectName} Iko Hewani Sasa!`,
+    preheader: `App yako "${params.projectName}" iko hewani.`,
+    heading,
     recipientEmail: params.toEmail,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
@@ -645,7 +780,7 @@ export async function sendDeploymentLiveEmail(params: {
     unsubscribeUrl,
     bodyHtml: `
       <p style="margin:0 0 14px;">Habari <strong>${escapeHtml(params.fullName || 'Builder')}</strong>,</p>
-      <p style="margin:0 0 14px;">Hongera! Mradi wako <strong>${escapeHtml(params.projectName)}</strong> (${escapeHtml(params.environment || 'production')}) umefanikiwa kuchapishwa na sasa unapatikana mtandaoni.</p>
+      <p style="margin:0 0 14px;">Hongera, mradi wako <strong>${escapeHtml(params.projectName)}</strong> (${escapeHtml(params.environment || 'production')}) umefanikiwa kuchapishwa na sasa unapatikana mtandaoni.</p>
       <div style="margin:22px 0;">
         <a href="${escapeHtml(safeLiveUrl)}" style="display:inline-block;padding:12px 24px;border-radius:11px;background:#16A34A;color:#FFFFFF;font-weight:700;font-size:14px;text-decoration:none;">Tembelea Tovuti Yako Live &rarr;</a>
       </div>
@@ -653,14 +788,23 @@ export async function sendDeploymentLiveEmail(params: {
     `,
   });
 
-  const text = `Habari ${params.fullName || 'Builder'},\n\nMradi wako "${params.projectName}" sasa uko hewani: ${safeLiveUrl}`;
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Habari ${params.fullName || 'Builder'},\n\nMradi wako "${params.projectName}" (${params.environment || 'production'}) sasa uko hewani:\n${safeLiveUrl}`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
 
   return deliverEmail({
     toEmail: params.toEmail,
-    subject: `Live Sasa: "${params.projectName}" imechapishwa!`,
+    subject: `Live Sasa: "${params.projectName}" imechapishwa`,
     text,
     html,
     unsubscribeUrl,
+    isTransactional: true,
   });
 }
 
@@ -674,10 +818,11 @@ export async function sendPaymentReceiptEmail(params: {
   reference: string;
 }): Promise<EmailSendResult> {
   const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(params.toEmail);
+  const heading = 'Malipo Yamethibitishwa';
 
   const html = renderSelvixBrandedEmailHtml({
-    preheader: `Malipo yamethibitishwa — +${params.creditsAdded} AI credits zimeongezwa.`,
-    heading: 'Malipo Yamethibitishwa',
+    preheader: `Malipo yamethibitishwa - ${params.creditsAdded} AI credits zimeongezwa.`,
+    heading,
     recipientEmail: params.toEmail,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
@@ -698,14 +843,23 @@ export async function sendPaymentReceiptEmail(params: {
     `,
   });
 
-  const text = `Habari ${params.fullName || 'Builder'},\n\nMalipo yako (${params.currency} ${params.amount}) yamethibitishwa. Mpango: ${params.planTier}, Credits: +${params.creditsAdded}, Ref: ${params.reference}.`;
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Habari ${params.fullName || 'Builder'},\n\nMalipo yako (${params.currency} ${params.amount.toLocaleString()}) yamethibitishwa.\nMpango: ${params.planTier.toUpperCase()}\nSalio: +${params.creditsAdded} AI credits\nReference: ${params.reference}\n\nEndelea kujenga: ${studioUrl}`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
 
   return deliverEmail({
     toEmail: params.toEmail,
-    subject: `Risiti ya Malipo — +${params.creditsAdded} AI Credits (${params.reference})`,
+    subject: `Risiti ya Malipo - Selvix AI Builder (${params.reference})`,
     text,
     html,
     unsubscribeUrl,
+    isTransactional: true,
   });
 }
 
@@ -716,10 +870,11 @@ export async function sendReferralRewardEmail(params: {
   referredEmail?: string;
 }): Promise<EmailSendResult> {
   const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(params.toEmail);
+  const heading = `Umepata +${params.creditsEarned} Credits za Mwaliko`;
 
   const html = renderSelvixBrandedEmailHtml({
-    preheader: `Umepewa zawadi ya +${params.creditsEarned} AI credits!`,
-    heading: `Umepata +${params.creditsEarned} Credits za Mwaliko!`,
+    preheader: `Umepewa zawadi ya +${params.creditsEarned} AI credits.`,
+    heading,
     recipientEmail: params.toEmail,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
@@ -727,21 +882,30 @@ export async function sendReferralRewardEmail(params: {
     unsubscribeUrl,
     bodyHtml: `
       <p style="margin:0 0 14px;">Habari <strong>${escapeHtml(params.fullName || 'Builder')}</strong>,</p>
-      <p style="margin:0 0 14px;">Hongera! Mtu uliyemwalika kujiunga na <strong>Selvix AI Builder</strong> ameanza kutumia jukwaa, na umeongezewa <strong>+${params.creditsEarned} AI credits</strong> moja kwa moja kwenye akaunti yako.</p>
+      <p style="margin:0 0 14px;">Hongera, mtu uliyemwalika kujiunga na <strong>Selvix AI Builder</strong> ameanza kutumia jukwaa, na umeongezewa <strong>+${params.creditsEarned} AI credits</strong> moja kwa moja kwenye akaunti yako.</p>
       <div style="margin:22px 0;">
         <a href="${escapeHtml(studioUrl)}" style="display:inline-block;padding:12px 24px;border-radius:11px;background:#2563EB;color:#FFFFFF;font-weight:700;font-size:14px;text-decoration:none;">Tumia Credits Zako Sasa</a>
       </div>
     `,
   });
 
-  const text = `Habari ${params.fullName || 'Builder'},\n\nUmepata +${params.creditsEarned} AI credits kutoka kwenye mwaliko wako wa SELVIX AI BUILDER!`;
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Habari ${params.fullName || 'Builder'},\n\nUmepata +${params.creditsEarned} AI credits kutoka kwenye mwaliko wako wa Selvix AI Builder.\n\nTumia credits zako: ${studioUrl}`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
 
   return deliverEmail({
     toEmail: params.toEmail,
-    subject: `Zawadi ya Mwaliko: Umepokea +${params.creditsEarned} AI Credits!`,
+    subject: `Zawadi ya Mwaliko - Credits za Selvix AI Builder`,
     text,
     html,
     unsubscribeUrl,
+    isTransactional: true,
   });
 }
 
@@ -792,9 +956,10 @@ export async function sendAdminManualNotificationEmail(params: {
         </div>`
       : '';
 
+  const heading = params.heading || params.subject;
   const html = renderSelvixBrandedEmailHtml({
     preheader: params.subject,
-    heading: params.heading || params.subject,
+    heading,
     recipientEmail: emailNorm,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
@@ -808,7 +973,15 @@ export async function sendAdminManualNotificationEmail(params: {
     `,
   });
 
-  const text = `Hey ${firstName},\n\n${params.messageBody.replace(/\{name\}/gi, firstName)}${safeCtaUrl ? `\n\n${params.ctaLabel || 'Open'}: ${safeCtaUrl}` : ''}\n\nBest,\nTeam Selvix AI Builder`;
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Hey ${firstName},\n\n${params.messageBody.replace(/\{name\}/gi, firstName)}${safeCtaUrl ? `\n\n${params.ctaLabel || 'Open'}: ${safeCtaUrl}` : ''}`,
+    recipientEmail: emailNorm,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
 
   return deliverEmail({
     toEmail: emailNorm,
