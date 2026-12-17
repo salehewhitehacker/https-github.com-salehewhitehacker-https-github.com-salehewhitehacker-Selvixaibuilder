@@ -17,6 +17,7 @@ import { previewRouter } from './src/server/routes/previewRoutes.ts';
 import { projectSharingRouter } from './src/server/routes/projectSharingRoutes.ts';
 import { publicCatalogRouter } from './src/server/routes/publicCatalogRoutes.ts';
 import { referralRouter } from './src/server/routes/referralRoutes.ts';
+import { runtimeRouter } from './src/server/routes/runtimeRoutes.ts';
 import { uploadRouter } from './src/server/routes/uploadRoutes.ts';
 import { getEffectiveGeminiRuntimeConfig } from './src/server/services/admin/platformCatalogService.ts';
 
@@ -88,6 +89,7 @@ async function startServer() {
   app.use('/api/auth', express.json({ limit: '16mb' }), publicAuthRouter);
   app.use('/api/public', publicCatalogRouter);
   app.use('/api/preview', previewRouter);
+  app.use('/api/runtime', express.json({ limit: '10mb' }), runtimeRouter);
   app.use('/api/analytics', analyticsRouter);
   app.use('/api/deployments', express.json({ limit: '12mb' }), deploymentRouter);
   app.use('/api/integrations', express.json({ limit: '6mb' }), integrationsRouter);

@@ -3,16 +3,18 @@ import type {
   AIFileMutation,
   AIUsageRecord,
   ConversationMessage,
-  FileLanguage,
+  DatabaseTargetId,
   GeneratedFile,
   LinkAccessPermission,
   Project,
   ProjectCollaborator,
+  ProjectStackId,
   ProjectVersion,
   ProjectVisibility,
   TemplateDefinition,
   UserProfile,
 } from '../../shared/types/models.ts';
+import { inferFileLanguage } from '../../shared/runtime/stackCatalog.ts';
 import {
   localProjectStorage,
   type WorkspaceSettings,
@@ -29,14 +31,8 @@ export function slugifySubdomain(name: string): string {
   return cleaned || 'selvix-app';
 }
 
-function inferLanguage(path: string): FileLanguage {
-  if (path.endsWith('.tsx')) return 'tsx';
-  if (path.endsWith('.ts')) return 'typescript';
-  if (path.endsWith('.css')) return 'css';
-  if (path.endsWith('.html')) return 'html';
-  if (path.endsWith('.json')) return 'json';
-  if (path.endsWith('.md')) return 'markdown';
-  return 'javascript';
+function inferLanguage(path: string) {
+  return inferFileLanguage(path);
 }
 
 function dedupeProjectsById(list: Project[]): Project[] {
@@ -446,6 +442,29 @@ export function useProjects() {
     );
   }, []);
 
+  const updateProjectStack = useCallback(
+    (
+      projectId: string,
+      targetStack?: ProjectStackId,
+      targetDatabase?: DatabaseTargetId
+    ) => {
+      const now = new Date().toISOString();
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                ...(targetStack !== undefined ? { targetStack } : {}),
+                ...(targetDatabase !== undefined ? { targetDatabase } : {}),
+                updatedAt: now,
+              }
+            : p
+        )
+      );
+    },
+    []
+  );
+
   const mergeOwnedProjectsFromServer = useCallback(
     (serverProjects: Project[], targetUid: string, deletedIds?: Set<string>) => {
       if (!targetUid || targetUid !== userProfile.id) return;
@@ -612,6 +631,7 @@ export function useProjects() {
     deleteProject,
     updateProjectSharing,
     updateProjectSubdomain,
+    updateProjectStack,
     mergeOwnedProjectsFromServer,
     mergeSharedProjects,
     upsertSharedProject,

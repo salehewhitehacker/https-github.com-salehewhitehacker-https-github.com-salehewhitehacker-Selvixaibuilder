@@ -5,8 +5,8 @@ import type {
   AttachmentCategory,
 } from '../../shared/types/models.ts';
 
-const MAX_PROMPT_LENGTH = 8000;
-const MAX_FILES_COUNT = 45;
+const MAX_PROMPT_LENGTH = 16000;
+const MAX_FILES_COUNT = 80;
 const MAX_FILE_BYTES = 150_000;
 const MAX_ATTACHMENTS_COUNT = 6;
 const MAX_ATTACHMENT_BASE64_CHARS = 7_500_000;
@@ -186,6 +186,14 @@ export function validateAIBuildRequest(
       typeof body.projectName === 'string' && body.projectName.trim()
         ? body.projectName.trim().slice(0, 80)
         : 'Untitled Project',
+    targetStack:
+      typeof body.targetStack === 'string' && body.targetStack.trim()
+        ? (body.targetStack.trim().slice(0, 40) as AIBuildRequest['targetStack'])
+        : undefined,
+    targetDatabase:
+      typeof body.targetDatabase === 'string' && body.targetDatabase.trim()
+        ? (body.targetDatabase.trim().slice(0, 30) as AIBuildRequest['targetDatabase'])
+        : undefined,
     existingFiles: normalizedFiles,
     conversationHistory: normalizedHistory,
     attachments: normalizedAttachments,
@@ -231,5 +239,60 @@ export function validateBundleRequest(
   }
 
   req.body = { files: cleanFiles };
+  next();
+}
+
+export function validateSandboxRequest(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  const body = req.body as
+    | {
+        files?: Array<{ path: string; content: string }>;
+        action?: string;
+        targetStack?: string;
+      }
+    | undefined;
+  if (!body || !Array.isArray(body.files) || body.files.length === 0) {
+    res.status(400).json({ error: 'Request must include a non-empty files array.' });
+    return;
+  }
+  if (body.files.length > MAX_FILES_COUNT) {
+    res.status(400).json({ error: `Too many files (max ${MAX_FILES_COUNT}).` });
+    return;
+  }
+
+  const cleanFiles: Array<{ path: string; content: string }> = [];
+  for (const file of body.files) {
+    if (!file || typeof file.path !== 'string' || typeof file.content !== 'string') {
+      res.status(400).json({ error: 'Invalid file entry.' });
+      return;
+    }
+    const safePath = sanitizeVirtualPath(file.path);
+    if (!safePath) {
+      res.status(400).json({ error: `Unsafe file path: ${file.path}` });
+      return;
+    }
+    if (file.content.length > MAX_FILE_BYTES) {
+      res.status(400).json({ error: `File "${safePath}" exceeds size limit.` });
+      return;
+    }
+    cleanFiles.push({ path: safePath, content: file.content });
+  }
+
+  const action =
+    body.action === 'validate' || body.action === 'test' || body.action === 'run'
+      ? body.action
+      : 'run';
+
+  req.body = {
+    files: cleanFiles,
+    action,
+    targetStack:
+      typeof body.targetStack === 'string' && body.targetStack.trim()
+        ? body.targetStack.trim().slice(0, 40)
+        : undefined,
+  };
   next();
 }

@@ -5,6 +5,9 @@ import type {
   CollaboratorRole,
   GeneratedMediaItem,
   PreviewBundleResult,
+  ProjectStackId,
+  RuntimeCapabilitiesResponseDTO,
+  SandboxExecutionResult,
 } from '../../shared/types/models.ts';
 
 export interface HealthResponse {
@@ -135,6 +138,45 @@ export async function bundleProjectForPreview(
   }
 
   return data as PreviewBundleResult;
+}
+
+export async function fetchRuntimeCapabilities(
+  refresh = false
+): Promise<RuntimeCapabilitiesResponseDTO> {
+  const res = await fetch(
+    `/api/runtime/capabilities${refresh ? '?refresh=1' : ''}`
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      typeof data.error === 'string'
+        ? data.error
+        : `Failed to check runtime capabilities (${res.status}).`
+    );
+  }
+  return data as RuntimeCapabilitiesResponseDTO;
+}
+
+export async function executeProjectSandboxApi(params: {
+  files: Array<{ path: string; content: string }>;
+  action: 'validate' | 'run' | 'test';
+  targetStack?: ProjectStackId;
+}): Promise<SandboxExecutionResult> {
+  const res = await fetch('/api/runtime/execute', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      typeof data.error === 'string'
+        ? data.error
+        : `Sandbox execution failed (${res.status}).`
+    );
+  }
+  return data as SandboxExecutionResult;
 }
 
 export async function generateStudioImagesApi(params: {

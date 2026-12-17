@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
-import type { Project } from '../../shared/types/models.ts';
+import { detectProjectStack } from '../../shared/runtime/stackCatalog.ts';
+import type { PreviewBundleResult, Project } from '../../shared/types/models.ts';
 import {
   buildTamperProofWatermarkHtml,
   injectSelvixFaviconInHtml,
@@ -41,8 +42,15 @@ export async function exportProjectAsZip(
     }
   }
 
-  // Ensure runnable scaffold files exist if not already present in project.files
-  if (!project.files['package.json']) {
+  const fileEntries = Object.values(project.files).map((f) => ({
+    path: f.path,
+    content: f.content,
+  }));
+  const detectedStack = detectProjectStack(fileEntries, project.targetStack);
+  const isReactVite = detectedStack === 'react-vite';
+
+  // Ensure React/Vite scaffold files exist ONLY for React+Vite projects
+  if (isReactVite && !project.files['package.json']) {
     zip.file(
       'package.json',
       JSON.stringify(
@@ -77,7 +85,7 @@ export async function exportProjectAsZip(
     );
   }
 
-  if (!project.files['index.html']) {
+  if (isReactVite && !project.files['index.html']) {
     const wm = includeWatermark
       ? buildTamperProofWatermarkHtml({ builderUrl: getClientDomainConfig().studioUrl })
       : '';
@@ -100,7 +108,7 @@ export async function exportProjectAsZip(
     );
   }
 
-  if (!project.files['src/main.tsx']) {
+  if (isReactVite && !project.files['src/main.tsx']) {
     zip.file(
       'src/main.tsx',
       `import { StrictMode } from 'react';
@@ -117,7 +125,7 @@ createRoot(document.getElementById('root')!).render(
     );
   }
 
-  if (!project.files['vite.config.ts']) {
+  if (isReactVite && !project.files['vite.config.ts']) {
     zip.file(
       'vite.config.ts',
       `import { defineConfig } from 'vite';
@@ -182,11 +190,38 @@ export async function exportUniversalWebBundle(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ files: filesArr }),
   });
-  const bundleData = (await bundleRes.json().catch(() => ({}))) as {
-    success?: boolean;
-    code?: string;
-    css?: string;
-  };
+  const bundleData = (await bundleRes.json().catch(() => ({}))) as PreviewBundleResult;
+
+  if (bundleData.previewType === 'non-browser') {
+    throw new Error(
+      `This ${bundleData.nonBrowserInfo?.detectedStack || 'project'} codebase is not a static browser site. Use "Full Source ZIP" to download all source files.`
+    );
+  }
+
+  if (bundleData.previewType === 'static-web' && bundleData.success && bundleData.htmlDocument) {
+    let staticHtml = includeWatermark
+      ? injectSelvixFaviconInHtml(bundleData.htmlDocument)
+      : bundleData.htmlDocument;
+    if (includeWatermark) {
+      const wm = buildTamperProofWatermarkHtml({ builderUrl: getClientDomainConfig().studioUrl });
+      staticHtml = staticHtml.includes('</body>')
+        ? staticHtml.replace('</body>', `${wm}\n  </body>`)
+        : `${staticHtml}\n${wm}`;
+    }
+    zip.file('index.html', staticHtml);
+    zip.file('404.html', staticHtml);
+    zip.file('_redirects', '/* /index.html 200\n');
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}-universal-web.zip`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return;
+  }
 
   if (!bundleRes.ok || !bundleData.success || !bundleData.code) {
     throw new Error('Project must compile cleanly before downloading the Universal Web Bundle.');

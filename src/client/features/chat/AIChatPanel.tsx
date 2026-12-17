@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Cpu,
   Crosshair,
   Download,
   FileCode2,
@@ -32,11 +33,14 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { getStackCatalogEntry } from '../../../shared/runtime/stackCatalog.ts';
 import type {
   CollaboratorRole,
   ConversationMessage,
+  DatabaseTargetId,
   GeneratedMediaItem,
   Project,
+  ProjectStackId,
   ProjectVersion,
   PromptAttachment,
   SelectedPreviewElement,
@@ -69,6 +73,9 @@ interface AIChatPanelProps {
   onHistoryTabChange?: (tab: 'timeline' | 'projects') => void;
   selectedElement?: SelectedPreviewElement | null;
   onClearSelectedElement?: () => void;
+  targetStack?: ProjectStackId;
+  targetDatabase?: DatabaseTargetId;
+  onOpenStackSelector?: () => void;
   onSendPrompt: (
     prompt: string,
     mode: 'build' | 'plan',
@@ -86,10 +93,10 @@ interface AIChatPanelProps {
 }
 
 const THINKING_PHASES = [
-  'Architect is analyzing your prompt & UI structure...',
-  'Coder is generating clean TypeScript & Tailwind components...',
-  'Auto-Debugger is verifying imports & preview compilation...',
-  'Finalizing live workspace update...',
+  'Architect is analyzing requirements, stack & data model...',
+  'Coder is writing modular production files & tests...',
+  'Sandbox Validator is running compiler & syntax verification...',
+  'Finalizing workspace update...',
 ];
 
 function formatRelativeTime(isoDate: string): string {
@@ -213,6 +220,9 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   onHistoryTabChange,
   selectedElement = null,
   onClearSelectedElement,
+  targetStack = 'auto',
+  targetDatabase = 'auto',
+  onOpenStackSelector,
   onSendPrompt,
   onStopGeneration,
   onSelectFile,
@@ -1682,6 +1692,22 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                 >
                   {mode === 'plan' ? 'Plan Mode' : 'Build Mode'}
                 </button>
+
+                {onOpenStackSelector && (
+                  <button
+                    type="button"
+                    onClick={onOpenStackSelector}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors truncate max-w-[125px]"
+                    title={`Target Stack: ${targetStack === 'auto' ? 'Auto-Detect' : getStackCatalogEntry(targetStack).label} · DB: ${targetDatabase}`}
+                  >
+                    <Cpu className="w-3 h-3 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
+                    <span className="truncate">
+                      {targetStack === 'auto'
+                        ? 'Auto'
+                        : getStackCatalogEntry(targetStack).shortLabel}
+                    </span>
+                  </button>
+                )}
               </div>
 
               <button

@@ -1,11 +1,144 @@
 export type FileLanguage =
   | 'typescript'
   | 'tsx'
+  | 'javascript'
+  | 'jsx'
   | 'css'
   | 'html'
   | 'json'
   | 'markdown'
-  | 'javascript';
+  | 'python'
+  | 'php'
+  | 'java'
+  | 'csharp'
+  | 'go'
+  | 'rust'
+  | 'dart'
+  | 'kotlin'
+  | 'swift'
+  | 'sql'
+  | 'c'
+  | 'cpp'
+  | 'vue'
+  | 'svelte'
+  | 'yaml'
+  | 'toml'
+  | 'xml'
+  | 'shell'
+  | 'plaintext';
+
+export type ProjectStackId =
+  | 'auto'
+  | 'react-vite'
+  | 'nextjs'
+  | 'vue'
+  | 'nuxt'
+  | 'angular'
+  | 'svelte'
+  | 'html-css-js'
+  | 'node-express'
+  | 'nestjs'
+  | 'python-fastapi'
+  | 'python-django'
+  | 'python-cli'
+  | 'php-laravel'
+  | 'java-spring'
+  | 'csharp-aspnet'
+  | 'go-api'
+  | 'rust-cli'
+  | 'flutter-dart'
+  | 'kotlin-android'
+  | 'swift-ios'
+  | 'c-cli'
+  | 'cpp-cli'
+  | 'sql-database';
+
+export type DatabaseTargetId =
+  | 'auto'
+  | 'postgresql'
+  | 'mysql'
+  | 'mongodb'
+  | 'sqlite'
+  | 'redis'
+  | 'supabase'
+  | 'none';
+
+export type StackVerificationTier =
+  | 'native_execute'
+  | 'browser_preview'
+  | 'static_check_only';
+
+export interface RuntimeBinaryStatusDTO {
+  id: string;
+  label: string;
+  command: string;
+  available: boolean;
+  version: string | null;
+}
+
+export interface StackRuntimeCapabilityDTO {
+  id: Exclude<ProjectStackId, 'auto'>;
+  label: string;
+  category: 'frontend' | 'backend' | 'mobile' | 'systems' | 'database';
+  languages: string[];
+  verificationTier: StackVerificationTier;
+  canPreviewInBrowser: boolean;
+  canExecuteOnServer: boolean;
+  canRunTestsOnServer: boolean;
+  requiredBinary: string | null;
+  binaryInstalled: boolean;
+  binaryVersion: string | null;
+  notes: string;
+}
+
+export interface RuntimeCapabilitiesResponseDTO {
+  probedAt: string;
+  hostOs: string;
+  binaries: RuntimeBinaryStatusDTO[];
+  stacks: StackRuntimeCapabilityDTO[];
+  databases: Array<{
+    id: Exclude<DatabaseTargetId, 'auto' | 'none'>;
+    label: string;
+    localEngineAvailable: boolean;
+    engineDetail: string;
+  }>;
+}
+
+export interface SandboxDiagnostic {
+  file?: string;
+  line?: number;
+  column?: number;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+  tool: string;
+}
+
+export interface SqlTableResult {
+  statement: string;
+  columns: string[];
+  rows: Array<Array<string | number | boolean | null>>;
+  rowCount: number;
+}
+
+export interface SandboxExecutionResult {
+  success: boolean;
+  action: 'validate' | 'run' | 'test';
+  detectedStack: Exclude<ProjectStackId, 'auto'>;
+  executionStatus:
+    | 'executed'
+    | 'validated_only'
+    | 'runtime_unavailable_on_host'
+    | 'failed';
+  runtimeUsed: string;
+  commandRun: string;
+  durationMs: number;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  diagnostics: SandboxDiagnostic[];
+  sqlTables?: SqlTableResult[];
+  installHint?: string;
+}
 
 export type PlanTier =
   | 'Free'
@@ -160,6 +293,8 @@ export interface Project {
   versions: ProjectVersion[];
   starred: boolean;
   lastPrompt?: string;
+  targetStack?: ProjectStackId;
+  targetDatabase?: DatabaseTargetId;
   createdAt: string;
   updatedAt: string;
 }
@@ -207,6 +342,8 @@ export interface AIBuildRequest {
   prompt: string;
   mode: 'build' | 'plan' | 'fix';
   projectName: string;
+  targetStack?: ProjectStackId;
+  targetDatabase?: DatabaseTargetId;
   existingFiles: Array<{ path: string; content: string }>;
   conversationHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
   attachments?: AIBuildAttachmentInput[];
@@ -224,10 +361,12 @@ export interface AIBuildResponse {
   assistantMessage: string;
   plan: string[];
   projectTitle?: string;
+  detectedStack?: Exclude<ProjectStackId, 'auto'>;
   files: AIFileMutation[];
   generatedImages?: GeneratedMediaItem[];
   suggestedFollowUps?: string[];
   toolSteps?: ToolStepSummary[];
+  validationSummary?: SandboxExecutionResult;
   creditsCharged?: number;
   agentPipeline?: {
     architectModel: string;
@@ -245,8 +384,15 @@ export interface AIBuildResponse {
 
 export interface PreviewBundleResult {
   success: boolean;
+  previewType?: 'react' | 'static-web' | 'non-browser';
+  entryFile?: string;
   code?: string;
   css?: string;
+  htmlDocument?: string;
+  nonBrowserInfo?: {
+    detectedStack: Exclude<ProjectStackId, 'auto'>;
+    reason: string;
+  };
   errors?: Array<{
     text: string;
     file?: string;

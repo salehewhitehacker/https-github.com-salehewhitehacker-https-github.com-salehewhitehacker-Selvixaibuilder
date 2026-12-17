@@ -14,6 +14,7 @@ import type {
   AdminSessionInfo,
   AppRoute,
   CustomerStoryDTO,
+  DatabaseTargetId,
   DomainConfigDTO,
   LandingMarqueeConfigDTO,
   LandingStackConfigDTO,
@@ -22,6 +23,7 @@ import type {
   PlanConfigDTO,
   PlanTier,
   PlatformTemplateSummary,
+  ProjectStackId,
   PromptAttachment,
   ReferralSettingsDTO,
   ResourceSlug,
@@ -225,6 +227,7 @@ export default function App() {
     deleteProject,
     updateProjectSharing,
     updateProjectSubdomain,
+    updateProjectStack,
     mergeOwnedProjectsFromServer,
     mergeSharedProjects,
     upsertSharedProject,
@@ -250,6 +253,8 @@ export default function App() {
     prompt: string;
     mode: 'build' | 'plan';
     attachments?: PromptAttachment[];
+    targetStack?: ProjectStackId;
+    targetDatabase?: DatabaseTargetId;
   } | null>(null);
 
   // Live catalog from Cloud SQL PostgreSQL (templates, pricing plans & legal documents)
@@ -919,17 +924,26 @@ export default function App() {
   );
 
   const handleStartFromPrompt = useCallback(
-    (prompt: string, mode: 'build' | 'plan', attachments?: PromptAttachment[]) => {
-      createBlankProject('Untitled App', prompt.slice(0, 120));
-      setPendingPrompt({ prompt, mode, attachments });
+    (
+      prompt: string,
+      mode: 'build' | 'plan',
+      attachments?: PromptAttachment[],
+      targetStack?: ProjectStackId,
+      targetDatabase?: DatabaseTargetId
+    ) => {
+      const created = createBlankProject('Untitled App', prompt.slice(0, 120));
+      if (targetStack || targetDatabase) {
+        updateProjectStack(created.id, targetStack, targetDatabase);
+      }
+      setPendingPrompt({ prompt, mode, attachments, targetStack, targetDatabase });
       setRoute('builder');
       syncUrlForRoute('builder');
     },
-    [createBlankProject, syncUrlForRoute]
+    [createBlankProject, syncUrlForRoute, updateProjectStack]
   );
 
   const handleNewProject = useCallback(() => {
-    createBlankProject(`Project ${projects.length + 1}`, 'Custom React & TypeScript workspace');
+    createBlankProject(`Project ${projects.length + 1}`, 'Multi-language software workspace');
     setRoute('builder');
     syncUrlForRoute('builder');
   }, [createBlankProject, projects.length, syncUrlForRoute]);
@@ -1598,6 +1612,7 @@ export default function App() {
             }}
             onUpdateSharing={updateProjectSharing}
             onUpdateSubdomain={updateProjectSubdomain}
+            onUpdateProjectStack={updateProjectStack}
             onUpdateFiles={updateProjectFiles}
             onSaveSingleFile={saveSingleFile}
             onDeleteSingleFile={deleteSingleFile}

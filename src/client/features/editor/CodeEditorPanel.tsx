@@ -86,25 +86,77 @@ function buildFileTree(paths: string[]): FileTreeNode[] {
   return sortNodes(root);
 }
 
-function getMonacoLanguage(path: string): string {
+function getMonacoLanguage(rawPath: string): string {
+  const path = rawPath.toLowerCase();
+  const base = path.split('/').pop() || path;
+  if (base === 'dockerfile' || base.endsWith('.dockerfile')) return 'dockerfile';
   if (path.endsWith('.tsx') || path.endsWith('.ts')) return 'typescript';
-  if (path.endsWith('.jsx') || path.endsWith('.js')) return 'javascript';
-  if (path.endsWith('.css')) return 'css';
-  if (path.endsWith('.html')) return 'html';
+  if (path.endsWith('.jsx') || path.endsWith('.js') || path.endsWith('.mjs') || path.endsWith('.cjs')) {
+    return 'javascript';
+  }
+  if (path.endsWith('.css') || path.endsWith('.scss')) return 'css';
+  if (path.endsWith('.html') || path.endsWith('.htm') || path.endsWith('.vue') || path.endsWith('.svelte')) {
+    return 'html';
+  }
   if (path.endsWith('.json')) return 'json';
-  if (path.endsWith('.md')) return 'markdown';
+  if (path.endsWith('.md') || path.endsWith('.mdx')) return 'markdown';
+  if (path.endsWith('.py')) return 'python';
+  if (path.endsWith('.php')) return 'php';
+  if (path.endsWith('.java')) return 'java';
+  if (path.endsWith('.cs')) return 'csharp';
+  if (path.endsWith('.go')) return 'go';
+  if (path.endsWith('.rs')) return 'rust';
+  if (path.endsWith('.dart')) return 'dart';
+  if (path.endsWith('.kt') || path.endsWith('.kts')) return 'kotlin';
+  if (path.endsWith('.swift')) return 'swift';
+  if (path.endsWith('.sql')) return 'sql';
+  if (path.endsWith('.c') || path.endsWith('.h')) return 'c';
+  if (
+    path.endsWith('.cpp') ||
+    path.endsWith('.cc') ||
+    path.endsWith('.cxx') ||
+    path.endsWith('.hpp')
+  ) {
+    return 'cpp';
+  }
+  if (path.endsWith('.yml') || path.endsWith('.yaml')) return 'yaml';
+  if (path.endsWith('.xml') || path.endsWith('.csproj') || path.endsWith('.plist')) return 'xml';
+  if (path.endsWith('.sh') || path.endsWith('.bash')) return 'shell';
+  if (path.endsWith('.toml') || path.endsWith('.ini') || path.endsWith('.env') || path.endsWith('.env.example')) {
+    return 'ini';
+  }
   return 'plaintext';
 }
 
-function getFileBadge(name: string): { label: string; colorClass: string } {
+function getFileBadge(rawName: string): { label: string; colorClass: string } {
+  const name = rawName.toLowerCase();
   if (name.endsWith('.tsx')) return { label: 'TSX', colorClass: 'text-[#3B82F6]' };
   if (name.endsWith('.ts')) return { label: 'TS', colorClass: 'text-[#0EA5E9]' };
   if (name.endsWith('.jsx')) return { label: 'JSX', colorClass: 'text-[#60A5FA]' };
-  if (name.endsWith('.js')) return { label: 'JS', colorClass: 'text-amber-500' };
-  if (name.endsWith('.css')) return { label: 'CSS', colorClass: 'text-cyan-500' };
-  if (name.endsWith('.html')) return { label: 'HTML', colorClass: 'text-orange-500' };
+  if (name.endsWith('.js') || name.endsWith('.mjs')) return { label: 'JS', colorClass: 'text-amber-500' };
+  if (name.endsWith('.css') || name.endsWith('.scss')) return { label: 'CSS', colorClass: 'text-cyan-500' };
+  if (name.endsWith('.html') || name.endsWith('.htm')) return { label: 'HTML', colorClass: 'text-orange-500' };
   if (name.endsWith('.json')) return { label: 'JSON', colorClass: 'text-emerald-500' };
   if (name.endsWith('.md')) return { label: 'MD', colorClass: 'text-slate-400' };
+  if (name.endsWith('.py')) return { label: 'PY', colorClass: 'text-yellow-500' };
+  if (name.endsWith('.php')) return { label: 'PHP', colorClass: 'text-indigo-400' };
+  if (name.endsWith('.java')) return { label: 'JAVA', colorClass: 'text-red-500' };
+  if (name.endsWith('.cs')) return { label: 'C#', colorClass: 'text-purple-500' };
+  if (name.endsWith('.go')) return { label: 'GO', colorClass: 'text-sky-400' };
+  if (name.endsWith('.rs')) return { label: 'RS', colorClass: 'text-orange-600' };
+  if (name.endsWith('.dart')) return { label: 'DART', colorClass: 'text-teal-500' };
+  if (name.endsWith('.kt') || name.endsWith('.kts')) return { label: 'KT', colorClass: 'text-violet-500' };
+  if (name.endsWith('.swift')) return { label: 'SWIFT', colorClass: 'text-orange-500' };
+  if (name.endsWith('.sql')) return { label: 'SQL', colorClass: 'text-emerald-400' };
+  if (name.endsWith('.c') || name.endsWith('.h')) return { label: 'C', colorClass: 'text-blue-500' };
+  if (name.endsWith('.cpp') || name.endsWith('.cc') || name.endsWith('.hpp')) {
+    return { label: 'C++', colorClass: 'text-blue-600' };
+  }
+  if (name.endsWith('.vue')) return { label: 'VUE', colorClass: 'text-emerald-500' };
+  if (name.endsWith('.svelte')) return { label: 'SVELTE', colorClass: 'text-orange-500' };
+  if (name.endsWith('.yml') || name.endsWith('.yaml') || name.endsWith('.toml')) {
+    return { label: 'CFG', colorClass: 'text-slate-400' };
+  }
   return { label: 'FILE', colorClass: 'text-slate-400' };
 }
 

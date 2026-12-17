@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Code2,
   Columns2,
+  Cpu,
   Download,
   Eye,
   Globe,
@@ -21,16 +22,22 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
+import {
+  detectProjectStack,
+  getStackCatalogEntry,
+} from '../../shared/runtime/stackCatalog.ts';
 import type {
   AIUsageRecord,
   AppRoute,
   CollaboratorRole,
   ConversationMessage,
+  DatabaseTargetId,
   DomainConfigDTO,
   GeneratedMediaItem,
   LinkAccessPermission,
   Project,
   ProjectCollaborator,
+  ProjectStackId,
   ProjectVisibility,
   PromptAttachment,
   SelectedPreviewElement,
@@ -56,6 +63,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DeployModal } from '../components/DeployModal.tsx';
 import { RenameModal } from '../components/RenameModal.tsx';
 import { ShareProjectModal } from '../components/ShareProjectModal.tsx';
+import { StackSelectorModal } from '../components/StackSelectorModal.tsx';
 
 interface BuilderWorkspacePageProps {
   project: Project | null;
@@ -66,6 +74,8 @@ interface BuilderWorkspacePageProps {
     prompt: string;
     mode: 'build' | 'plan';
     attachments?: PromptAttachment[];
+    targetStack?: ProjectStackId;
+    targetDatabase?: DatabaseTargetId;
   } | null;
   onConsumePendingPrompt: () => void;
   aiConfigured: boolean | null;
@@ -86,6 +96,11 @@ interface BuilderWorkspacePageProps {
     }
   ) => void;
   onUpdateSubdomain: (projectId: string, slug: string) => void;
+  onUpdateProjectStack?: (
+    projectId: string,
+    targetStack?: ProjectStackId,
+    targetDatabase?: DatabaseTargetId
+  ) => void;
   onUpdateFiles: (
     projectId: string,
     mutations: Array<{ path: string; action: 'create' | 'update' | 'delete'; content: string }>,
@@ -124,6 +139,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   onDeleteProject,
   onUpdateSharing,
   onUpdateSubdomain,
+  onUpdateProjectStack,
   onUpdateFiles,
   onSaveSingleFile,
   onDeleteSingleFile,
@@ -156,6 +172,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deployOpen, setDeployOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [stackModalOpen, setStackModalOpen] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const zipMenuRef = useRef<HTMLDivElement | null>(null);
@@ -189,7 +206,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
       promptText: string,
       mode: 'build' | 'plan' | 'fix',
       errorContext?: string,
-      attachments?: PromptAttachment[]
+      attachments?: PromptAttachment[],
+      overrideStack?: ProjectStackId,
+      overrideDatabase?: DatabaseTargetId
     ) => {
       if (!project || isGenerating) return;
       if (project.isShared && project.sharedRole === 'viewer') {
@@ -237,6 +256,8 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             prompt: promptText,
             mode,
             projectName: project.name,
+            targetStack: overrideStack ?? project.targetStack,
+            targetDatabase: overrideDatabase ?? project.targetDatabase,
             existingFiles,
             conversationHistory,
             selectedElement: mode === 'fix' ? undefined : selectedElement ?? undefined,
@@ -259,6 +280,14 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
 
         setSelectedElement(null);
         setClickToEditActive(false);
+
+        if (
+          result.detectedStack &&
+          (!project.targetStack || project.targetStack === 'auto') &&
+          onUpdateProjectStack
+        ) {
+          onUpdateProjectStack(project.id, result.detectedStack, overrideDatabase ?? project.targetDatabase);
+        }
 
         if (result.projectTitle && project.name.startsWith('Untitled')) {
           onRenameProject(project.id, result.projectTitle);
@@ -371,6 +400,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
       onAppendMessages,
       onRenameProject,
       onUpdateFiles,
+      onUpdateProjectStack,
       onLogAIUsage,
     ]
   );
@@ -397,10 +427,10 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   // Trigger initial prompt & attachments passed from Dashboard hero composer
   useEffect(() => {
     if (project && pendingPrompt) {
-      const { prompt, mode, attachments } = pendingPrompt;
+      const { prompt, mode, attachments, targetStack, targetDatabase } = pendingPrompt;
       onConsumePendingPrompt();
       setMobileTab('chat');
-      executePrompt(prompt, mode, undefined, attachments);
+      executePrompt(prompt, mode, undefined, attachments, targetStack, targetDatabase);
     }
   }, [project, pendingPrompt, onConsumePendingPrompt, executePrompt]);
 
@@ -437,6 +467,11 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
     : !isPaidNoWatermarkTier(userProfile.planTier);
   const hasBuiltWebsite = hasBuiltWebsiteProject(project);
   const showBuiltPreviewWatermark = showWatermark && hasBuiltWebsite && !isGenerating;
+  const activeStackId = detectProjectStack(
+    Object.values(project.files),
+    project.targetStack
+  );
+  const activeStackMeta = getStackCatalogEntry(activeStackId);
 
   const canUndo = project.versions.length > 1;
 
@@ -522,6 +557,16 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               <PanelLeftClose className="w-3.5 h-3.5" />
             )}
             <span className="hidden xl:inline">{chatCollapsed ? 'Show Chat' : 'Hide Chat'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStackModalOpen(true)}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0]/50 transition-colors whitespace-nowrap"
+            title={`Active stack: ${activeStackMeta.label}. Click to change target language/framework or database.`}
+          >
+            <Cpu className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
+            <span>{activeStackMeta.shortLabel}</span>
           </button>
         </div>
 
@@ -669,10 +714,10 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                   <Code2 className="w-4 h-4 text-[#0B57D0] dark:text-[#60A5FA] shrink-0 mt-0.5" />
                   <div>
                     <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      Vite + React Source ZIP
+                      Full Source Code ZIP
                     </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Full TypeScript, Tailwind &amp; package.json source
+                      Complete project source, manifests, schemas &amp; tests
                     </div>
                   </div>
                 </button>
@@ -804,6 +849,16 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             onHistoryTabChange={setHistoryDrawerTab}
             selectedElement={selectedElement}
             onClearSelectedElement={() => setSelectedElement(null)}
+            targetStack={
+              project.targetStack ??
+              (Object.keys(project.files).length > 0
+                ? detectProjectStack(
+                    Object.values(project.files).map((f) => ({ path: f.path, content: f.content }))
+                  )
+                : 'auto')
+            }
+            targetDatabase={project.targetDatabase ?? 'auto'}
+            onOpenStackSelector={() => setStackModalOpen(true)}
             onSendPrompt={(p, m, att) => executePrompt(p, m, undefined, att)}
             onStopGeneration={() => abortRef.current?.abort()}
             onSelectFile={(path) => {
@@ -877,14 +932,23 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               onSaveFile={(path, content, snap) =>
                 onSaveSingleFile(project.id, path, content, snap)
               }
-              onCreateFile={(path) =>
-                onSaveSingleFile(
-                  project.id,
-                  path,
-                  `import React from 'react';\n\nexport default function Component() {\n  return <div className="p-4">New component</div>;\n}\n`,
-                  true
-                )
-              }
+              onCreateFile={(path) => {
+                const lower = path.toLowerCase();
+                const starter = lower.endsWith('.py')
+                  ? 'def main() -> None:\n    print("Hello from Python")\n\n\nif __name__ == "__main__":\n    main()\n'
+                  : lower.endsWith('.sql')
+                  ? '-- Database schema\nCREATE TABLE IF NOT EXISTS items (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL\n);\n'
+                  : lower.endsWith('.c')
+                  ? '#include <stdio.h>\n\nint main(void) {\n    printf("Hello, Selvix!\\n");\n    return 0;\n}\n'
+                  : lower.endsWith('.cpp')
+                  ? '#include <iostream>\n\nint main() {\n    std::cout << "Hello, Selvix!" << std::endl;\n    return 0;\n}\n'
+                  : lower.endsWith('.html')
+                  ? '<!doctype html>\n<html lang="en">\n<head><meta charset="UTF-8" /><title>App</title></head>\n<body><h1>Hello</h1></body>\n</html>\n'
+                  : lower.endsWith('.tsx') || lower.endsWith('.jsx')
+                  ? `import React from 'react';\n\nexport default function Component() {\n  return <div className="p-4">New component</div>;\n}\n`
+                  : '';
+                onSaveSingleFile(project.id, path, starter, true);
+              }}
               onDeleteFile={(path) => onDeleteSingleFile(project.id, path)}
               versions={project.versions}
               onRestoreVersion={(verId) => onRestoreVersion(project.id, verId)}
@@ -911,6 +975,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               projectName={project.name}
               studioUrl={domainConfig?.studioUrl || getClientDomainConfig().studioUrl}
               files={project.files}
+              targetStack={project.targetStack}
               autoRefresh={settings.autoRefreshPreview}
               isFullscreen={previewFullscreen}
               isGenerating={isGenerating}
@@ -928,7 +993,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                 setPreviewFullscreen(false);
                 setMobileTab('chat');
                 executePrompt(
-                  'Diagnose and fix the build/runtime error in this application while preserving existing features.',
+                  'Diagnose and fix the compiler/build/runtime error in this project while preserving existing features.',
                   'fix',
                   errSummary
                 );
@@ -998,6 +1063,15 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           onDeleteProject(project.id);
         }}
         onCancel={() => setDeleteOpen(false)}
+      />
+
+      <StackSelectorModal
+        open={stackModalOpen}
+        selectedStack={project.targetStack ?? 'auto'}
+        selectedDatabase={project.targetDatabase ?? 'auto'}
+        onSelectStack={(nextStack) => onUpdateProjectStack?.(project.id, nextStack, undefined)}
+        onSelectDatabase={(nextDb) => onUpdateProjectStack?.(project.id, undefined, nextDb)}
+        onClose={() => setStackModalOpen(false)}
       />
     </div>
   );

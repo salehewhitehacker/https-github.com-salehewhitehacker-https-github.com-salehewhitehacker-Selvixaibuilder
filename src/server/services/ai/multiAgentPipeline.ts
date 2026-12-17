@@ -4,13 +4,16 @@ import type {
   AIBuildResponse,
   AIFileMutation,
   GeneratedMediaItem,
+  SandboxExecutionResult,
   ToolStepSummary,
 } from '../../../shared/types/models.ts';
+import { detectProjectStack } from '../../../shared/runtime/stackCatalog.ts';
 import { sanitizeVirtualPath } from '../../middleware/validateInput.ts';
 import { sanitizeAntiWatermarkCode } from '../../../shared/watermark/selvixBadge.ts';
 import {
   buildSelvixStudioSystemInstruction,
   buildUserPromptPayload,
+  inferTargetStackFromRequest,
 } from '../../utils/promptTemplates.ts';
 import {
   getEffectiveGeminiRuntimeConfig,
@@ -18,7 +21,7 @@ import {
   shouldShowWatermarkForUser,
 } from '../admin/platformCatalogService.ts';
 import { getEffectiveDomainConfig } from '../deployment/domainManagementService.ts';
-import { bundleVirtualProject } from '../preview/bundlerService.ts';
+import { executeProjectInSandbox } from '../runtime/toolchainService.ts';
 import { createGeminiClientWithKey, MaintenanceModeError, MissingApiKeyError } from './geminiClient.ts';
 import { detectImageGenerationIntent, generateStudioImages } from './imageStudioService.ts';
 
@@ -235,7 +238,8 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
   );
 
   const geminiClient = cfg.apiKey ? createGeminiClientWithKey(cfg.apiKey) : null;
-  const promptPayload = buildUserPromptPayload(request);
+  const effectiveTargetStack = inferTargetStackFromRequest(request);
+  const promptPayload = buildUserPromptPayload(request, effectiveTargetStack);
 
   const multimodalParts: Array<
     { text: string } | { inlineData: { mimeType: string; data: string } }
@@ -341,7 +345,10 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
       : '';
 
   const domainCfg = await getEffectiveDomainConfig().catch(() => null);
-  const studioSystemInstruction = buildSelvixStudioSystemInstruction(domainCfg ?? undefined);
+  const studioSystemInstruction = buildSelvixStudioSystemInstruction(domainCfg ?? undefined, {
+    targetStack: effectiveTargetStack,
+    targetDatabase: request.targetDatabase,
+  });
 
   const enrichedPromptPayload =
     (architectPlanNote
@@ -475,19 +482,32 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
 
   let sanitizedFiles = sanitizeMutations(parsed.files ?? []);
   let autoFixed = false;
+  let finalValidation: SandboxExecutionResult | undefined;
 
-  // STAGE 3: AUTO-DEBUGGER — Validates compiled bundle & auto-fixes errors before client sees them
-  if (sanitizedFiles.length > 0 && request.mode !== 'plan' && geminiClient) {
-    const candidateFiles = mergeVirtualFiles(request.existingFiles, sanitizedFiles);
-    const validation = await bundleVirtualProject(candidateFiles);
-    if (!validation.success && validation.errors && validation.errors.length > 0) {
-      const errorText = validation.errors
-        .slice(0, 5)
-        .map((e) => `${e.file || 'src/App.tsx'}${e.line ? `:${e.line}` : ''} — ${e.text}`)
+  // STAGE 3: AUTO-DEBUGGER — Validates with real stack compiler/bundler/runtime & auto-fixes errors
+  if (sanitizedFiles.length > 0 && request.mode !== 'plan') {
+    let candidateFiles = mergeVirtualFiles(request.existingFiles, sanitizedFiles);
+    const resolvedCandidateStack = detectProjectStack(candidateFiles, request.targetStack);
+    let validation = await executeProjectInSandbox({
+      files: candidateFiles,
+      action: 'validate',
+      preferredStack: resolvedCandidateStack,
+    });
+    finalValidation = validation;
+
+    if (!validation.success && geminiClient) {
+      const errorLines = [
+        ...validation.diagnostics
+          .filter((d) => d.severity === 'error')
+          .slice(0, 8)
+          .map((d) => `${d.file || 'project'}${d.line ? `:${d.line}` : ''} [${d.tool}] — ${d.message}`),
+        validation.stderr ? validation.stderr.slice(0, 1200) : '',
+      ]
+        .filter(Boolean)
         .join('\n');
 
       try {
-        const repairPrompt = `Agent 3 (Auto-Debugger): The generated TypeScript/React code failed sandbox compilation with these errors:\n${errorText}\n\nFix ONLY the broken file(s) so bundleVirtualProject compiles cleanly with zero errors.\n\nFILES:\n${candidateFiles
+        const repairPrompt = `Agent 3 (Auto-Debugger): The generated ${resolvedCandidateStack} code failed validation (${validation.commandRun}) with these errors:\n${errorLines}\n\nFix ONLY the broken file(s) so validation passes cleanly with zero errors.\n\nFILES:\n${candidateFiles
           .map((f) => `--- FILE: ${f.path} ---\n${f.content}\n--- END FILE ---`)
           .join('\n\n')}`;
 
@@ -512,6 +532,14 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
           totalPromptTokens += fixRes.usageMetadata?.promptTokenCount ?? 0;
           totalCompletionTokens += fixRes.usageMetadata?.candidatesTokenCount ?? 0;
           totalTokens += fixRes.usageMetadata?.totalTokenCount ?? 0;
+
+          candidateFiles = mergeVirtualFiles(request.existingFiles, sanitizedFiles);
+          validation = await executeProjectInSandbox({
+            files: candidateFiles,
+            action: 'validate',
+            preferredStack: resolvedCandidateStack,
+          });
+          finalValidation = validation;
         }
       } catch {
         // Keep best-effort output if repair pass fails
@@ -525,18 +553,20 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
     status: 'done',
   });
 
-  if (autoFixed) {
-    toolSteps.push({
-      tool: 'Auto-Debugger',
-      detail: `Verified & repaired build cleanly with ${debuggerModel}`,
-      status: 'done',
-    });
-  } else if (sanitizedFiles.length > 0) {
-    toolSteps.push({
-      tool: 'Auto-Debugger',
-      detail: 'Compiled sandbox preview with 0 errors',
-      status: 'done',
-    });
+  if (finalValidation) {
+    if (autoFixed) {
+      toolSteps.push({
+        tool: 'Auto-Debugger',
+        detail: `${finalValidation.runtimeUsed}: repaired & verified (${finalValidation.success ? '0 errors' : 'remaining warnings/errors'})`,
+        status: 'done',
+      });
+    } else {
+      toolSteps.push({
+        tool: 'Sandbox Validator',
+        detail: `${finalValidation.runtimeUsed}: ${finalValidation.success ? 'verified cleanly' : 'found diagnostics'} (${finalValidation.durationMs}ms)`,
+        status: finalValidation.success ? 'done' : 'skipped',
+      });
+    }
   }
 
   // Zero-Cost Bug Fixing: fixing errors NEVER consumes user credits!
@@ -570,6 +600,13 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
     );
   }
 
+  const finalCandidateFiles = mergeVirtualFiles(request.existingFiles, sanitizedFiles);
+  const finalDetectedStack =
+    finalValidation?.detectedStack ??
+    (finalCandidateFiles.length > 0
+      ? detectProjectStack(finalCandidateFiles, request.targetStack)
+      : effectiveTargetStack);
+
   return {
     assistantMessage: finalMessage,
     plan: Array.isArray(parsed.plan)
@@ -579,10 +616,12 @@ export async function runMultiAgentAIBuilder(request: AIBuildRequest): Promise<A
       typeof parsed.projectTitle === 'string' && parsed.projectTitle.trim()
         ? parsed.projectTitle.trim().slice(0, 60)
         : undefined,
+    detectedStack: finalDetectedStack,
     files: sanitizedFiles,
     generatedImages: generatedImages.length > 0 ? generatedImages : undefined,
     suggestedFollowUps,
     toolSteps,
+    validationSummary: finalValidation,
     creditsCharged,
     agentPipeline: {
       architectModel,

@@ -2,15 +2,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ArrowUp,
+  Cpu,
   Layers,
   Palette,
   Star,
 } from 'lucide-react';
+import { getStackCatalogEntry } from '../../shared/runtime/stackCatalog.ts';
 import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
 import type {
   AppRoute,
+  DatabaseTargetId,
   PlatformTemplateSummary,
   Project,
+  ProjectStackId,
   PromptAttachment,
   TemplateDefinition,
 } from '../../shared/types/models.ts';
@@ -19,6 +23,7 @@ import {
   AttachmentPreviewStrip,
 } from '../components/AttachmentControls.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { StackSelectorModal } from '../components/StackSelectorModal.tsx';
 import {
   ImageLightboxModal,
   type LightboxImageItem,
@@ -40,7 +45,9 @@ interface DashboardPageProps {
   onStartFromPrompt: (
     prompt: string,
     mode: 'build' | 'plan',
-    attachments?: PromptAttachment[]
+    attachments?: PromptAttachment[],
+    targetStack?: ProjectStackId,
+    targetDatabase?: DatabaseTargetId
   ) => void;
   onOpenProject: (projectId: string) => void;
   onUseTemplate: (template: TemplateDefinition) => void;
@@ -80,6 +87,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [dockExpanded, setDockExpanded] = useState(true);
   const [isFocused, setIsFocused] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [selectedStack, setSelectedStack] = useState<ProjectStackId>('auto');
+  const [selectedDatabase, setSelectedDatabase] = useState<DatabaseTargetId>('auto');
+  const [stackModalOpen, setStackModalOpen] = useState(false);
 
   const {
     attachments,
@@ -171,7 +181,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     onStartFromPrompt(
       finalPrompt,
       mode,
-      attachments.length > 0 ? attachments : undefined
+      attachments.length > 0 ? attachments : undefined,
+      selectedStack,
+      selectedDatabase
     );
     setPrompt('');
     clearAttachments();
@@ -327,12 +339,27 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between gap-3 pt-1">
-                      {/* Left: Upgraded + Attachment Menu (Images, Docs, Code, Screenshots) */}
-                      <AttachmentPlusButton
-                        disabled={uploading}
-                        onSelectFiles={(files, category) => processFiles(files, category)}
-                        onOpenTemplates={canShowTemplates ? () => onNavigate('templates') : undefined}
-                      />
+                      {/* Left: + Attachment Menu & Target Stack Selector */}
+                      <div className="flex items-center gap-2">
+                        <AttachmentPlusButton
+                          disabled={uploading}
+                          onSelectFiles={(files, category) => processFiles(files, category)}
+                          onOpenTemplates={canShowTemplates ? () => onNavigate('templates') : undefined}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setStackModalOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors whitespace-nowrap"
+                          title="Choose programming language, framework & database"
+                        >
+                          <Cpu className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
+                          <span>
+                            {selectedStack === 'auto'
+                              ? 'Stack: Auto'
+                              : getStackCatalogEntry(selectedStack).shortLabel}
+                          </span>
+                        </button>
+                      </div>
 
                       {/* Right: Plan Toggle, Build Mode, Submit */}
                       <div className="flex items-center gap-2">
@@ -561,6 +588,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         onClose={() => setLightboxIndex(null)}
         onSaveAnnotatedImage={(dataUrl, filename) => attachDataUrl(dataUrl, filename, 'screenshot')}
         onRemovePending={removeAttachment}
+      />
+      <StackSelectorModal
+        open={stackModalOpen}
+        selectedStack={selectedStack}
+        selectedDatabase={selectedDatabase}
+        onSelectStack={setSelectedStack}
+        onSelectDatabase={setSelectedDatabase}
+        onClose={() => setStackModalOpen(false)}
       />
     </div>
   );
