@@ -1,46 +1,28 @@
-# syntax = docker/dockerfile:1
+ARG NODE_VERSION=22
+FROM node:${NODE_VERSION}-slim AS base
 
-# Adjust BUN_VERSION as desired
-ARG BUN_VERSION=1.3.14
-FROM oven/bun:${BUN_VERSION}-slim AS base
-
-LABEL fly_launch_runtime="Bun"
-
-# Bun app lives here
 WORKDIR /app
 
-# Set production environment
+FROM base AS prod-deps
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --engine-strict=false --no-audit --no-fund
+
+FROM base AS build
+COPY package.json package-lock.json ./
+RUN npm ci --include=dev --engine-strict=false --no-audit --no-fund
+COPY . .
+RUN NODE_OPTIONS="--max-old-space-size=2048" npm run build
+
+FROM base AS runtime
 ENV NODE_ENV="production"
 
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/server.cjs ./server.cjs
+COPY --from=build /app/firebase-applet-config.json ./firebase-applet-config.json
+COPY --from=build /app/supabase ./supabase
 
-# Throw-away build stage to reduce size of final image
-FROM base AS build
-
-# Install packages needed to build node modules
-RUN apt-get update -qq && \
-    apt-get install --no-install-recommends -y build-essential pkg-config python-is-python3
-
-# Install node modules
-COPY bun.lock package-lock.json package.json ./
-RUN bun install
-
-# Copy application code
-COPY . .
-
-# Build application
-RUN bun run build
-
-# Remove development dependencies
-RUN rm -rf node_modules && \
-    bun install --ci
-
-
-# Final stage for app image
-FROM base
-
-# Copy built application
-COPY --from=build /app /app
-
-# Start the server by default, this can be overwritten at runtime
 EXPOSE 3000
-CMD [ "bun", "run", "start" ]
+
+CMD ["node", "server.cjs"]

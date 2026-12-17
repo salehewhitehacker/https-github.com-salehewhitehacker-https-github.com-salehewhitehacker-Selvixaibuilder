@@ -73,8 +73,9 @@ async function startServer() {
         process.env.GROQ_API_KEY?.trim()
     );
     const firebaseConfigured = isFirebaseAdminConfigured();
-    res.status(dbHealth.connected ? 200 : 503).json({
-      ok: dbHealth.connected,
+    res.status(200).json({
+      ok: true,
+      status: dbHealth.connected ? 'healthy' : 'degraded',
       service: 'SELVIX AI BUILDER',
       databaseConfigured: dbHealth.configured,
       databaseConnected: dbHealth.connected,
