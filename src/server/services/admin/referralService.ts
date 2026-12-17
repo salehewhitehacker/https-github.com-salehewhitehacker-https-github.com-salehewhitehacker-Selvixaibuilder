@@ -13,6 +13,7 @@ import type {
   ReferralSummaryDTO,
 } from '../../../shared/types/models.ts';
 import { recordAuditLog } from './auditService.ts';
+import { sendReferralRewardEmail } from '../emailService.ts';
 
 function toSettingsDTO(row: typeof referralSettings.$inferSelect): ReferralSettingsDTO {
   return {
@@ -159,32 +160,33 @@ export async function claimReferralInvite(params: {
     return { ok: false, status: 'ignored', message: 'Missing referral code.' };
   }
 
-  const ipHash = hashIpForFraudCheck(params.ipAddress);
+    const ipHash = hashIpForFraudCheck(params.ipAddress);
 
-  return withRlsContext(params.referredUid, 'system_auth', async (tx) => {
+  const claimOutcome = await withRlsContext(params.referredUid, 'system_auth', async (tx) => {
     // 1. Lookup code owner
     const codeRows = await tx
       .select()
       .from(referralCodes)
       .where(eq(referralCodes.code, cleanCode));
     if (!codeRows[0]) {
-      return { ok: false, status: 'ignored', message: 'Invalid referral code.' };
+      return { ok: false, status: 'ignored' as const, message: 'Invalid referral code.', referrerEmail: '', referrerName: '' };
     }
     const referrerUid = codeRows[0].userUid;
 
     // 2. Prevent self-referral by UID or Email
     if (referrerUid === params.referredUid) {
-      return { ok: false, status: 'ignored', message: 'Self-referrals are not permitted.' };
+      return { ok: false, status: 'ignored' as const, message: 'Self-referrals are not permitted.', referrerEmail: '', referrerName: '' };
     }
     const referrerUsers = await tx
       .select()
       .from(users)
       .where(eq(users.uid, referrerUid));
+    const referrerUser = referrerUsers[0] ?? null;
     if (
-      referrerUsers[0] &&
-      referrerUsers[0].email.toLowerCase() === params.referredEmail.trim().toLowerCase()
+      referrerUser &&
+      referrerUser.email.toLowerCase() === params.referredEmail.trim().toLowerCase()
     ) {
-      return { ok: false, status: 'ignored', message: 'Self-referrals are not permitted.' };
+      return { ok: false, status: 'ignored' as const, message: 'Self-referrals are not permitted.', referrerEmail: '', referrerName: '' };
     }
 
     // 3. Prevent duplicate referral for same referredUid
@@ -193,7 +195,13 @@ export async function claimReferralInvite(params: {
       .from(referrals)
       .where(eq(referrals.referredUid, params.referredUid));
     if (existingRef[0]) {
-      return { ok: true, status: existingRef[0].status === 'rewarded' ? 'rewarded' : 'pending', message: 'Referral already attributed.' };
+      return {
+        ok: true,
+        status: (existingRef[0].status === 'rewarded' ? 'rewarded' : 'pending') as 'pending' | 'rewarded',
+        message: 'Referral already attributed.',
+        referrerEmail: '',
+        referrerName: '',
+      };
     }
 
     // 4. Rate/IP fraud guard: max 3 signups per IP hash per 24 hours
@@ -219,8 +227,10 @@ export async function claimReferralInvite(params: {
       });
       return {
         ok: false,
-        status: 'ignored',
+        status: 'ignored' as const,
         message: 'Referral flagged by automated anti-abuse protection.',
+        referrerEmail: '',
+        referrerName: '',
       };
     }
 
@@ -263,12 +273,29 @@ export async function claimReferralInvite(params: {
 
     return {
       ok: true,
-      status: immediateReward ? 'rewarded' : 'pending',
+      status: (immediateReward ? 'rewarded' : 'pending') as 'pending' | 'rewarded',
       message: immediateReward
         ? `Referral credited with ${settings.referrerRewardCredits} credits.`
         : `Invite linked! Referrer will earn ${settings.referrerRewardCredits} credits when you start building with AI.`,
+      referrerEmail: immediateReward ? referrerUser?.email ?? '' : '',
+      referrerName: immediateReward ? referrerUser?.fullName ?? '' : '',
     };
   });
+
+  if (claimOutcome.status === 'rewarded' && claimOutcome.referrerEmail && settings.referrerRewardCredits > 0) {
+    void sendReferralRewardEmail({
+      toEmail: claimOutcome.referrerEmail,
+      fullName: claimOutcome.referrerName || 'Builder',
+      creditsEarned: settings.referrerRewardCredits,
+      referredEmail: params.referredEmail.trim().toLowerCase(),
+    }).catch(() => {});
+  }
+
+  return {
+    ok: claimOutcome.ok,
+    status: claimOutcome.status,
+    message: claimOutcome.message,
+  };
 }
 
 /**
@@ -325,10 +352,18 @@ export async function qualifyAndRewardReferral(referredUid: string): Promise<{
         .where(eq(users.uid, ref.referrerUid));
     }
 
+    const referrerRows = await tx
+      .select()
+      .from(users)
+      .where(eq(users.uid, ref.referrerUid));
+
     return {
       rewarded: true,
       creditsAwarded: rewardAmount,
       referrerUid: ref.referrerUid,
+      referrerEmail: referrerRows[0]?.email ?? '',
+      referrerName: referrerRows[0]?.fullName ?? '',
+      referredEmail: ref.referredEmail,
     };
   });
 
@@ -341,6 +376,15 @@ export async function qualifyAndRewardReferral(referredUid: string): Promise<{
       { referredUid, creditsAwarded: result.creditsAwarded },
       null
     );
+
+    if (result.referrerEmail && result.creditsAwarded > 0) {
+      void sendReferralRewardEmail({
+        toEmail: result.referrerEmail,
+        fullName: result.referrerName || 'Builder',
+        creditsEarned: result.creditsAwarded,
+        referredEmail: result.referredEmail,
+      }).catch(() => {});
+    }
   }
 
   return { rewarded: result.rewarded, creditsAwarded: result.creditsAwarded };

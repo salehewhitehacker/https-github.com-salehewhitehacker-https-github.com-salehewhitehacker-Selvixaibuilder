@@ -25,6 +25,7 @@ import {
   LayoutTemplate,
   Loader2,
   LogOut,
+  Mail,
   Minus,
   Plug,
   Plus,
@@ -33,7 +34,9 @@ import {
   RotateCcw,
   Scale,
   Search,
+  Send,
   Server,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -58,6 +61,8 @@ import type {
   AdminAnalyticsDTO,
   AdminDeploymentRecord,
   AdminDomainManagementDTO,
+  AdminEmailCenterDataDTO,
+  AdminEmailRecipientSummary,
   AdminProjectRecord,
   AdminSessionInfo,
   AdminUserRecord,
@@ -66,6 +71,8 @@ import type {
   CustomerStoryDTO,
   CustomerStoryMetricDTO,
   DomainHealthCheckDTO,
+  EmailBrandingConfigDTO,
+  EmailCampaignRecordDTO,
   GatewayCapabilityConfig,
   GoogleWorkspaceServiceType,
   IntegrationConfigSummary,
@@ -129,6 +136,7 @@ import {
   fetchAdminCustomerStories,
   fetchAdminDeployments,
   fetchAdminDomains,
+  fetchAdminEmailCenter,
   fetchAdminIntegrations,
   fetchAdminLandingMarquee,
   fetchAdminLandingStack,
@@ -157,12 +165,14 @@ import {
   saveAdminLandingStackApi,
   saveAdminSolutionPageApi,
   saveAdminWorkspaceIntegrationApi,
+  sendAdminManualEmail,
   setupTwoFactor,
   testAdminAIConfig,
   testAdminAIProvider,
   testAdminIntegration,
   updateAdminAIConfig,
   updateAdminDomains,
+  updateAdminEmailBranding,
   updateAdminIntegrations,
   updateAdminLegalDocument,
   updateAdminPlan,
@@ -176,6 +186,7 @@ import {
   updateAdminUserStatus,
   updateAdminUserTemplatesAccess,
   updateAdminUserWatermark,
+  uploadAdminEmailImage,
   verifyTwoFactor,
 } from '../services/adminApi.ts';
 
@@ -186,6 +197,7 @@ type AdminTab =
   | 'users'
   | 'deployments'
   | 'domains'
+  | 'notifications'
   | 'watermark'
   | 'referrals'
   | 'templates'
@@ -739,6 +751,56 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [savingStack, setSavingStack] = useState(false);
   const [restoringStack, setRestoringStack] = useState(false);
 
+  // Email Notification Center & Social Links state
+  const [emailDeliveryStatus, setEmailDeliveryStatus] = useState<
+    AdminEmailCenterDataDTO['deliveryStatus']
+  >({ configured: false, provider: 'none', fromAddress: defaultDomains.supportEmail });
+  const [emailUsersPool, setEmailUsersPool] = useState<AdminEmailRecipientSummary[]>([]);
+  const [emailCampaigns, setEmailCampaigns] = useState<EmailCampaignRecordDTO[]>([]);
+  const [emailBrandingForm, setEmailBrandingForm] = useState<EmailBrandingConfigDTO>({
+    companyName: 'Selvix Technology',
+    companyAddress: `Dar es Salaam, Tanzania · ${defaultDomains.studioUrl}`,
+    footerTagline:
+      'Our service and product emails provide updates, security alerts, and reminders about your apps and workspace.',
+    verifiedBadgeEnabled: true,
+    socialLinks: {
+      x: '',
+      instagram: '',
+      facebook: '',
+      youtube: '',
+      linkedin: '',
+      tiktok: '',
+      website: defaultDomains.studioUrl,
+    },
+    updatedBy: null,
+    updatedAt: null,
+  });
+  const [emailComposeForm, setEmailComposeForm] = useState<{
+    subject: string;
+    heading: string;
+    messageBody: string;
+    recipientMode: 'all' | 'selected';
+    selectedEmails: string[];
+    customEmailInput: string;
+    imageUrl: string;
+    ctaLabel: string;
+    ctaUrl: string;
+  }>({
+    subject: '',
+    heading: '',
+    messageBody: '',
+    recipientMode: 'all',
+    selectedEmails: [],
+    customEmailInput: '',
+    imageUrl: '',
+    ctaLabel: '',
+    ctaUrl: '',
+  });
+  const [emailRecipientSearch, setEmailRecipientSearch] = useState('');
+  const [uploadingEmailImg, setUploadingEmailImg] = useState(false);
+  const [sendingManualEmail, setSendingManualEmail] = useState(false);
+  const [savingEmailBranding, setSavingEmailBranding] = useState(false);
+
   const notify = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
     if (type === 'ok') {
@@ -774,6 +836,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         solutionsData,
         marqueeData,
         stackData,
+        emailCenterData,
       ] = await Promise.all([
         fetchAdminOverview(token),
         fetchAdminUsers(token),
@@ -794,6 +857,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         fetchAdminSolutions(token).catch(() => [] as SolutionPageDTO[]),
         fetchAdminLandingMarquee(token).catch(() => DEFAULT_LANDING_MARQUEE),
         fetchAdminLandingStack(token).catch(() => DEFAULT_LANDING_STACK),
+        fetchAdminEmailCenter(token).catch(() => null),
       ]);
 
       setOverview(ov);
@@ -928,6 +992,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           updatedBy: stackData.updatedBy ?? null,
           updatedAt: stackData.updatedAt ?? null,
         });
+      }
+      if (emailCenterData) {
+        setEmailDeliveryStatus(emailCenterData.deliveryStatus);
+        setEmailUsersPool(emailCenterData.users ?? []);
+        setEmailCampaigns(emailCenterData.campaigns ?? []);
+        if (emailCenterData.branding) {
+          setEmailBrandingForm(emailCenterData.branding);
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Session expired.';
@@ -2293,6 +2365,135 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const handleUploadEmailBannerImage = async (file: File) => {
+    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'].includes(file.type)) {
+      notify('err', 'Tumia picha ya PNG, JPG, WEBP, au GIF pekee.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      notify('err', 'Ukubwa wa picha usizidi 4 MB.');
+      return;
+    }
+    setUploadingEmailImg(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        if (file.type === 'image/gif') {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Imeshindwa kusoma faili ya picha.'));
+          reader.readAsDataURL(file);
+          return;
+        }
+        compressTemplateImage(file).then(resolve).catch(reject);
+      });
+      const res = await uploadAdminEmailImage(token, {
+        dataUrl,
+        mimeType: file.type === 'image/gif' ? 'image/gif' : 'image/jpeg',
+      });
+      setEmailComposeForm((p) => ({ ...p, imageUrl: res.url }));
+      notify('ok', 'Picha imeambatanishwa na kupakiwa kwa mafanikio.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Imeshindwa kupakia picha.');
+    } finally {
+      setUploadingEmailImg(false);
+    }
+  };
+
+  const handleToggleRecipientEmail = (email: string) => {
+    const clean = email.trim().toLowerCase();
+    setEmailComposeForm((p) => {
+      const exists = p.selectedEmails.includes(clean);
+      return {
+        ...p,
+        selectedEmails: exists
+          ? p.selectedEmails.filter((item) => item !== clean)
+          : [...p.selectedEmails, clean],
+      };
+    });
+  };
+
+  const handleAddCustomRecipientEmail = () => {
+    const raw = emailComposeForm.customEmailInput.trim().toLowerCase();
+    if (!raw || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+      notify('err', 'Weka anwani sahihi ya barua pepe.');
+      return;
+    }
+    setEmailComposeForm((p) => ({
+      ...p,
+      selectedEmails: p.selectedEmails.includes(raw) ? p.selectedEmails : [...p.selectedEmails, raw],
+      customEmailInput: '',
+    }));
+  };
+
+  const handleSaveEmailBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingEmailBranding(true);
+    try {
+      const saved = await updateAdminEmailBranding(token, emailBrandingForm);
+      setEmailBrandingForm(saved);
+      notify('ok', 'Social Media links na muonekano wa Email za Selvix zimehifadhiwa.');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Imeshindwa kuhifadhi mipangilio ya Social Media.');
+    } finally {
+      setSavingEmailBranding(false);
+    }
+  };
+
+  const handleSendManualNotificationEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailComposeForm.subject.trim() || !emailComposeForm.messageBody.trim()) {
+      notify('err', 'Jaza Subject na Ujumbe wa email kwanza.');
+      return;
+    }
+    if (
+      emailComposeForm.recipientMode === 'selected' &&
+      emailComposeForm.selectedEmails.length === 0
+    ) {
+      notify('err', 'Chagua angalau mtumiaji mmoja au weka email ya mpokeaji.');
+      return;
+    }
+    setSendingManualEmail(true);
+    try {
+      const res = await sendAdminManualEmail(token, {
+        subject: emailComposeForm.subject.trim(),
+        heading: emailComposeForm.heading.trim() || emailComposeForm.subject.trim(),
+        messageBody: emailComposeForm.messageBody.trim(),
+        recipientMode: emailComposeForm.recipientMode,
+        recipientEmails: emailComposeForm.selectedEmails,
+        imageUrl: emailComposeForm.imageUrl.trim() || undefined,
+        ctaLabel: emailComposeForm.ctaLabel.trim() || undefined,
+        ctaUrl: emailComposeForm.ctaUrl.trim() || undefined,
+      });
+      setEmailCampaigns(res.campaigns);
+      if (res.record.failedCount > 0 && res.errors.length > 0) {
+        notify(
+          res.record.sentCount > 0 ? 'ok' : 'err',
+          `Imetumwa: ${res.record.sentCount}/${res.record.totalRecipients}. Hitilafu: ${res.errors[0]}`
+        );
+      } else {
+        notify(
+          'ok',
+          `Email imetumwa kikamilifu kwa wapokeaji ${res.record.sentCount}/${res.record.totalRecipients}.`
+        );
+      }
+      if (res.record.sentCount > 0) {
+        setEmailComposeForm((p) => ({
+          ...p,
+          subject: '',
+          heading: '',
+          messageBody: '',
+          imageUrl: '',
+          ctaLabel: '',
+          ctaUrl: '',
+        }));
+      }
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Imeshindwa kutuma email.');
+    } finally {
+      setSendingManualEmail(false);
+    }
+  };
+
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
@@ -2300,6 +2501,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'users', label: 'Users & Credits', icon: Users },
     { id: 'deployments', label: 'Projects & Live Sites', icon: Rocket },
     { id: 'domains', label: 'Domain Management', icon: Globe },
+    { id: 'notifications', label: 'Email & Social', icon: Mail },
     { id: 'watermark', label: 'Watermark Control', icon: BadgeCheck },
     { id: 'referrals', label: 'Referrals & Offers', icon: Gift },
     { id: 'templates', label: 'Templates & Images', icon: LayoutTemplate },
@@ -10594,6 +10796,828 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
                     )}
                   </form>
+                </div>
+              )}
+
+              {/* 16. EMAIL NOTIFICATIONS & SOCIAL MEDIA BRANDING TAB */}
+              {activeTab === 'notifications' && (
+                <div className="max-w-7xl space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Email Notifications &amp; Social Media Branding
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Tuma email notification kwa watumiaji wote au mmoja mmoja ukiwa umeambatanisha picha, na dhibiti link za Social Media zinazoonekana kwenye email zote za Selvix AI Builder.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {emailDeliveryStatus.configured ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {emailDeliveryStatus.provider.toUpperCase()} Active ({emailDeliveryStatus.fromAddress})
+                          </span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('api-vault')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-semibold hover:bg-amber-500/20"
+                        >
+                          <AlertCircle className="w-3.5 h-3.5" />
+                          <span>Weka SMTP / Resend API Key kwanza</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                    {/* Left Column: Manual Notification Composer */}
+                    <form
+                      onSubmit={handleSendManualNotificationEmail}
+                      className="xl:col-span-7 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-5"
+                    >
+                      <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-white/10">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-9 h-9 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                            <Send className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                              Send Manual Notification Email
+                            </h2>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Chagua kutuma kwa watumiaji wote au mmoja mmoja, ambatanisha picha, kisha tuma.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Recipient Mode Selector */}
+                      <div className="space-y-3">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Wapokeaji (Recipients)
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEmailComposeForm((p) => ({ ...p, recipientMode: 'all' }))
+                            }
+                            className={`px-3.5 py-2.5 rounded-xl border text-left transition-colors ${
+                              emailComposeForm.recipientMode === 'all'
+                                ? 'border-[#0B57D0] bg-blue-50 dark:bg-[#0B57D0]/15 text-slate-900 dark:text-white'
+                                : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-white/[0.03]'
+                            }`}
+                          >
+                            <div className="text-xs font-bold">
+                              Watumiaji Wote ({emailUsersPool.filter((u) => u.status !== 'suspended').length})
+                            </div>
+                            <div className="text-[11px] opacity-75">
+                              Tuma email moja kwa akaunti zote zilizo hai
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEmailComposeForm((p) => ({ ...p, recipientMode: 'selected' }))
+                            }
+                            className={`px-3.5 py-2.5 rounded-xl border text-left transition-colors ${
+                              emailComposeForm.recipientMode === 'selected'
+                                ? 'border-[#0B57D0] bg-blue-50 dark:bg-[#0B57D0]/15 text-slate-900 dark:text-white'
+                                : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-white/[0.03]'
+                            }`}
+                          >
+                            <div className="text-xs font-bold">
+                              Chagua Mmoja Mmoja ({emailComposeForm.selectedEmails.length} waliochaguliwa)
+                            </div>
+                            <div className="text-[11px] opacity-75">
+                              Chagua watumiaji maalum au weka email binafsi
+                            </div>
+                          </button>
+                        </div>
+
+                        {emailComposeForm.recipientMode === 'selected' && (
+                          <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-3.5 space-y-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="relative flex-1 min-w-[180px]">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                <input
+                                  type="text"
+                                  value={emailRecipientSearch}
+                                  onChange={(e) => setEmailRecipientSearch(e.target.value)}
+                                  placeholder="Tafuta jina au email ya mtumiaji..."
+                                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] text-xs"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const q = emailRecipientSearch.trim().toLowerCase();
+                                  const matched = emailUsersPool
+                                    .filter(
+                                      (u) =>
+                                        !q ||
+                                        u.email.toLowerCase().includes(q) ||
+                                        u.fullName.toLowerCase().includes(q)
+                                    )
+                                    .map((u) => u.email.toLowerCase());
+                                  setEmailComposeForm((p) => ({
+                                    ...p,
+                                    selectedEmails: Array.from(new Set([...p.selectedEmails, ...matched])),
+                                  }));
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-white/[0.05]"
+                              >
+                                Select Filtered
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEmailComposeForm((p) => ({ ...p, selectedEmails: [] }))
+                                }
+                                className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-red-500 hover:underline"
+                              >
+                                Clear
+                              </button>
+                            </div>
+
+                            {/* User Checkboxes List */}
+                            <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+                              {emailUsersPool
+                                .filter((u) => {
+                                  const q = emailRecipientSearch.trim().toLowerCase();
+                                  if (!q) return true;
+                                  return (
+                                    u.email.toLowerCase().includes(q) ||
+                                    u.fullName.toLowerCase().includes(q)
+                                  );
+                                })
+                                .map((u) => {
+                                  const clean = u.email.toLowerCase();
+                                  const checked = emailComposeForm.selectedEmails.includes(clean);
+                                  return (
+                                    <label
+                                      key={u.uid}
+                                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer text-xs ${
+                                        checked
+                                          ? 'bg-blue-500/10 text-slate-900 dark:text-white'
+                                          : 'hover:bg-white dark:hover:bg-white/[0.04] text-slate-700 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      <span className="flex items-center gap-2 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={() => handleToggleRecipientEmail(clean)}
+                                          className="rounded border-slate-300 text-[#0B57D0]"
+                                        />
+                                        <span className="font-medium truncate">{u.fullName}</span>
+                                        <span className="text-[11px] text-slate-400 truncate">
+                                          ({u.email})
+                                        </span>
+                                      </span>
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-white/10 font-mono shrink-0">
+                                        {u.planTier}
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              {emailUsersPool.length === 0 && (
+                                <p className="text-[11px] text-slate-400 py-2 text-center">
+                                  Hakuna watumiaji bado. Weka email hapo chini kutuma moja kwa moja.
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Custom Manual Email Entry */}
+                            <div className="flex items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-white/10">
+                              <input
+                                type="email"
+                                value={emailComposeForm.customEmailInput}
+                                onChange={(e) =>
+                                  setEmailComposeForm((p) => ({
+                                    ...p,
+                                    customEmailInput: e.target.value,
+                                  }))
+                                }
+                                placeholder="Au andika email mpya (mf. mteja@gmail.com)"
+                                className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleAddCustomRecipientEmail}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Ongeza</span>
+                              </button>
+                            </div>
+
+                            {emailComposeForm.selectedEmails.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-1">
+                                {emailComposeForm.selectedEmails.map((mail) => (
+                                  <span
+                                    key={mail}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[11px] font-medium"
+                                  >
+                                    <span>{mail}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleRecipientEmail(mail)}
+                                      className="hover:text-red-500 font-bold"
+                                      aria-label={`Remove ${mail}`}
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Subject & Heading */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                            Email Subject *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={emailComposeForm.subject}
+                            onChange={(e) =>
+                              setEmailComposeForm((p) => ({ ...p, subject: e.target.value }))
+                            }
+                            placeholder="Mf: Toleo Jipya la Selvix AI Builder"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                            Email Heading (Ndani ya Email)
+                          </label>
+                          <input
+                            type="text"
+                            value={emailComposeForm.heading}
+                            onChange={(e) =>
+                              setEmailComposeForm((p) => ({ ...p, heading: e.target.value }))
+                            }
+                            placeholder="Itatumia Subject kama ikiachwa wazi"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Message Body */}
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                            Ujumbe wa Email *
+                          </label>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            Tumia {'{name}'} kuita jina la mpokeaji
+                          </span>
+                        </div>
+                        <textarea
+                          rows={5}
+                          required
+                          value={emailComposeForm.messageBody}
+                          onChange={(e) =>
+                            setEmailComposeForm((p) => ({ ...p, messageBody: e.target.value }))
+                          }
+                          placeholder={'Habari {name},\n\nTumeongeza uwezo mpya kwenye Selvix AI Builder...'}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs leading-relaxed"
+                        />
+                      </div>
+
+                      {/* Image Attachment (Upload + URL) */}
+                      <div className="space-y-2 rounded-xl border border-dashed border-slate-300 dark:border-white/15 p-3.5 bg-slate-50/50 dark:bg-white/[0.02]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <ImageIcon className="w-4 h-4 text-blue-500" />
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                              Ambatanisha Picha (Optional Banner Image)
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {emailComposeForm.imageUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEmailComposeForm((p) => ({ ...p, imageUrl: '' }))
+                                }
+                                className="text-[11px] font-semibold text-red-500 hover:underline"
+                              >
+                                Ondoa Picha
+                              </button>
+                            )}
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-[11px] font-semibold cursor-pointer">
+                              {uploadingEmailImg ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Upload className="w-3.5 h-3.5" />
+                              )}
+                              <span>{uploadingEmailImg ? 'Inapakia...' : 'Pakia Picha'}</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/gif"
+                                className="sr-only"
+                                disabled={uploadingEmailImg}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) void handleUploadEmailBannerImage(f);
+                                  e.currentTarget.value = '';
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={emailComposeForm.imageUrl}
+                          onChange={(e) =>
+                            setEmailComposeForm((p) => ({ ...p, imageUrl: e.target.value }))
+                          }
+                          placeholder="Au weka HTTPS image URL moja kwa moja"
+                          className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] text-[11px]"
+                        />
+                      </div>
+
+                      {/* Optional CTA Button */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                            CTA Button Label (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={emailComposeForm.ctaLabel}
+                            onChange={(e) =>
+                              setEmailComposeForm((p) => ({ ...p, ctaLabel: e.target.value }))
+                            }
+                            placeholder="Mf: Fungua Studio Sasa"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                            CTA Link URL (Optional)
+                          </label>
+                          <input
+                            type="url"
+                            value={emailComposeForm.ctaUrl}
+                            onChange={(e) =>
+                              setEmailComposeForm((p) => ({ ...p, ctaUrl: e.target.value }))
+                            }
+                            placeholder={`https://${activeStudioDomain}`}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="pt-2 flex items-center justify-end">
+                        <button
+                          type="submit"
+                          disabled={sendingManualEmail || !canEditCatalog}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-60 transition-colors"
+                        >
+                          {sendingManualEmail ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Send className="w-4 h-4" />
+                          )}
+                          <span>
+                            {sendingManualEmail
+                              ? 'Inatuma Email...'
+                              : emailComposeForm.recipientMode === 'all'
+                              ? 'Tuma kwa Watumiaji Wote'
+                              : `Tuma kwa Wapokeaji (${emailComposeForm.selectedEmails.length})`}
+                          </span>
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* Right Column: Live Branded Email Preview */}
+                    <div className="xl:col-span-5 rounded-xl border border-slate-200 dark:border-white/10 bg-[#0B0B0A] text-white overflow-hidden shadow-lg">
+                      <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-[#141311]">
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src="/favicon-96x96.png"
+                            alt="Selvix AI Builder"
+                            className="w-7 h-7 rounded-full border border-white/15 bg-slate-900"
+                          />
+                          <div>
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                              <span>Selvix AI Builder</span>
+                              {emailBrandingForm.verifiedBadgeEnabled && (
+                                <BadgeCheck className="w-4 h-4 text-[#3B82F6] fill-[#3B82F6]/20" />
+                              )}
+                            </div>
+                            <div className="text-[10px] text-stone-400">
+                              to{' '}
+                              {emailComposeForm.recipientMode === 'all'
+                                ? 'all registered builders'
+                                : emailComposeForm.selectedEmails[0] || 'recipient@selvixtech.online'}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-stone-400">
+                          Live Preview
+                        </span>
+                      </div>
+
+                      <div className="p-4">
+                        <div className="rounded-xl border border-[#2C2A27] bg-[#141311] overflow-hidden">
+                          {/* Brand Header inside Email */}
+                          <div className="px-5 pt-5 pb-3 flex items-center gap-2">
+                            <img
+                              src="/favicon-96x96.png"
+                              alt="Selvix"
+                              className="w-6 h-6 rounded-md"
+                            />
+                            <span className="font-bold text-sm text-white">Selvix AI Builder</span>
+                            {emailBrandingForm.verifiedBadgeEnabled && (
+                              <BadgeCheck className="w-4 h-4 text-[#3B82F6]" />
+                            )}
+                          </div>
+
+                          {/* Optional Attached Image */}
+                          {emailComposeForm.imageUrl && (
+                            <div className="px-5 pb-3">
+                              <img
+                                src={emailComposeForm.imageUrl}
+                                alt="Email attachment preview"
+                                className="w-full max-h-48 object-cover rounded-lg border border-white/10"
+                              />
+                            </div>
+                          )}
+
+                          {/* Email Content */}
+                          <div className="px-5 pb-5 space-y-3 text-xs text-stone-200 leading-relaxed">
+                            <h3 className="text-lg font-extrabold text-white leading-snug">
+                              {emailComposeForm.heading.trim() ||
+                                emailComposeForm.subject.trim() ||
+                                'Taarifa Mpya Kutoka Selvix AI Builder'}
+                            </h3>
+                            <p className="whitespace-pre-wrap text-stone-300">
+                              {(
+                                emailComposeForm.messageBody.trim() ||
+                                'Habari {name},\n\nUjumbe wako wa taarifa utaonekana hapa ukiwa na muonekano rasmi wa Selvix AI Builder.'
+                              ).replace(/\{name\}/gi, 'Salehe')}
+                            </p>
+                            {emailComposeForm.ctaLabel && emailComposeForm.ctaUrl && (
+                              <div className="pt-1">
+                                <span className="inline-block px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold">
+                                  {emailComposeForm.ctaLabel} →
+                                </span>
+                              </div>
+                            )}
+                            <div className="pt-3 text-stone-300">
+                              Best,
+                              <br />
+                              <strong className="text-white">Team Selvix AI Builder</strong>
+                            </div>
+                          </div>
+
+                          {/* Branded Footer + Socials + Big Wordmark */}
+                          <div className="border-t border-[#262522] bg-[#100F0E] px-5 pt-4 text-center space-y-3">
+                            <p className="text-[10px] text-stone-400 leading-relaxed">
+                              We sent this email because you have a{' '}
+                              <span className="text-stone-200">Selvix AI Builder</span> account.{' '}
+                              {emailBrandingForm.footerTagline}
+                            </p>
+                            <div className="flex items-center justify-center gap-4 text-[11px] text-stone-300 underline">
+                              <span>Terms</span>
+                              <span>Privacy</span>
+                              <span>Unsubscribe</span>
+                            </div>
+
+                            {/* Active Social Links Badges */}
+                            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                              {(
+                                [
+                                  ['X', emailBrandingForm.socialLinks.x],
+                                  ['IG', emailBrandingForm.socialLinks.instagram],
+                                  ['FB', emailBrandingForm.socialLinks.facebook],
+                                  ['YT', emailBrandingForm.socialLinks.youtube],
+                                  ['IN', emailBrandingForm.socialLinks.linkedin],
+                                  ['TT', emailBrandingForm.socialLinks.tiktok],
+                                  ['WEB', emailBrandingForm.socialLinks.website],
+                                ] as const
+                              )
+                                .filter(([, url]) => Boolean(url && url.trim()))
+                                .map(([lbl]) => (
+                                  <span
+                                    key={lbl}
+                                    className="w-7 h-7 rounded-md bg-white text-[#141311] text-[10px] font-black inline-flex items-center justify-center"
+                                  >
+                                    {lbl}
+                                  </span>
+                                ))}
+                            </div>
+
+                            <div className="text-[10px] text-stone-400 leading-relaxed">
+                              <strong className="text-stone-200">
+                                {emailBrandingForm.companyName}
+                              </strong>
+                              <br />
+                              {emailBrandingForm.companyAddress}
+                            </div>
+
+                            <div className="overflow-hidden max-h-12 pt-1 select-none">
+                              <div className="font-black text-[58px] leading-[0.76] tracking-tighter text-white">
+                                Selvix
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Social Media Links & Footer Branding Form */}
+                  <form
+                    onSubmit={handleSaveEmailBranding}
+                    className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-white/10">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-400 flex items-center justify-center">
+                          <Share2 className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                            Social Media Pages &amp; Selvix Email Footer Settings
+                          </h2>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Ukiongeza au kubadilisha link hapa, zitajiongeza zenyewe kwenye email zote za usajili, mialiko, OTP, na matangazo.
+                          </p>
+                        </div>
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={emailBrandingForm.verifiedBadgeEnabled}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({
+                              ...p,
+                              verifiedBadgeEnabled: e.target.checked,
+                            }))
+                          }
+                          className="rounded border-slate-300 text-[#0B57D0]"
+                        />
+                        <span>Onesha Verified Tick (✓) kwenye Email</span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          X (Twitter) Page URL
+                        </label>
+                        <input
+                          type="text"
+                          value={emailBrandingForm.socialLinks.x}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({
+                              ...p,
+                              socialLinks: { ...p.socialLinks, x: e.target.value },
+                            }))
+                          }
+                          placeholder="https://x.com/selvixtech"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Instagram Page URL
+                        </label>
+                        <input
+                          type="text"
+                          value={emailBrandingForm.socialLinks.instagram}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({
+                              ...p,
+                              socialLinks: { ...p.socialLinks, instagram: e.target.value },
+                            }))
+                          }
+                          placeholder="https://instagram.com/selvixtech"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Facebook Page URL
+                        </label>
+                        <input
+                          type="text"
+                          value={emailBrandingForm.socialLinks.facebook}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({
+                              ...p,
+                              socialLinks: { ...p.socialLinks, facebook: e.target.value },
+                            }))
+                          }
+                          placeholder="https://facebook.com/selvixtech"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          YouTube Channel URL
+                        </label>
+                        <input
+                          type="text"
+                          value={emailBrandingForm.socialLinks.youtube}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({
+                              ...p,
+                              socialLinks: { ...p.socialLinks, youtube: e.target.value },
+                            }))
+                          }
+                          placeholder="https://youtube.com/@selvixtech"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          LinkedIn Page URL
+                        </label>
+                        <input
+                          type="text"
+                          value={emailBrandingForm.socialLinks.linkedin}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({
+                              ...p,
+                              socialLinks: { ...p.socialLinks, linkedin: e.target.value },
+                            }))
+                          }
+                          placeholder="https://linkedin.com/company/selvix"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          TikTok Page URL
+                        </label>
+                        <input
+                          type="text"
+                          value={emailBrandingForm.socialLinks.tiktok}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({
+                              ...p,
+                              socialLinks: { ...p.socialLinks, tiktok: e.target.value },
+                            }))
+                          }
+                          placeholder="https://tiktok.com/@selvixtech"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Official Website URL
+                        </label>
+                        <input
+                          type="text"
+                          value={emailBrandingForm.socialLinks.website}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({
+                              ...p,
+                              socialLinks: { ...p.socialLinks, website: e.target.value },
+                            }))
+                          }
+                          placeholder="https://builder.selvixtech.online"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Company Name (Email Footer)
+                        </label>
+                        <input
+                          type="text"
+                          value={emailBrandingForm.companyName}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({ ...p, companyName: e.target.value }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Company Location / Address
+                        </label>
+                        <input
+                          type="text"
+                          value={emailBrandingForm.companyAddress}
+                          onChange={(e) =>
+                            setEmailBrandingForm((p) => ({ ...p, companyAddress: e.target.value }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        Footer Disclaimer Text
+                      </label>
+                      <input
+                        type="text"
+                        value={emailBrandingForm.footerTagline}
+                        onChange={(e) =>
+                          setEmailBrandingForm((p) => ({ ...p, footerTagline: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070B14] text-xs"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-2">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {emailBrandingForm.updatedAt
+                          ? `Mwisho kuhifadhiwa: ${new Date(emailBrandingForm.updatedAt).toLocaleString()} (${emailBrandingForm.updatedBy || 'Admin'})`
+                          : 'Mipangilio ya mwanzo iko tayari'}
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={savingEmailBranding || !canEditCatalog}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold disabled:opacity-60"
+                      >
+                        {savingEmailBranding ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>Hifadhi Social Media &amp; Footer Branding</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Sent Manual Email History */}
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                        Historia ya Email Zilizotumwa ({emailCampaigns.length})
+                      </h2>
+                    </div>
+                    {emailCampaigns.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400 py-4">
+                        Bado hujatuma email notification manual kupitia Admin Panel.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400">
+                              <th className="py-2 pr-4 font-semibold">Subject</th>
+                              <th className="py-2 pr-4 font-semibold">Mode</th>
+                              <th className="py-2 pr-4 font-semibold">Sent / Total</th>
+                              <th className="py-2 pr-4 font-semibold">Image</th>
+                              <th className="py-2 font-semibold">Date</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-white/10">
+                            {emailCampaigns.map((cmp) => (
+                              <tr key={cmp.id}>
+                                <td className="py-2.5 pr-4 font-semibold text-slate-900 dark:text-white">
+                                  {cmp.subject}
+                                </td>
+                                <td className="py-2.5 pr-4">
+                                  <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-[11px] font-medium">
+                                    {cmp.recipientMode === 'all' ? 'All Users' : 'Selected'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 pr-4 font-mono">
+                                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                    {cmp.sentCount}
+                                  </span>{' '}
+                                  / {cmp.totalRecipients}
+                                  {cmp.failedCount > 0 && (
+                                    <span className="text-red-500 ml-1">({cmp.failedCount} failed)</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 pr-4">
+                                  {cmp.imageUrl ? 'Yes' : 'No'}
+                                </td>
+                                <td className="py-2.5 text-slate-500 dark:text-slate-400">
+                                  {new Date(cmp.createdAt).toLocaleString()}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </>

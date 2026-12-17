@@ -16,9 +16,14 @@ import {
   users,
 } from '../../db/schema.ts';
 import {
+  sendPasswordChangedEmail,
   sendPasswordResetOtpEmail,
   sendWelcomeEmail,
 } from '../services/emailService.ts';
+import {
+  addUnsubscribedEmail,
+  verifyUnsubscribeToken,
+} from '../services/admin/emailPlatformConfigService.ts';
 import {
   issueGitHubStateToken,
   issueGoogleStateToken,
@@ -244,7 +249,12 @@ function getRequestPublicOrigin(req: Request): string | null {
     .trim();
   if (!hostHeader) return null;
   try {
-    const scheme = protoHeader === 'http' || protoHeader === 'https' ? protoHeader : 'https';
+    const hostOnly = hostHeader.split(':')[0].toLowerCase();
+    const scheme = isLocalHostName(hostOnly)
+      ? protoHeader === 'http' || protoHeader === 'https'
+        ? protoHeader
+        : 'http'
+      : 'https';
     const parsed = new URL(`${scheme}://${hostHeader}`);
     return parsed.origin;
   } catch {
@@ -383,11 +393,31 @@ async function resolveOAuthCallbackUris(req: Request): Promise<{
     }
   }
 
+  let googleRedirectUri = `${resolvedOrigin}/api/auth/google/callback`;
+  const explicitGoogleCallback = (
+    process.env.GOOGLE_OAUTH_REDIRECT_URI ||
+    process.env.GOOGLE_REDIRECT_URI ||
+    ''
+  ).trim();
+  if (explicitGoogleCallback && !explicitGoogleCallback.includes('/__/auth/handler')) {
+    try {
+      const parsedGoogleExplicit = new URL(explicitGoogleCallback);
+      if (
+        !isLocalHostName(parsedGoogleExplicit.hostname) &&
+        parsedGoogleExplicit.origin === resolvedOrigin
+      ) {
+        googleRedirectUri = explicitGoogleCallback;
+      }
+    } catch {
+      // Ignore invalid override
+    }
+  }
+
   return {
     origin: resolvedOrigin,
     githubRedirectUri,
     supabaseRedirectUri: `${resolvedOrigin}/api/auth/github/supabase-callback`,
-    googleRedirectUri: `${resolvedOrigin}/api/auth/google/callback`,
+    googleRedirectUri,
   };
 }
 
@@ -588,6 +618,47 @@ publicAuthRouter.post('/sync', async (req, res) => {
       region,
       allowOwnerBootstrap: false,
     });
+
+    // Ensure welcome email is sent on first signup even via client SDK /auth/sync
+    withRlsContext(synced.uid, 'system_auth', async (tx) => {
+      const authRows = await tx
+        .select()
+        .from(userAuthAccounts)
+        .where(eq(userAuthAccounts.email, email));
+      const existingAuth = authRows[0];
+      if (!existingAuth) {
+        await tx
+          .insert(userAuthAccounts)
+          .values({
+            uid: synced.uid,
+            email,
+            authProvidersJson: ['email'],
+            emailVerified: false,
+          })
+          .onConflictDoNothing({ target: userAuthAccounts.email });
+      }
+      return { shouldSendWelcome: !existingAuth?.welcomeEmailSentAt };
+    })
+      .then((state) => {
+        if (!state.shouldSendWelcome) return;
+        sendWelcomeEmail({
+          toEmail: email,
+          fullName: fullName || email.split('@')[0],
+          loginProvider: 'email',
+        })
+          .then(async (mailRes) => {
+            if (mailRes.sent) {
+              await withRlsContext(synced.uid, 'system_auth', async (tx) => {
+                await tx
+                  .update(userAuthAccounts)
+                  .set({ welcomeEmailSentAt: new Date() })
+                  .where(eq(userAuthAccounts.email, email));
+              }).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      })
+      .catch(() => {});
 
     res.json({
       ok: true,
@@ -991,6 +1062,31 @@ publicAuthRouter.get('/google/url', async (req, res) => {
     const { origin, googleRedirectUri } = await resolveOAuthCallbackUris(req);
     const target: 'public' | 'admin' = req.query.target === 'admin' ? 'admin' : 'public';
     const googleCfg = await resolveGoogleAuthConfig(origin);
+
+    const previewRedirectExplicit = Boolean(
+      (process.env.GOOGLE_OAUTH_REDIRECT_URI || process.env.GOOGLE_REDIRECT_URI || '')
+        .trim()
+        .startsWith(origin)
+    );
+    const previewHasFirebaseFallback = Boolean(readAiStudioGoogleClientId());
+
+    // On AI Studio preview (.run.app / localhost), custom Google Client IDs registered only for
+    // builder.selvixtech.online will fail with Error 400: redirect_uri_mismatch unless explicitly
+    // allowlisted. Route preview logins seamlessly through Firebase Auth popup instead.
+    if (
+      isPreviewOrLocalOrigin(origin) &&
+      !previewRedirectExplicit &&
+      req.query.forceServerOAuth !== '1' &&
+      previewHasFirebaseFallback
+    ) {
+      res.json({
+        mode: 'firebase_popup',
+        clientId: readAiStudioGoogleClientId(),
+        redirectUri: googleRedirectUri,
+        origin,
+      });
+      return;
+    }
 
     if (googleCfg.clientId && googleCfg.clientSecret) {
       const state = issueGoogleStateToken({
@@ -2463,20 +2559,30 @@ publicAuthRouter.post('/register', async (req, res) => {
       };
     });
 
-    const mailRes = await sendWelcomeEmail({
+    const welcomePromise = sendWelcomeEmail({
       toEmail: email,
       fullName,
       loginProvider: 'email',
-    });
+    })
+      .then(async (mailRes) => {
+        if (mailRes.sent) {
+          await withRlsContext(synced.uid, 'system_auth', async (tx) => {
+            await tx
+              .update(userAuthAccounts)
+              .set({ welcomeEmailSentAt: new Date() })
+              .where(eq(userAuthAccounts.email, email));
+          }).catch(() => {});
+        }
+        return mailRes;
+      })
+      .catch(() => ({ sent: false, configured: false, provider: 'none' as const }));
 
-    if (mailRes.sent) {
-      await withRlsContext(synced.uid, 'system_auth', async (tx) => {
-        await tx
-          .update(userAuthAccounts)
-          .set({ welcomeEmailSentAt: new Date() })
-          .where(eq(userAuthAccounts.email, email));
-      }).catch(() => {});
-    }
+    const mailRes = await Promise.race([
+      welcomePromise,
+      new Promise<{ sent: boolean; configured: boolean; provider: 'none' }>((resolve) =>
+        setTimeout(() => resolve({ sent: true, configured: true, provider: 'none' }), 900)
+      ),
+    ]);
 
     const token = issuePublicSessionToken({
       uid: synced.uid,
@@ -2885,6 +2991,11 @@ publicAuthRouter.post('/forgot-password/verify-otp', async (req, res) => {
       .then((fbUser) => adminAuth.updateUser(fbUser.uid, { password: newPassword }))
       .catch(() => {});
 
+    void sendPasswordChangedEmail({
+      toEmail: email,
+      fullName: result.userRow.fullName,
+    }).catch(() => {});
+
     const token = issuePublicSessionToken({
       uid: result.userRow.uid,
       email,
@@ -3209,6 +3320,11 @@ publicAuthRouter.post('/change-password', async (req, res) => {
       .then((fbUser) => adminAuth.updateUser(fbUser.uid, { password: newPassword }))
       .catch(() => {});
 
+    void sendPasswordChangedEmail({
+      toEmail: accountState.userRow.email,
+      fullName: accountState.userRow.fullName,
+    }).catch(() => {});
+
     res.json({
       ok: true,
       message: accountState.authRow?.passwordHash
@@ -3228,6 +3344,73 @@ publicAuthRouter.post('/change-password', async (req, res) => {
   } catch (err) {
     console.error('[Change Public Password Error]', err);
     res.status(500).json({ error: 'Imeshindwa kubadilisha nenosiri. Tafadhali jaribu tena.' });
+  }
+});
+
+/**
+ * GET /api/auth/unsubscribe
+ * One-click HMAC-signed unsubscribe landing page for Selvix AI Builder emails.
+ */
+publicAuthRouter.get('/unsubscribe', async (req, res) => {
+  try {
+    const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+    const sig = typeof req.query.sig === 'string' ? req.query.sig.trim() : '';
+    const domainCfg = await getEffectiveDomainConfig().catch(() => ({
+      studioUrl: 'https://builder.selvixtech.online',
+      supportEmail: 'support@selvixtech.online',
+    }));
+    const studioUrl = domainCfg.studioUrl || 'https://builder.selvixtech.online';
+
+    if (!email || !sig || !verifyUnsubscribeToken(email, sig)) {
+      res.status(400).type('html').send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+    <title>Invalid Unsubscribe Link — Selvix AI Builder</title>
+  </head>
+  <body style="margin:0;min-height:100vh;background:#090B10;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px;">
+    <div style="max-width:440px;width:100%;background:#12151E;border:1px solid #262A36;border-radius:18px;padding:32px;text-align:center;">
+      <h1 style="margin:0 0 12px;font-size:20px;font-weight:700;">Kiungo cha Unsubscribe Si Sahihi</h1>
+      <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#94A3B8;">Kiungo hiki hakilingani au kimeharibika. Wasiliana nasi kupitia ${domainCfg.supportEmail}.</p>
+      <a href="${studioUrl}" style="display:inline-block;padding:11px 22px;border-radius:10px;background:#2563EB;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;">Rudi Selvix AI Builder</a>
+    </div>
+  </body>
+</html>`);
+      return;
+    }
+
+    await addUnsubscribedEmail(email);
+
+    const safeEmail = email
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    res.status(200).type('html').send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+    <title>Unsubscribed — Selvix AI Builder</title>
+  </head>
+  <body style="margin:0;min-height:100vh;background:#090B10;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px;">
+    <div style="max-width:460px;width:100%;background:#12151E;border:1px solid #262A36;border-radius:18px;padding:32px;text-align:center;">
+      <div style="display:inline-flex;align-items:center;gap:8px;margin-bottom:16px;padding:6px 12px;border-radius:999px;background:#1E293B;color:#93C5FD;font-size:12px;font-weight:600;">
+        Selvix AI Builder · Verified
+      </div>
+      <h1 style="margin:0 0 12px;font-size:22px;font-weight:800;">Umeondolewa Kwenye Matangazo ya Email</h1>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#CBD5E1;">Barua pepe <strong>${safeEmail}</strong> haitapokea tena matangazo ya jumla kutoka Selvix AI Builder. Ujumbe muhimu wa usalama (kama OTP za nenosiri na mialiko ya miradi) utaendelea kufika pale unapoomba.</p>
+      <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+        <a href="${studioUrl}" style="display:inline-block;padding:11px 22px;border-radius:10px;background:#2563EB;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;">Fungua Selvix AI Builder</a>
+        <a href="${studioUrl}/privacy" style="display:inline-block;padding:11px 22px;border-radius:10px;border:1px solid #334155;color:#E2E8F0;font-size:13px;font-weight:600;text-decoration:none;">Privacy Policy</a>
+      </div>
+    </div>
+  </body>
+</html>`);
+  } catch (err) {
+    console.error('[Unsubscribe Error]', err);
+    res.status(500).send('Unable to process unsubscribe request.');
   }
 });
 

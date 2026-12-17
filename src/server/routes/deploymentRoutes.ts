@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { withRlsContext } from '../../db/index.ts';
-import { deploymentRuns, publishedDeployments } from '../../db/schema.ts';
+import { deploymentRuns, publishedDeployments, users } from '../../db/schema.ts';
 import type { DeploymentEnvironment, DeploymentFramework } from '../../shared/types/models.ts';
 import {
   hashVisitorId,
@@ -26,6 +26,33 @@ import {
   getDeploymentInfrastructureStatus,
   normalizeDeploySlug,
 } from '../services/deployment/vpsInfrastructure.ts';
+import { sendDeploymentLiveEmail } from '../services/emailService.ts';
+
+async function notifyOwnerDeploymentLive(params: {
+  ownerUid: string;
+  projectName: string;
+  liveUrl: string;
+  environment?: DeploymentEnvironment;
+}) {
+  if (!params.ownerUid || params.ownerUid === 'local-user' || !params.liveUrl) return;
+  try {
+    const owner = await withRlsContext(params.ownerUid, 'system_auth', async (tx) => {
+      const rows = await tx.select().from(users).where(eq(users.uid, params.ownerUid));
+      return rows[0] ?? null;
+    });
+    if (owner?.email && owner.email.includes('@') && !owner.email.startsWith('guest@')) {
+      void sendDeploymentLiveEmail({
+        toEmail: owner.email,
+        fullName: owner.fullName,
+        projectName: params.projectName,
+        liveUrl: params.liveUrl,
+        environment: params.environment,
+      }).catch(() => {});
+    }
+  } catch {
+    // non-fatal notification failure
+  }
+}
 
 export const deploymentRouter = Router();
 export const publicAppRouter = Router();
@@ -270,6 +297,21 @@ deploymentRouter.post('/publish', async (req, res) => {
       files: body.files,
     });
 
+    if (result.ok && result.deployment) {
+      const domainCfg = await getEffectiveDomainConfig().catch(() => null);
+      const dep = result.deployment;
+      const resolvedLiveUrl =
+        dep.externalUrl ||
+        (dep.customDomain ? `https://${dep.customDomain}` : null) ||
+        (domainCfg?.publishDomain ? `https://${dep.slug}.${domainCfg.publishDomain}` : dep.livePath);
+      void notifyOwnerDeploymentLive({
+        ownerUid,
+        projectName: title,
+        liveUrl: resolvedLiveUrl,
+        environment: body.environment,
+      });
+    }
+
     res.json(result);
   } catch (err) {
     if (err instanceof Error && err.message === 'SLUG_TAKEN') {
@@ -329,6 +371,21 @@ deploymentRouter.post('/redeploy', async (req, res) => {
       triggerType: 'redeploy',
       files: body.files,
     });
+
+    if (result.ok && result.deployment) {
+      const domainCfg = await getEffectiveDomainConfig().catch(() => null);
+      const dep = result.deployment;
+      const resolvedLiveUrl =
+        dep.externalUrl ||
+        (dep.customDomain ? `https://${dep.customDomain}` : null) ||
+        (domainCfg?.publishDomain ? `https://${dep.slug}.${domainCfg.publishDomain}` : dep.livePath);
+      void notifyOwnerDeploymentLive({
+        ownerUid,
+        projectName: body.title?.trim() || dep.title || 'Selvix Application',
+        liveUrl: resolvedLiveUrl,
+        environment: body.environment,
+      });
+    }
 
     res.json(result);
   } catch (err) {

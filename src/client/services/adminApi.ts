@@ -3,6 +3,7 @@ import type {
   AdminAnalyticsDTO,
   AdminDeploymentRecord,
   AdminDomainManagementDTO,
+  AdminEmailCenterDataDTO,
   AdminProjectRecord,
   AdminSessionInfo,
   AdminUserRecord,
@@ -12,6 +13,8 @@ import type {
   CustomerStoryMetricDTO,
   DomainConfigDTO,
   DomainHealthCheckDTO,
+  EmailBrandingConfigDTO,
+  EmailCampaignRecordDTO,
   GoogleWorkspaceServiceType,
   IntegrationConfigSummary,
   LandingMarqueeConfigDTO,
@@ -1112,6 +1115,80 @@ export async function restoreAdminLandingStackApi(token: string): Promise<Landin
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to restore default stack showcase cards.');
   return data.stack;
+}
+
+export async function fetchAdminEmailCenter(token: string): Promise<AdminEmailCenterDataDTO> {
+  const res = await fetch('/api/admin/email-center', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load email notification center.');
+  return data;
+}
+
+export async function updateAdminEmailBranding(
+  token: string,
+  payload: Partial<EmailBrandingConfigDTO>
+): Promise<EmailBrandingConfigDTO> {
+  const res = await fetch('/api/admin/email-center/branding', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update social media & email branding.');
+  return data.branding;
+}
+
+export async function uploadAdminEmailImage(
+  token: string,
+  payload: { dataUrl: string; mimeType?: string }
+): Promise<{ assetId: string; url: string }> {
+  const res = await fetch('/api/admin/email-center/upload-image', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to upload notification image.');
+  return data;
+}
+
+export async function sendAdminManualEmail(
+  token: string,
+  payload: {
+    subject: string;
+    heading?: string;
+    messageBody: string;
+    recipientMode: 'all' | 'selected';
+    recipientEmails: string[];
+    imageUrl?: string;
+    ctaLabel?: string;
+    ctaUrl?: string;
+  }
+): Promise<{
+  ok: boolean;
+  record: EmailCampaignRecordDTO;
+  campaigns: EmailCampaignRecordDTO[];
+  errors: string[];
+}> {
+  const res = await fetch('/api/admin/email-center/send', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to dispatch notification email.');
+  return data;
 }
 
 

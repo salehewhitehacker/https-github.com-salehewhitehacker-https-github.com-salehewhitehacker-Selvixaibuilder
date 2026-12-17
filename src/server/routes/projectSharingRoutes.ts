@@ -13,7 +13,11 @@ import type {
   ProjectVisibility,
 } from '../../shared/types/models.ts';
 import { hashSessionToken } from '../services/admin/cryptoSecurity.ts';
-import { sendProjectInviteVerificationEmail } from '../services/emailService.ts';
+import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
+import {
+  sendProjectInviteAcceptedEmail,
+  sendProjectInviteVerificationEmail,
+} from '../services/emailService.ts';
 import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 
 export const projectSharingRouter = Router();
@@ -48,7 +52,23 @@ function maskEmailAddress(email: string): string {
   return `${visible}***@${domain}`;
 }
 
-function getResolvedAppBaseUrl(req: Request): string {
+async function getResolvedAppBaseUrl(req: Request): Promise<string> {
+  const domainCfg = await getEffectiveDomainConfig().catch(() => null);
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.get('host') || '')
+    .split(',')[0]
+    .trim();
+  const isLocal = hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1');
+  if (hostHeader) {
+    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const proto = isLocal ? (rawProto === 'https' ? 'https' : 'http') : 'https';
+    return `${proto}://${hostHeader}`;
+  }
+  if (domainCfg?.studioUrl) {
+    return domainCfg.studioUrl;
+  }
   const envAppUrl = process.env.APP_URL?.trim();
   if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
     try {
@@ -56,15 +76,6 @@ function getResolvedAppBaseUrl(req: Request): string {
     } catch {
       // ignore invalid APP_URL
     }
-  }
-  const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
-    .split(',')[0]
-    .trim();
-  const hostHeader = String(req.headers['x-forwarded-host'] || req.get('host') || '')
-    .split(',')[0]
-    .trim();
-  if (hostHeader) {
-    return `${protoHeader}://${hostHeader}`;
   }
   return 'https://builder.selvixtech.online';
 }
@@ -320,6 +331,17 @@ projectSharingRouter.post('/invitations/verify', async (req: Request, res: Respo
         })
       : null;
 
+    if (verifiedResult.updatedInvite.ownerEmail) {
+      void sendProjectInviteAcceptedEmail({
+        toEmail: verifiedResult.updatedInvite.ownerEmail,
+        ownerName: verifiedResult.updatedInvite.ownerName,
+        collaboratorName: verifiedResult.updatedInvite.inviteeName || caller.email.split('@')[0],
+        collaboratorEmail: callerEmail,
+        projectName: verifiedResult.updatedInvite.projectName,
+        role: normalizeRole(verifiedResult.updatedInvite.role),
+      }).catch(() => {});
+    }
+
     res.json({
       ok: true,
       role: normalizeRole(verifiedResult.updatedInvite.role),
@@ -345,60 +367,117 @@ projectSharingRouter.get('/shared', async (req: Request, res: Response) => {
     }
 
     const callerEmail = caller.email.trim().toLowerCase();
-    const sharedProjects = await withRlsContext(caller.uid, 'system_auth', async (tx) => {
-      const myInvites = await tx
-        .select()
-        .from(projectInvitations)
-        .where(
-          and(
-            eq(projectInvitations.status, 'verified'),
-            callerEmail
-              ? or(
-                  eq(projectInvitations.inviteeUid, caller.uid),
-                  eq(projectInvitations.inviteeEmail, callerEmail)
-                )
-              : eq(projectInvitations.inviteeUid, caller.uid)
-          )
-        )
-        .orderBy(desc(projectInvitations.verifiedAt));
-
-      if (myInvites.length === 0) return [];
-
-      const projectIds = Array.from(new Set(myInvites.map((i) => i.projectId)));
-      const [projRows, allInvitesRows] = await Promise.all([
-        tx.select().from(userProjects).where(inArray(userProjects.projectId, projectIds)),
-        tx
+    const { sharedProjects, promotedInvites } = await withRlsContext(
+      caller.uid,
+      'system_auth',
+      async (tx) => {
+        const candidateInvites = await tx
           .select()
           .from(projectInvitations)
-          .where(inArray(projectInvitations.projectId, projectIds)),
-      ]);
+          .where(
+            and(
+              ne(projectInvitations.status, 'revoked'),
+              callerEmail
+                ? or(
+                    eq(projectInvitations.inviteeUid, caller.uid),
+                    eq(projectInvitations.inviteeEmail, callerEmail)
+                  )
+                : eq(projectInvitations.inviteeUid, caller.uid)
+            )
+          )
+          .orderBy(desc(projectInvitations.createdAt));
 
-      const projById = new Map(projRows.map((p) => [p.projectId, p]));
-      const invitesByProj = new Map<string, Array<typeof projectInvitations.$inferSelect>>();
-      for (const inv of allInvitesRows) {
-        const list = invitesByProj.get(inv.projectId) ?? [];
-        list.push(inv);
-        invitesByProj.set(inv.projectId, list);
-      }
+        const nowMs = Date.now();
+        const now = new Date();
+        const activeInvites: Array<typeof projectInvitations.$inferSelect> = [];
+        const autoPromoted: Array<typeof projectInvitations.$inferSelect> = [];
 
-      const out: Project[] = [];
-      const seenProj = new Set<string>();
-      for (const invite of myInvites) {
-        if (seenProj.has(invite.projectId)) continue;
-        seenProj.add(invite.projectId);
-        const projRow = projById.get(invite.projectId);
-        if (!projRow) continue;
-        if (projRow.ownerUid === caller.uid) continue;
-        out.push(
-          hydrateSharedProject({
-            projectRow: projRow,
-            inviteRow: invite,
-            allInvites: invitesByProj.get(invite.projectId) ?? [invite],
-          })
-        );
+        for (const inv of candidateInvites) {
+          if (inv.status === 'verified') {
+            activeInvites.push(inv);
+            continue;
+          }
+          if (
+            inv.status === 'pending' &&
+            inv.expiresAt.getTime() >= nowMs &&
+            callerEmail &&
+            inv.inviteeEmail.toLowerCase() === callerEmail
+          ) {
+            const promotedRows = await tx
+              .update(projectInvitations)
+              .set({
+                status: 'verified',
+                inviteeUid: caller.uid,
+                verifiedAt: now,
+                updatedAt: now,
+              })
+              .where(eq(projectInvitations.id, inv.id))
+              .returning();
+            const promoted = promotedRows[0] ?? {
+              ...inv,
+              status: 'verified',
+              inviteeUid: caller.uid,
+              verifiedAt: now,
+            };
+            activeInvites.push(promoted);
+            autoPromoted.push(promoted);
+          }
+        }
+
+        if (activeInvites.length === 0) {
+          return { sharedProjects: [] as Project[], promotedInvites: autoPromoted };
+        }
+
+        const projectIds = Array.from(new Set(activeInvites.map((i) => i.projectId)));
+        const [projRows, allInvitesRows] = await Promise.all([
+          tx.select().from(userProjects).where(inArray(userProjects.projectId, projectIds)),
+          tx
+            .select()
+            .from(projectInvitations)
+            .where(inArray(projectInvitations.projectId, projectIds)),
+        ]);
+
+        const projById = new Map(projRows.map((p) => [p.projectId, p]));
+        const invitesByProj = new Map<string, Array<typeof projectInvitations.$inferSelect>>();
+        for (const inv of allInvitesRows) {
+          const list = invitesByProj.get(inv.projectId) ?? [];
+          list.push(inv);
+          invitesByProj.set(inv.projectId, list);
+        }
+
+        const out: Project[] = [];
+        const seenProj = new Set<string>();
+        for (const invite of activeInvites) {
+          if (seenProj.has(invite.projectId)) continue;
+          seenProj.add(invite.projectId);
+          const projRow = projById.get(invite.projectId);
+          if (!projRow) continue;
+          if (projRow.ownerUid === caller.uid) continue;
+          out.push(
+            hydrateSharedProject({
+              projectRow: projRow,
+              inviteRow: invite,
+              allInvites: invitesByProj.get(invite.projectId) ?? [invite],
+            })
+          );
+        }
+        return { sharedProjects: out, promotedInvites: autoPromoted };
       }
-      return out;
-    });
+    );
+
+    if (promotedInvites.length > 0 && callerEmail) {
+      for (const inv of promotedInvites) {
+        if (!inv.ownerEmail) continue;
+        void sendProjectInviteAcceptedEmail({
+          toEmail: inv.ownerEmail,
+          ownerName: inv.ownerName,
+          collaboratorName: inv.inviteeName || callerEmail.split('@')[0],
+          collaboratorEmail: callerEmail,
+          projectName: inv.projectName,
+          role: normalizeRole(inv.role),
+        }).catch(() => {});
+      }
+    }
 
     res.json({ ok: true, projects: sharedProjects });
   } catch (err) {
@@ -594,7 +673,7 @@ projectSharingRouter.post('/:projectId/invitations', async (req: Request, res: R
       return;
     }
 
-    const baseUrl = getResolvedAppBaseUrl(req);
+    const baseUrl = await getResolvedAppBaseUrl(req);
     const verifyUrl = `${baseUrl}/verify-invite?token=${encodeURIComponent(rawToken)}`;
 
     const mailRes = await sendProjectInviteVerificationEmail({
@@ -603,6 +682,7 @@ projectSharingRouter.post('/:projectId/invitations', async (req: Request, res: R
       ownerName: saved.ownerName,
       ownerEmail: saved.ownerEmail,
       projectName,
+      projectDescription,
       role,
       verifyUrl,
     });

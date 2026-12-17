@@ -1,4 +1,5 @@
-import { Router } from 'express';
+import crypto from 'node:crypto';
+import { Router, type Request } from 'express';
 import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { withRlsContext } from '../../db/index.ts';
 import {
@@ -100,6 +101,35 @@ import {
   saveAdminLandingStack,
 } from '../services/admin/landingStackService.ts';
 import { mergeAndEncryptOAuthPair } from '../services/admin/oauthConfigHelper.ts';
+import {
+  appendEmailCampaignHistory,
+  getEmailBrandingConfig,
+  getEmailCampaignHistory,
+  saveEmailBrandingConfig,
+  saveUploadedEmailImageAsset,
+} from '../services/admin/emailPlatformConfigService.ts';
+import {
+  getEmailDeliveryStatus,
+  sendAdminManualNotificationEmail,
+  sendPaymentReceiptEmail,
+} from '../services/emailService.ts';
+
+async function resolvePublicMediaOrigin(req: Request): Promise<string> {
+  const domainCfg = await getEffectiveDomainConfig().catch(() => null);
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.get('host') || '')
+    .split(',')[0]
+    .trim();
+  if (hostHeader) {
+    const isLocal = hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1');
+    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const proto = isLocal ? (rawProto === 'https' ? 'https' : 'http') : 'https';
+    return `${proto}://${hostHeader}`;
+  }
+  return domainCfg?.studioUrl || 'https://builder.selvixtech.online';
+}
 
 export const adminRouter = Router();
 
@@ -2481,6 +2511,17 @@ adminRouter.patch(
           .where(eq(paymentTransactions.id, id))
           .returning();
 
+        let userFullName = curr.userEmail.split('@')[0] || 'Builder';
+        let userEmailResolved = curr.userEmail;
+
+        const uRows = await tx.select().from(users).where(eq(users.uid, curr.userUid));
+        if (uRows[0]) {
+          userFullName = uRows[0].fullName || userFullName;
+          if (!userEmailResolved || userEmailResolved.startsWith('guest@')) {
+            userEmailResolved = uRows[0].email;
+          }
+        }
+
         if (curr.status !== 'completed' && nextStatus === 'completed' && curr.creditsAdded > 0) {
           await tx
             .update(users)
@@ -2491,7 +2532,12 @@ adminRouter.patch(
             })
             .where(eq(users.uid, curr.userUid));
         }
-        return saved[0];
+        return {
+          txRow: saved[0],
+          becameCompleted: curr.status !== 'completed' && nextStatus === 'completed',
+          userEmailResolved,
+          userFullName,
+        };
       });
 
       if (!result) {
@@ -2499,18 +2545,35 @@ adminRouter.patch(
         return;
       }
 
+      if (
+        result.becameCompleted &&
+        result.userEmailResolved &&
+        result.userEmailResolved.includes('@') &&
+        !result.userEmailResolved.startsWith('guest@')
+      ) {
+        void sendPaymentReceiptEmail({
+          toEmail: result.userEmailResolved,
+          fullName: result.userFullName,
+          planTier: result.txRow.planTier,
+          creditsAdded: result.txRow.creditsAdded,
+          amount: result.txRow.amount,
+          currency: result.txRow.currency,
+          reference: result.txRow.reference,
+        }).catch(() => {});
+      }
+
       await recordAuditLog(
         actor,
         'PAYMENT_TRANSACTION_UPDATED',
         'payment',
-        result.reference,
-        { status: nextStatus, creditsAdded: result.creditsAdded, userUid: result.userUid },
+        result.txRow.reference,
+        { status: nextStatus, creditsAdded: result.txRow.creditsAdded, userUid: result.txRow.userUid },
         actor.ipAddress
       );
 
       res.json({
         ok: true,
-        transaction: { ...result, createdAt: result.createdAt.toISOString() },
+        transaction: { ...result.txRow, createdAt: result.txRow.createdAt.toISOString() },
       });
     } catch (err) {
       console.error('[Admin Transaction Approve Error]', err);
@@ -3412,6 +3475,274 @@ adminRouter.post(
     } catch (err) {
       console.error('[Admin Stack Restore Error]', err);
       res.status(500).json({ error: 'Failed to restore default stack showcase cards.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/email-center
+ * Loads Social Media & Email Branding configuration, SMTP/Resend delivery status, registered users, and sent history.
+ */
+adminRouter.get('/email-center', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const [branding, deliveryStatus, campaigns, userRows] = await Promise.all([
+      getEmailBrandingConfig(),
+      getEmailDeliveryStatus(),
+      getEmailCampaignHistory(),
+      withRlsContext(actor.uid, actor.role, async (tx) => {
+        return tx
+          .select({
+            uid: users.uid,
+            email: users.email,
+            fullName: users.fullName,
+            planTier: users.planTier,
+            status: users.status,
+          })
+          .from(users)
+          .orderBy(desc(users.createdAt));
+      }),
+    ]);
+
+    res.json({
+      branding,
+      deliveryStatus,
+      users: userRows.filter((u) => u.email && u.email.includes('@')),
+      campaigns,
+    });
+  } catch (err) {
+    console.error('[Admin Email Center Get Error]', err);
+    res.status(500).json({ error: 'Failed to load email notification center.' });
+  }
+});
+
+/**
+ * PUT /api/admin/email-center/branding
+ * Updates Social Media pages & Selvix Email footer branding used across all automated and manual emails.
+ */
+adminRouter.put(
+  '/email-center/branding',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const branding = await saveEmailBrandingConfig({
+        input: body,
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        actorEmail: actor.email,
+      });
+
+      await recordAuditLog(
+        actor,
+        'EMAIL_BRANDING_SOCIAL_UPDATED',
+        'email_branding',
+        'default',
+        { companyName: branding.companyName, socialLinks: branding.socialLinks },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, branding });
+    } catch (err) {
+      console.error('[Admin Email Branding Save Error]', err);
+      res.status(500).json({ error: 'Failed to save email branding & social media links.' });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/email-center/upload-image
+ * Stores an uploaded photo in DB and returns a public HTTPS URL (/api/media/email/:assetId) safe for Gmail/email clients.
+ */
+adminRouter.post(
+  '/email-center/upload-image',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+      const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : undefined;
+      if (!dataUrl) {
+        res.status(400).json({ error: 'Image dataUrl is required.' });
+        return;
+      }
+
+      const saved = await saveUploadedEmailImageAsset({
+        dataUrlOrBase64: dataUrl,
+        mimeType,
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        actorEmail: actor.email,
+      });
+      const origin = await resolvePublicMediaOrigin(req);
+      const url = `${origin.replace(/\/+$/, '')}/api/media/email/${saved.assetId}`;
+
+      res.status(201).json({ ok: true, assetId: saved.assetId, url });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to upload notification image.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/email-center/send
+ * Sends a branded Selvix AI Builder manual notification email to ALL registered users or selected individual recipients.
+ */
+adminRouter.post(
+  '/email-center/send',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 180) : '';
+      const heading = typeof body.heading === 'string' ? body.heading.trim().slice(0, 200) : '';
+      const messageBody =
+        typeof body.messageBody === 'string' ? body.messageBody.trim().slice(0, 8000) : '';
+      const recipientMode = body.recipientMode === 'all' ? 'all' : 'selected';
+      const rawRecipients = Array.isArray(body.recipientEmails) ? body.recipientEmails : [];
+      const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim().slice(0, 1200) : '';
+      const ctaLabel = typeof body.ctaLabel === 'string' ? body.ctaLabel.trim().slice(0, 80) : '';
+      const ctaUrl = typeof body.ctaUrl === 'string' ? body.ctaUrl.trim().slice(0, 500) : '';
+
+      if (!subject) {
+        res.status(400).json({ error: 'Weka kichwa cha somo (Email Subject).' });
+        return;
+      }
+      if (!messageBody) {
+        res.status(400).json({ error: 'Weka ujumbe wa email kabla ya kutuma.' });
+        return;
+      }
+
+      const delivery = await getEmailDeliveryStatus();
+      if (!delivery.configured) {
+        res.status(503).json({
+          error:
+            'Huduma ya kutuma email (SMTP au Resend) haijawekwa bado. Sanidi SMTP au Resend API Key kwenye APIs & Vault.',
+        });
+        return;
+      }
+
+      const dbUsers = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        return tx
+          .select({
+            email: users.email,
+            fullName: users.fullName,
+            status: users.status,
+          })
+          .from(users);
+      });
+
+      const nameByEmail = new Map<string, string>();
+      for (const u of dbUsers) {
+        const clean = (u.email || '').trim().toLowerCase();
+        if (clean && clean.includes('@')) {
+          nameByEmail.set(clean, u.fullName || clean.split('@')[0]);
+        }
+      }
+
+      let targets: Array<{ email: string; name: string }> = [];
+      if (recipientMode === 'all') {
+        const seen = new Set<string>();
+        for (const u of dbUsers) {
+          const clean = (u.email || '').trim().toLowerCase();
+          if (!clean || !clean.includes('@') || u.status === 'suspended' || seen.has(clean)) {
+            continue;
+          }
+          seen.add(clean);
+          targets.push({ email: clean, name: u.fullName || clean.split('@')[0] });
+        }
+      } else {
+        const seen = new Set<string>();
+        for (const entry of rawRecipients) {
+          const clean = String(entry || '').trim().toLowerCase();
+          if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) || seen.has(clean)) continue;
+          seen.add(clean);
+          targets.push({
+            email: clean,
+            name: nameByEmail.get(clean) || clean.split('@')[0],
+          });
+        }
+      }
+
+      if (targets.length === 0) {
+        res.status(400).json({ error: 'Chagua angalau mpokeaji mmoja sahihi wa barua pepe.' });
+        return;
+      }
+
+      const origin = await resolvePublicMediaOrigin(req);
+      let sentCount = 0;
+      let failedCount = 0;
+      const errors: string[] = [];
+
+      for (const target of targets) {
+        const result = await sendAdminManualNotificationEmail({
+          toEmail: target.email,
+          recipientName: target.name,
+          subject,
+          heading: heading || subject,
+          messageBody,
+          imageUrl: imageUrl || undefined,
+          ctaLabel: ctaLabel || undefined,
+          ctaUrl: ctaUrl || undefined,
+          studioUrlOverride: origin,
+        });
+        if (result.sent) {
+          sentCount += 1;
+        } else {
+          failedCount += 1;
+          if (result.error && errors.length < 5) {
+            errors.push(`${target.email}: ${result.error}`);
+          }
+        }
+      }
+
+      const campaignRecord = {
+        id: `cmp_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
+        subject,
+        heading: heading || subject,
+        recipientMode: recipientMode as 'all' | 'selected',
+        totalRecipients: targets.length,
+        sentCount,
+        failedCount,
+        imageUrl: imageUrl || undefined,
+        sentBy: actor.email,
+        createdAt: new Date().toISOString(),
+      };
+
+      const campaigns = await appendEmailCampaignHistory({
+        record: campaignRecord,
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        actorEmail: actor.email,
+      });
+
+      await recordAuditLog(
+        actor,
+        'ADMIN_MANUAL_EMAIL_SENT',
+        'email_campaign',
+        campaignRecord.id,
+        {
+          subject,
+          recipientMode,
+          totalTargets: targets.length,
+          sentCount,
+          failedCount,
+        },
+        actor.ipAddress
+      );
+
+      res.json({
+        ok: sentCount > 0,
+        record: campaignRecord,
+        campaigns,
+        errors,
+      });
+    } catch (err) {
+      console.error('[Admin Manual Email Send Error]', err);
+      res.status(500).json({ error: 'Failed to dispatch notification emails.' });
     }
   }
 );

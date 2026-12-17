@@ -273,8 +273,10 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
           }
         }
         if (
-          code === 'auth/popup-blocked' ||
-          code === 'auth/operation-not-supported-in-this-environment'
+          (code === 'auth/popup-blocked' ||
+            code === 'auth/operation-not-supported-in-this-environment') &&
+          !window.location.hostname.endsWith('.run.app') &&
+          window.self === window.top
         ) {
           try {
             await signInWithRedirect(auth, googleAuthProvider);
@@ -341,6 +343,8 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({
       const code = (err as { code?: string })?.code ?? '';
       if (
         !shouldUseGoogleIdentityPopup() &&
+        !window.location.hostname.endsWith('.run.app') &&
+        window.self === window.top &&
         (code === 'auth/popup-blocked' ||
           code === 'auth/operation-not-supported-in-this-environment')
       ) {

@@ -1017,5 +1017,54 @@ export interface LandingStackConfigDTO {
   updatedAt?: string | null;
 }
 
+export interface SocialMediaLinksDTO {
+  x?: string;
+  instagram?: string;
+  facebook?: string;
+  youtube?: string;
+  linkedin?: string;
+  tiktok?: string;
+  website?: string;
+}
 
+export interface EmailBrandingConfigDTO {
+  companyName: string;
+  companyAddress: string;
+  footerTagline: string;
+  verifiedBadgeEnabled: boolean;
+  socialLinks: SocialMediaLinksDTO;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
 
+export interface EmailCampaignRecordDTO {
+  id: string;
+  subject: string;
+  heading: string;
+  recipientMode: 'all' | 'selected';
+  totalRecipients: number;
+  sentCount: number;
+  failedCount: number;
+  imageUrl?: string;
+  sentBy: string;
+  createdAt: string;
+}
+
+export interface AdminEmailRecipientSummary {
+  uid: string;
+  email: string;
+  fullName: string;
+  planTier: string;
+  status?: string;
+}
+
+export interface AdminEmailCenterDataDTO {
+  branding: EmailBrandingConfigDTO;
+  deliveryStatus: {
+    configured: boolean;
+    provider: 'smtp' | 'resend' | 'none';
+    fromAddress: string;
+  };
+  users: AdminEmailRecipientSummary[];
+  campaigns: EmailCampaignRecordDTO[];
+}
