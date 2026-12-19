@@ -11,6 +11,7 @@ import {
   Boxes,
   Check,
   CheckCircle2,
+  Code2,
   Coins,
   Copy,
   Cpu,
@@ -116,6 +117,7 @@ import {
 } from '../../shared/config/paymentConfig.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
+import { AdminStackLogosPanel } from '../components/admin/AdminStackLogosPanel.tsx';
 import { SelvixWatermarkBadge } from '../components/SelvixWatermarkBadge.tsx';
 import { parseLegalMarkdown, renderInlineLegalText } from './LegalPage.tsx';
 import {
@@ -204,6 +206,7 @@ type AdminTab =
   | 'stories'
   | 'marquee'
   | 'stack'
+  | 'stack-logos'
   | 'solutions'
   | 'plans'
   | 'api-vault'
@@ -2508,6 +2511,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'stories', label: 'Proof & Stories', icon: BookOpen },
     { id: 'marquee', label: 'Marquee Logos', icon: Sparkles },
     { id: 'stack', label: 'Stack Cards & Logos', icon: Boxes },
+    { id: 'stack-logos', label: 'All Stacks Logos', icon: Code2 },
     { id: 'solutions', label: 'Solutions Pages', icon: Layers },
     { id: 'plans', label: 'Plans & Features', icon: CreditCard },
     { id: 'api-vault', label: 'All APIs & Vault', icon: KeyRound },
@@ -10797,6 +10801,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     )}
                   </form>
                 </div>
+              )}
+
+              {/* Full-Screen Stack Studio: All Stacks & Target Database Custom Logos */}
+              {activeTab === 'stack-logos' && (
+                <AdminStackLogosPanel
+                  token={token}
+                  canEdit={canEditCatalog}
+                  onNotify={notify}
+                  onSaved={onCatalogUpdated}
+                />
               )}
 
               {/* 16. EMAIL NOTIFICATIONS & SOCIAL MEDIA BRANDING TAB */}

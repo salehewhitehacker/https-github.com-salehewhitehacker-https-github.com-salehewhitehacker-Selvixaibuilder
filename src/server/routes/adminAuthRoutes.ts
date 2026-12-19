@@ -531,38 +531,53 @@ function renderOAuthPopupHtml(
 ): string {
   const safeJson = JSON.stringify(messagePayload).replace(/</g, '\\u003c');
   const safeOrigin = JSON.stringify(targetOrigin || '').replace(/</g, '\\u003c');
+  const safeTitle = String(title || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  const errorText =
+    typeof messagePayload.error === 'string' ? messagePayload.error.trim() : '';
+  const safeErrorText = errorText
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  const isError = Boolean(errorText);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>${title}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle}</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #070B14; color: #F8FAFC; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
-    .card { padding: 24px 28px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12); background: #0D1322; max-width: 380px; text-align: center; }
-    p { font-size: 14px; color: #CBD5E1; margin: 8px 0 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #070B14; color: #F8FAFC; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 16px; box-sizing: border-box; }
+    .card { padding: 24px 28px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12); background: #0D1322; max-width: 400px; width: 100%; text-align: center; }
+    p { font-size: 14px; color: #CBD5E1; margin: 10px 0 0; line-height: 1.5; }
+    a { display: inline-block; margin-top: 16px; padding: 9px 16px; border-radius: 8px; background: #0B57D0; color: #FFFFFF; text-decoration: none; font-size: 13px; font-weight: 600; }
   </style>
 </head>
 <body>
   <div class="card">
-    <strong>${title}</strong>
-    <p>Inakamilisha kuingia... Dirisha hili litajifunga kiotomatiki.</p>
+    <strong>${safeTitle}</strong>
+    <p>${isError ? safeErrorText : 'Inakamilisha kuingia... Dirisha hili litajifunga kiotomatiki.'}</p>
+    ${isError ? '<a href="/">Return to Selvix AI Builder</a>' : ''}
   </div>
   <script>
     (function() {
       var payload = ${safeJson};
       var expectedOrigin = ${safeOrigin} || window.location.origin;
+      var hasError = ${isError ? 'true' : 'false'};
       try {
-        if (window.opener) {
-          try {
-            window.opener.postMessage(payload, expectedOrigin);
-          } catch (originErr) {
-            window.opener.postMessage(payload, '*');
-          }
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(payload, expectedOrigin);
           window.close();
           return;
         }
       } catch (e) {}
-      window.location.href = '/';
+      if (!hasError) {
+        window.location.replace(expectedOrigin + '/');
+      }
     })();
   </script>
 </body>
@@ -768,9 +783,16 @@ async function resolveGoogleAuthConfig(origin?: string): Promise<{
   source: 'database' | 'env' | 'aistudio_preview' | 'none';
 }> {
   const envClientId = normalizeGoogleClientIdValue(
-    process.env.GOOGLE_OAUTH_CLIENT_ID || process.env.VITE_GOOGLE_OAUTH_CLIENT_ID
+    process.env.GOOGLE_OAUTH_CLIENT_ID ||
+      process.env.GOOGLE_CLIENT_ID ||
+      process.env.VITE_GOOGLE_OAUTH_CLIENT_ID ||
+      process.env.VITE_GOOGLE_CLIENT_ID
   );
-  const envSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() || '';
+  const envSecret = (
+    process.env.GOOGLE_OAUTH_CLIENT_SECRET ||
+    process.env.GOOGLE_CLIENT_SECRET ||
+    ''
+  ).trim();
 
   const dbRaw = await withRlsContext('system', 'system_auth', async (tx) => {
     const rows = await tx
@@ -820,7 +842,9 @@ async function resolveAllowedGoogleOAuthClientIds(): Promise<string[]> {
   };
 
   addId(process.env.GOOGLE_OAUTH_CLIENT_ID);
+  addId(process.env.GOOGLE_CLIENT_ID);
   addId(process.env.VITE_GOOGLE_OAUTH_CLIENT_ID);
+  addId(process.env.VITE_GOOGLE_CLIENT_ID);
   addId(readAiStudioGoogleClientId());
 
   const dbRaw = await withRlsContext('system', 'system_auth', async (tx) => {

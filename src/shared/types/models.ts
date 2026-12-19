@@ -1163,6 +1163,13 @@ export interface LandingStackConfigDTO {
   updatedAt?: string | null;
 }
 
+export interface StackStudioLogosConfigDTO {
+  stackLogos: Record<string, string>;
+  databaseLogos: Record<string, string>;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
 export interface SocialMediaLinksDTO {
   x?: string;
   instagram?: string;

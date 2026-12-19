@@ -10,6 +10,7 @@ import { createGeminiClientWithKey } from '../services/ai/geminiClient.ts';
 import { getPublicLegalDocuments } from '../services/admin/legalDocumentsService.ts';
 import { getPublicLandingMarquee } from '../services/admin/landingMarqueeService.ts';
 import { getPublicLandingStack } from '../services/admin/landingStackService.ts';
+import { getPublicStackStudioLogos } from '../services/admin/stackStudioLogosService.ts';
 import { getPublicSolutionsPages } from '../services/admin/solutionsService.ts';
 import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
 
@@ -102,6 +103,17 @@ publicCatalogRouter.get('/stack', async (_req, res) => {
   } catch (err) {
     console.error('[Public Stack Error]', err);
     res.status(500).json({ error: 'Failed to load stack showcase.' });
+  }
+});
+
+publicCatalogRouter.get('/stack-logos', async (_req, res) => {
+  try {
+    const logos = await getPublicStackStudioLogos();
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.json({ logos });
+  } catch (err) {
+    console.error('[Public Stack Logos Error]', err);
+    res.status(500).json({ error: 'Failed to load custom stack logos.' });
   }
 });
 

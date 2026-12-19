@@ -39,6 +39,7 @@ export async function recordAuditLog(
     | 'solution_page'
     | 'landing_marquee'
     | 'landing_stack'
+    | 'stack_studio_logos'
     | 'email_branding'
     | 'email_campaign',
   targetId: string,

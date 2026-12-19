@@ -29,6 +29,7 @@ import type {
   ReferralRecordDTO,
   ReferralSettingsDTO,
   SolutionPageDTO,
+  StackStudioLogosConfigDTO,
   WatermarkOverride,
   WorkspaceIntegrationAuthType,
   WorkspaceIntegrationCatalogItemDTO,
@@ -1115,6 +1116,49 @@ export async function restoreAdminLandingStackApi(token: string): Promise<Landin
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to restore default stack showcase cards.');
   return data.stack;
+}
+
+export async function fetchAdminStackLogos(token: string): Promise<StackStudioLogosConfigDTO> {
+  const res = await fetch('/api/admin/stack-logos', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load Stack Studio custom logos.');
+  return (
+    data.logos ?? {
+      stackLogos: {},
+      databaseLogos: {},
+      updatedBy: null,
+      updatedAt: null,
+    }
+  );
+}
+
+export async function saveAdminStackLogosApi(
+  token: string,
+  payload: Pick<StackStudioLogosConfigDTO, 'stackLogos' | 'databaseLogos'>
+): Promise<StackStudioLogosConfigDTO> {
+  const res = await fetch('/api/admin/stack-logos', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save Stack Studio logos.');
+  return data.logos;
+}
+
+export async function resetAdminStackLogosApi(token: string): Promise<StackStudioLogosConfigDTO> {
+  const res = await fetch('/api/admin/stack-logos/reset', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to reset Stack Studio logos.');
+  return data.logos;
 }
 
 export async function fetchAdminEmailCenter(token: string): Promise<AdminEmailCenterDataDTO> {

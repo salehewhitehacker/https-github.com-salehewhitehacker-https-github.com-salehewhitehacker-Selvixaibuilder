@@ -11,9 +11,7 @@ import {
   RefreshCw,
   Search,
   Server,
-  ShieldCheck,
   Smartphone,
-  Sparkles,
   Terminal,
   Wrench,
   X,
@@ -30,7 +28,13 @@ import type {
   StackRuntimeCapabilityDTO,
 } from '../../shared/types/models.ts';
 import { fetchRuntimeCapabilities } from '../services/apiClient.ts';
+import { useStackStudioLogos } from '../hooks/useStackStudioLogos.ts';
 import { BrandLogo } from './BrandLogo.tsx';
+import {
+  DATABASE_VISUAL_META,
+  DatabaseLogoBadge,
+  StackLogoBadge,
+} from './StackLogoBadge.tsx';
 
 interface StackSelectorModalProps {
   open: boolean;
@@ -58,105 +62,6 @@ const CATEGORY_ITEMS: Array<{
   { id: 'database', label: 'SQL & DB', description: 'Schemas, migrations & queries', icon: Database },
 ];
 
-const DATABASE_DETAILS: Record<
-  DatabaseTargetId,
-  { monogram: string; subtitle: string; accentClass: string }
-> = {
-  auto: {
-    monogram: 'AI',
-    subtitle: 'Match the database automatically to your prompt',
-    accentClass: 'bg-[#0B57D0]/10 text-[#0B57D0] dark:bg-[#0B57D0]/20 dark:text-[#60A5FA]',
-  },
-  postgresql: {
-    monogram: 'PG',
-    subtitle: 'Relational SQL · JSONB, indexes & strict typing',
-    accentClass: 'bg-sky-500/10 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300',
-  },
-  mysql: {
-    monogram: 'MY',
-    subtitle: 'Relational SQL · Ubiquitous web & hosting support',
-    accentClass: 'bg-amber-500/10 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
-  },
-  sqlite: {
-    monogram: 'SQ',
-    subtitle: 'Embedded SQL · Zero-config & live dry-run preview',
-    accentClass: 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
-  },
-  mongodb: {
-    monogram: 'MG',
-    subtitle: 'Document store · Flexible nested JSON collections',
-    accentClass: 'bg-green-500/10 text-green-700 dark:bg-green-500/20 dark:text-green-300',
-  },
-  redis: {
-    monogram: 'RD',
-    subtitle: 'In-memory key-value · Caching, sessions & queues',
-    accentClass: 'bg-rose-500/10 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
-  },
-  supabase: {
-    monogram: 'SB',
-    subtitle: 'Managed Postgres · Auth, storage & row-level security',
-    accentClass: 'bg-teal-500/10 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300',
-  },
-  none: {
-    monogram: '—',
-    subtitle: 'Stateless frontend, library, or CLI with no database',
-    accentClass: 'bg-slate-200/70 text-slate-600 dark:bg-white/10 dark:text-slate-300',
-  },
-};
-
-function getStackMonogram(stackId: Exclude<ProjectStackId, 'auto'>): {
-  code: string;
-  toneClass: string;
-} {
-  switch (stackId) {
-    case 'react-vite':
-      return { code: 'RX', toneClass: 'bg-sky-500/12 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300 border-sky-500/25' };
-    case 'html-css-js':
-      return { code: 'H5', toneClass: 'bg-orange-500/12 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300 border-orange-500/25' };
-    case 'vue':
-    case 'nuxt':
-      return { code: 'VU', toneClass: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 border-emerald-500/25' };
-    case 'svelte':
-      return { code: 'SV', toneClass: 'bg-orange-600/12 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300 border-orange-500/25' };
-    case 'nextjs':
-      return { code: 'NX', toneClass: 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 border-slate-800 dark:border-white/20' };
-    case 'angular':
-      return { code: 'NG', toneClass: 'bg-rose-500/12 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 border-rose-500/25' };
-    case 'node-express':
-      return { code: 'JS', toneClass: 'bg-lime-600/12 text-lime-700 dark:bg-lime-500/20 dark:text-lime-300 border-lime-500/25' };
-    case 'nestjs':
-      return { code: 'NS', toneClass: 'bg-rose-600/12 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 border-rose-500/25' };
-    case 'python-cli':
-    case 'python-fastapi':
-    case 'python-django':
-      return { code: 'PY', toneClass: 'bg-blue-500/12 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300 border-blue-500/25' };
-    case 'php-laravel':
-      return { code: 'PH', toneClass: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300 border-indigo-500/25' };
-    case 'java-spring':
-      return { code: 'JV', toneClass: 'bg-amber-600/12 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 border-amber-500/25' };
-    case 'csharp-aspnet':
-      return { code: 'C#', toneClass: 'bg-blue-700/12 text-blue-800 dark:bg-blue-400/20 dark:text-blue-200 border-blue-500/25' };
-    case 'go-api':
-      return { code: 'GO', toneClass: 'bg-cyan-500/12 text-cyan-800 dark:bg-cyan-500/20 dark:text-cyan-300 border-cyan-500/25' };
-    case 'rust-cli':
-      return { code: 'RS', toneClass: 'bg-amber-700/12 text-amber-800 dark:bg-orange-500/20 dark:text-orange-300 border-amber-600/25' };
-    case 'flutter-dart':
-      return { code: 'FL', toneClass: 'bg-sky-600/12 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300 border-sky-500/25' };
-    case 'kotlin-android':
-      return { code: 'KT', toneClass: 'bg-teal-600/12 text-teal-800 dark:bg-teal-500/20 dark:text-teal-300 border-teal-500/25' };
-    case 'swift-ios':
-      return { code: 'SW', toneClass: 'bg-orange-500/12 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300 border-orange-500/25' };
-    case 'c-cli':
-      return { code: 'C', toneClass: 'bg-slate-600/12 text-slate-800 dark:bg-slate-400/20 dark:text-slate-200 border-slate-400/30' };
-    case 'cpp-cli':
-      return { code: 'C+', toneClass: 'bg-blue-600/12 text-blue-800 dark:bg-blue-400/20 dark:text-blue-200 border-blue-500/30' };
-    case 'sql-database':
-      return { code: 'SQ', toneClass: 'bg-emerald-600/12 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 border-emerald-500/25' };
-    default:
-      return { code: 'DEV', toneClass: 'bg-slate-200/80 text-slate-700 dark:bg-white/10 dark:text-slate-200 border-slate-300 dark:border-white/15' };
-  }
-}
-
 export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
   open,
   selectedStack,
@@ -165,6 +70,7 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
   onSelectDatabase,
   onClose,
 }) => {
+  const { getStackLogo, getDatabaseLogo, refreshStackLogos } = useStackStudioLogos();
   const [capabilities, setCapabilities] = useState<RuntimeCapabilitiesResponseDTO | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -192,7 +98,8 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
     setDraftStack(selectedStack);
     setDraftDatabase(selectedDatabase);
     void loadCapabilities(false);
-  }, [open, selectedStack, selectedDatabase]);
+    void refreshStackLogos();
+  }, [open, selectedStack, selectedDatabase, refreshStackLogos]);
 
   // Lock page scrolling and support Escape key while full-screen studio is open
   useEffect(() => {
@@ -305,12 +212,7 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
     [allStacks, draftStack]
   );
 
-  const selectedDbLabel =
-    draftDatabase === 'auto'
-      ? 'Auto'
-      : draftDatabase === 'none'
-      ? 'None'
-      : DATABASE_CATALOG.find((d) => d.id === draftDatabase)?.label ?? draftDatabase;
+  const selectedDbMeta = DATABASE_VISUAL_META[draftDatabase];
 
   const handleApplyAndClose = () => {
     onSelectStack(draftStack);
@@ -342,16 +244,16 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 8 }}
           transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed inset-0 z-50 w-screen h-screen bg-slate-50 dark:bg-[#05070D] text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden"
+          className="fixed inset-0 z-50 w-screen h-screen bg-[#F6F8FC] dark:bg-[#050810] text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden"
         >
           {/* Full-Screen Sticky Top Bar (3-zone contract) */}
-          <header className="h-14 sm:h-16 px-4 sm:px-6 lg:px-8 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] flex items-center justify-between gap-4 sm:gap-8 shrink-0">
+          <header className="h-14 sm:h-16 px-4 sm:px-6 lg:px-8 border-b border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#070B14] flex items-center justify-between gap-4 sm:gap-8 shrink-0">
             {/* Zone 1: Back + Brand Wordmark */}
             <div className="flex items-center gap-3 min-w-0 shrink-0">
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 title="Back to workspace (Esc)"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -374,13 +276,13 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search Python, React, Rust, Laravel, Flutter, C++, SQL..."
-                className="w-full pl-10 pr-9 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1322] text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0B57D0]/40 focus:border-[#0B57D0]"
+                className="w-full pl-10 pr-9 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1322] text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0B57D0]/35 focus:border-[#0B57D0]"
               />
               {search && (
                 <button
                   type="button"
                   onClick={() => setSearch('')}
-                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white absolute right-2 top-1/2 -translate-y-1/2"
+                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
                   aria-label="Clear search"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -392,13 +294,16 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => void loadCapabilities(true)}
+                onClick={() => {
+                  void loadCapabilities(true);
+                  void refreshStackLogos();
+                }}
                 disabled={loading}
                 className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                title="Re-scan compilers and runtimes installed on this server"
+                title="Re-scan compilers and refresh custom stack logos"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                <span>Re-probe</span>
+                <span>Refresh</span>
               </button>
 
               <button
@@ -415,7 +320,7 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
           {/* Main Full-Screen Split Workspace */}
           <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
             {/* Left Architectural Filter Rail (Desktop) */}
-            <aside className="hidden lg:flex w-[264px] shrink-0 flex-col border-r border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] overflow-y-auto">
+            <aside className="hidden lg:flex w-[264px] shrink-0 flex-col border-r border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#070B14] overflow-y-auto">
               <div className="p-5 space-y-6">
                 {/* Category Navigation */}
                 <div className="space-y-1">
@@ -557,13 +462,13 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       placeholder="Search languages or frameworks..."
-                      className="w-full pl-9 pr-9 py-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B57D0]/40"
+                      className="w-full pl-9 pr-9 py-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B57D0]/35"
                     />
                     {search && (
                       <button
                         type="button"
                         onClick={() => setSearch('')}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white absolute right-2 top-1/2 -translate-y-1/2"
+                        className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
                         aria-label="Clear search"
                       >
                         <X className="w-4 h-4" />
@@ -592,10 +497,10 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                   </div>
                 </div>
 
-                {/* Editorial Hero Section + Auto-Detect Option */}
+                {/* Editorial Hero Section + Auto-Detect / Current Pairing Spotlight */}
                 <section className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
-                  <div className="xl:col-span-7 flex flex-col justify-between space-y-4">
-                    <div className="space-y-2">
+                  <div className="xl:col-span-7 flex flex-col justify-between space-y-5">
+                    <div className="space-y-2.5">
                       <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
                         Choose the architecture for your next build
                       </h2>
@@ -615,43 +520,45 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Auto-Detect Card (supports custom Admin logo!) */}
                   <div className="xl:col-span-5">
                     <button
                       type="button"
                       onClick={() => setDraftStack('auto')}
-                      className={`w-full h-full rounded-xl border p-5 text-left transition-all flex flex-col justify-between gap-4 cursor-pointer ${
+                      className={`w-full h-full rounded-2xl border p-5 text-left transition-all flex flex-col justify-between gap-4 cursor-pointer ${
                         draftStack === 'auto'
-                          ? 'border-[#0B57D0] bg-[#0B57D0]/[0.06] dark:bg-[#0B57D0]/15 ring-1 ring-[#0B57D0]/40'
-                          : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1120] hover:border-[#0B57D0]/60'
+                          ? 'border-[#0B57D0] bg-white dark:bg-[#0C1529] shadow-[0_0_0_1px_rgba(11,87,208,0.28)]'
+                          : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1120] hover:border-slate-300 dark:hover:border-white/25'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
-                              draftStack === 'auto'
-                                ? 'bg-[#0B57D0] text-white'
-                                : 'bg-slate-100 dark:bg-white/[0.06] text-[#0B57D0] dark:text-[#60A5FA]'
-                            }`}
-                          >
-                            <Sparkles className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <StackLogoBadge
+                            stackId="auto"
+                            label="Auto-Detect from Prompt"
+                            customLogoUrl={getStackLogo('auto')}
+                            size="lg"
+                            active={draftStack === 'auto'}
+                          />
+                          <div className="min-w-0">
+                            <div className="font-display text-sm sm:text-[15px] font-bold text-slate-900 dark:text-white truncate">
                               Auto-Detect from Prompt
                             </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400">
+                            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                               Recommended for natural-language requests
                             </div>
                           </div>
                         </div>
 
-                        {draftStack === 'auto' && (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA] shrink-0">
-                            <Check className="w-4 h-4" />
-                            <span>Selected</span>
-                          </span>
-                        )}
+                        <span
+                          className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                            draftStack === 'auto'
+                              ? 'bg-[#0B57D0] text-white'
+                              : 'border border-slate-300 dark:border-white/20'
+                          }`}
+                        >
+                          {draftStack === 'auto' && <Check className="w-3.5 h-3.5" />}
+                        </span>
                       </div>
 
                       <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -677,7 +584,7 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
 
                 {/* Section 1: Languages & Frameworks Grid */}
                 <section className="space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-2 border-b border-slate-200 dark:border-white/10">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-3 border-b border-slate-200 dark:border-white/10">
                     <div>
                       <h3 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
                         {CATEGORY_ITEMS.find((c) => c.id === category)?.label || 'All Stacks'}
@@ -696,12 +603,12 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                       {Array.from({ length: 6 }).map((_, idx) => (
                         <div
                           key={idx}
-                          className="h-36 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1120] p-4 animate-pulse"
+                          className="h-44 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1120] p-5 animate-pulse"
                         />
                       ))}
                     </div>
                   ) : filteredStacks.length === 0 ? (
-                    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1120] px-6 py-12 text-center space-y-3">
+                    <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1120] px-6 py-14 text-center space-y-3">
                       <Terminal className="w-6 h-6 text-slate-400 mx-auto" />
                       <div className="text-sm font-semibold text-slate-900 dark:text-white">
                         No stacks match your current filter
@@ -721,7 +628,6 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                       {filteredStacks.map(({ base, capability }) => {
                         const isSelected = draftStack === base.id;
-                        const monogram = getStackMonogram(base.id);
                         const isBrowser = capability.verificationTier === 'browser_preview';
                         const isNative = capability.verificationTier === 'native_execute';
                         const statusText = isBrowser
@@ -736,22 +642,25 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                             type="button"
                             onClick={() => setDraftStack(base.id)}
                             onDoubleClick={() => handleQuickApplyStack(base.id)}
-                            className={`group rounded-xl border p-4 text-left transition-all flex flex-col justify-between gap-4 cursor-pointer ${
+                            className={`group rounded-2xl border p-5 text-left transition-all duration-150 flex flex-col justify-between gap-4 cursor-pointer hover:-translate-y-0.5 ${
                               isSelected
-                                ? 'border-[#0B57D0] bg-[#0B57D0]/[0.06] dark:bg-[#0B57D0]/15 ring-1 ring-[#0B57D0]/40'
+                                ? 'border-[#0B57D0] bg-white dark:bg-[#0C1529] shadow-[0_0_0_1px_rgba(11,87,208,0.28)]'
                                 : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1120] hover:border-slate-300 dark:hover:border-white/25'
                             }`}
                           >
-                            <div className="space-y-3">
+                            <div className="space-y-3.5">
                               <div className="flex items-start justify-between gap-3">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <div
-                                    className={`w-10 h-10 rounded-lg border font-mono text-xs font-bold flex items-center justify-center shrink-0 ${monogram.toneClass}`}
-                                  >
-                                    {monogram.code}
-                                  </div>
+                                <div className="flex items-center gap-3.5 min-w-0">
+                                  <StackLogoBadge
+                                    stackId={base.id}
+                                    label={base.label}
+                                    customLogoUrl={getStackLogo(base.id)}
+                                    size="lg"
+                                    active={isSelected}
+                                    className="transition-transform duration-150 group-hover:scale-[1.03]"
+                                  />
                                   <div className="min-w-0">
-                                    <div className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
+                                    <div className="font-display text-sm sm:text-[15px] font-bold text-slate-900 dark:text-white truncate">
                                       {base.label}
                                     </div>
                                     <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
@@ -761,13 +670,13 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                                 </div>
 
                                 <span
-                                  className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                                  className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                                     isSelected
                                       ? 'bg-[#0B57D0] text-white'
-                                      : 'border border-slate-300 dark:border-white/15 group-hover:border-[#0B57D0]/50'
+                                      : 'border border-slate-300 dark:border-white/20 group-hover:border-[#0B57D0]/60'
                                   }`}
                                 >
-                                  {isSelected && <Check className="w-3 h-3" />}
+                                  {isSelected && <Check className="w-3.5 h-3.5" />}
                                 </span>
                               </div>
 
@@ -808,7 +717,7 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                 {/* Section 2: Target Database Grid */}
                 <section
                   id="target-database-section"
-                  className="pt-4 border-t border-slate-200 dark:border-white/10 space-y-4 scroll-mt-6"
+                  className="pt-6 border-t border-slate-200 dark:border-white/10 space-y-4 scroll-mt-6"
                 >
                   <div className="space-y-1">
                     <h3 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
@@ -819,16 +728,10 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                     {(['auto', ...DATABASE_CATALOG.map((d) => d.id), 'none'] as DatabaseTargetId[]).map(
                       (dbId) => {
-                        const label =
-                          dbId === 'auto'
-                            ? 'Auto-Match'
-                            : dbId === 'none'
-                            ? 'No Database'
-                            : DATABASE_CATALOG.find((d) => d.id === dbId)?.label ?? dbId;
-                        const detail = DATABASE_DETAILS[dbId];
+                        const meta = DATABASE_VISUAL_META[dbId];
                         const active = draftDatabase === dbId;
 
                         return (
@@ -836,28 +739,28 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
                             key={dbId}
                             type="button"
                             onClick={() => setDraftDatabase(dbId)}
-                            className={`rounded-xl border p-3.5 text-left transition-all flex items-start gap-3 cursor-pointer ${
+                            className={`rounded-2xl border p-4 text-left transition-all duration-150 flex items-start gap-3.5 cursor-pointer hover:-translate-y-0.5 ${
                               active
-                                ? 'border-[#0B57D0] bg-[#0B57D0]/[0.06] dark:bg-[#0B57D0]/15 ring-1 ring-[#0B57D0]/40'
+                                ? 'border-[#0B57D0] bg-white dark:bg-[#0C1529] shadow-[0_0_0_1px_rgba(11,87,208,0.28)]'
                                 : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B1120] hover:border-slate-300 dark:hover:border-white/25'
                             }`}
                           >
-                            <div
-                              className={`w-9 h-9 rounded-lg font-mono text-[11px] font-bold flex items-center justify-center shrink-0 ${detail.accentClass}`}
-                            >
-                              {detail.monogram}
-                            </div>
+                            <DatabaseLogoBadge
+                              dbId={dbId}
+                              customLogoUrl={getDatabaseLogo(dbId)}
+                              size="md"
+                            />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-1.5">
-                                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                  {label}
+                                <span className="font-display text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white truncate">
+                                  {meta.label}
                                 </span>
                                 {active && (
                                   <Check className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
                                 )}
                               </div>
                               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                                {detail.subtitle}
+                                {meta.subtitle}
                               </p>
                             </div>
                           </button>
@@ -870,18 +773,31 @@ export const StackSelectorModal: React.FC<StackSelectorModalProps> = ({
             </main>
           </div>
 
-          {/* Sticky Bottom Selection Confirmation Bar */}
-          <footer className="px-4 sm:px-6 lg:px-8 py-3 border-t border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] flex items-center justify-between gap-4 shrink-0">
+          {/* Sticky Bottom Selection Confirmation Bar with Live Paired Logos */}
+          <footer className="px-4 sm:px-6 lg:px-8 py-3 border-t border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#070B14] flex items-center justify-between gap-4 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="hidden sm:flex w-8 h-8 rounded-lg bg-[#0B57D0]/10 text-[#0B57D0] dark:text-[#60A5FA] items-center justify-center shrink-0">
-                <ShieldCheck className="w-4 h-4" />
+              <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+                <StackLogoBadge
+                  stackId={draftStack}
+                  label={selectedStackMeta ? selectedStackMeta.label : 'Auto-Detect'}
+                  customLogoUrl={getStackLogo(draftStack)}
+                  size="sm"
+                  active
+                />
+                <span className="text-slate-300 dark:text-slate-600 text-xs font-mono">+</span>
+                <DatabaseLogoBadge
+                  dbId={draftDatabase}
+                  customLogoUrl={getDatabaseLogo(draftDatabase)}
+                  size="sm"
+                />
               </div>
+
               <div className="min-w-0">
                 <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                   {selectedStackMeta ? selectedStackMeta.label : 'Auto-Detect from Prompt'}
                   <span className="mx-1.5 text-slate-400 font-normal">·</span>
                   <span className="font-medium text-slate-600 dark:text-slate-300">
-                    DB: {selectedDbLabel}
+                    DB: {selectedDbMeta.label}
                   </span>
                 </div>
                 <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">

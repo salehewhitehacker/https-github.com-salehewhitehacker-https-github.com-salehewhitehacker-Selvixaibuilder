@@ -8,6 +8,7 @@ import type {
   ProjectStackId,
   RuntimeCapabilitiesResponseDTO,
   SandboxExecutionResult,
+  StackStudioLogosConfigDTO,
 } from '../../shared/types/models.ts';
 
 export interface HealthResponse {
@@ -155,6 +156,29 @@ export async function fetchRuntimeCapabilities(
     );
   }
   return data as RuntimeCapabilitiesResponseDTO;
+}
+
+export async function fetchPublicStackLogos(): Promise<StackStudioLogosConfigDTO> {
+  const res = await fetch('/api/public/stack-logos');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      typeof data.error === 'string'
+        ? data.error
+        : `Failed to load custom stack logos (${res.status}).`
+    );
+  }
+  const logos = (data?.logos ?? {}) as Partial<StackStudioLogosConfigDTO>;
+  return {
+    stackLogos:
+      logos.stackLogos && typeof logos.stackLogos === 'object' ? logos.stackLogos : {},
+    databaseLogos:
+      logos.databaseLogos && typeof logos.databaseLogos === 'object'
+        ? logos.databaseLogos
+        : {},
+    updatedBy: logos.updatedBy ?? null,
+    updatedAt: logos.updatedAt ?? null,
+  };
 }
 
 export async function executeProjectSandboxApi(params: {

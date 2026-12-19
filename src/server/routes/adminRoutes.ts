@@ -100,6 +100,11 @@ import {
   restoreDefaultLandingStack,
   saveAdminLandingStack,
 } from '../services/admin/landingStackService.ts';
+import {
+  getAdminStackStudioLogos,
+  resetAdminStackStudioLogos,
+  saveAdminStackStudioLogos,
+} from '../services/admin/stackStudioLogosService.ts';
 import { mergeAndEncryptOAuthPair } from '../services/admin/oauthConfigHelper.ts';
 import {
   appendEmailCampaignHistory,
@@ -3476,6 +3481,111 @@ adminRouter.post(
     } catch (err) {
       console.error('[Admin Stack Restore Error]', err);
       res.status(500).json({ error: 'Failed to restore default stack showcase cards.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/stack-logos
+ * Returns custom logos configured for All Stacks and Target Databases inside Stack Studio.
+ */
+adminRouter.get('/stack-logos', async (req: AdminRequest, res) => {
+  try {
+    const actor = req.adminUser!;
+    const logos = await getAdminStackStudioLogos(actor.uid, actor.role);
+    res.json({ logos });
+  } catch (err) {
+    console.error('[Admin Stack Logos Fetch Error]', err);
+    res.status(500).json({ error: 'Failed to load Stack Studio custom logos.' });
+  }
+});
+
+/**
+ * PUT /api/admin/stack-logos
+ * Saves custom logos for All Stacks and Target Databases inside Stack Studio.
+ */
+adminRouter.put(
+  '/stack-logos',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const logos = await saveAdminStackStudioLogos({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+        payload: {
+          stackLogos:
+            body.stackLogos && typeof body.stackLogos === 'object'
+              ? (body.stackLogos as Record<string, string>)
+              : {},
+          databaseLogos:
+            body.databaseLogos && typeof body.databaseLogos === 'object'
+              ? (body.databaseLogos as Record<string, string>)
+              : {},
+        },
+      });
+
+      await recordAuditLog(
+        actor,
+        'STACK_STUDIO_LOGOS_UPDATED',
+        'stack_studio_logos',
+        'all_stacks',
+        {
+          stackLogoCount: Object.keys(logos.stackLogos).length,
+          databaseLogoCount: Object.keys(logos.databaseLogos).length,
+        },
+        actor.ipAddress
+      );
+
+      invalidatePublicCatalogCache();
+      res.json({ ok: true, logos });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save Stack Studio logos.';
+      res
+        .status(
+          msg.includes('URL') ||
+            msg.includes('SVG') ||
+            msg.includes('large') ||
+            msg.includes('exceeds') ||
+            msg.includes('Invalid')
+            ? 400
+            : 500
+        )
+        .json({ error: msg });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/stack-logos/reset
+ * Resets all custom Stack Studio logos back to default monograms.
+ */
+adminRouter.post(
+  '/stack-logos/reset',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const logos = await resetAdminStackStudioLogos({
+        actorUid: actor.uid,
+        actorRole: actor.role,
+      });
+
+      await recordAuditLog(
+        actor,
+        'STACK_STUDIO_LOGOS_RESET',
+        'stack_studio_logos',
+        'defaults',
+        {},
+        actor.ipAddress
+      );
+
+      invalidatePublicCatalogCache();
+      res.json({ ok: true, logos });
+    } catch (err) {
+      console.error('[Admin Stack Logos Reset Error]', err);
+      res.status(500).json({ error: 'Failed to reset Stack Studio logos.' });
     }
   }
 );

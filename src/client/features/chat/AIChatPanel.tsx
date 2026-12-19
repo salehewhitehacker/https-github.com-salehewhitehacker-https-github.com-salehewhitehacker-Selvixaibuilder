@@ -50,6 +50,8 @@ import {
   AttachmentPreviewStrip,
 } from '../../components/AttachmentControls.tsx';
 import { ImageGeneratorModal } from '../../components/ImageGeneratorModal.tsx';
+import { StackLogoBadge } from '../../components/StackLogoBadge.tsx';
+import { useStackStudioLogos } from '../../hooks/useStackStudioLogos.ts';
 import {
   ImageLightboxModal,
   type LightboxImageItem,
@@ -234,6 +236,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   onNewChatProject,
   onClearError,
 }) => {
+  const { getStackLogo } = useStackStudioLogos();
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<'build' | 'plan'>('build');
   const [expandedPlans, setExpandedPlans] = useState<Record<string, boolean>>({});
@@ -1697,10 +1700,23 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   <button
                     type="button"
                     onClick={onOpenStackSelector}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors truncate max-w-[165px] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors truncate max-w-[165px] cursor-pointer"
                     title={`Open Stack Studio · ${targetStack === 'auto' ? 'Auto-Detect' : getStackCatalogEntry(targetStack).label} · DB: ${targetDatabase}`}
                   >
-                    <Cpu className="w-3 h-3 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
+                    {getStackLogo(targetStack) ? (
+                      <StackLogoBadge
+                        stackId={targetStack}
+                        label={
+                          targetStack === 'auto'
+                            ? 'Auto-Detect'
+                            : getStackCatalogEntry(targetStack).shortLabel
+                        }
+                        customLogoUrl={getStackLogo(targetStack)}
+                        size="xs"
+                      />
+                    ) : (
+                      <Cpu className="w-3 h-3 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
+                    )}
                     <span className="truncate">
                       {targetStack === 'auto'
                         ? 'Auto'

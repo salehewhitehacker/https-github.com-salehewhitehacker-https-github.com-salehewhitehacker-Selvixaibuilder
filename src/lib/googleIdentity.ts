@@ -51,7 +51,9 @@ export function normalizeGoogleOAuthClientId(raw?: string | null): string {
 }
 
 export function getGoogleOAuthClientId(): string {
-  const envClientId = normalizeGoogleOAuthClientId(import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID);
+  const envClientId = normalizeGoogleOAuthClientId(
+    import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID || import.meta.env.VITE_GOOGLE_CLIENT_ID
+  );
   const cfg = defaultFirebaseConfig as { oAuthClientId?: string };
   const cfgClientId = normalizeGoogleOAuthClientId(cfg.oAuthClientId);
 
@@ -70,7 +72,9 @@ export function getGoogleOAuthClientId(): string {
 }
 
 export function shouldUseGoogleIdentityPopup(): boolean {
-  const envGoogleId = normalizeGoogleOAuthClientId(import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID);
+  const envGoogleId = normalizeGoogleOAuthClientId(
+    import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID || import.meta.env.VITE_GOOGLE_CLIENT_ID
+  );
   return Boolean(envGoogleId);
 }
 
@@ -391,6 +395,18 @@ export async function requestGoogleOAuthAccessToken(params: {
             createAuthCodedError(
               'auth/popup-blocked',
               'Pop-up was blocked by your browser. Please allow pop-ups and try again.'
+            )
+          );
+          return;
+        }
+        const originText =
+          typeof window !== 'undefined' ? window.location.origin : 'this domain';
+        const errMsg = (err.message || '').toLowerCase();
+        if (errMsg.includes('origin_mismatch') || errMsg.includes('not allowed')) {
+          reject(
+            createAuthCodedError(
+              'auth/unauthorized-domain',
+              `Google OAuth origin mismatch for ${originText}. Add "${originText}" under Authorized JavaScript origins in Google Cloud Console.`
             )
           );
           return;

@@ -23,6 +23,7 @@ import {
   AttachmentPreviewStrip,
 } from '../components/AttachmentControls.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { StackLogoBadge } from '../components/StackLogoBadge.tsx';
 import { StackSelectorModal } from '../components/StackSelectorModal.tsx';
 import {
   ImageLightboxModal,
@@ -31,6 +32,7 @@ import {
 import { DashboardBackdrop } from '../components/DashboardBackdrop.tsx';
 import type { ProjectListFilter } from '../components/Sidebar.tsx';
 import { useAttachments } from '../hooks/useAttachments.ts';
+import { useStackStudioLogos } from '../hooks/useStackStudioLogos.ts';
 import type { DashboardBackgroundId } from '../hooks/useTheme.ts';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
 
@@ -81,6 +83,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onNavigate,
 }) => {
   const { t } = useLanguage();
+  const { getStackLogo } = useStackStudioLogos();
   const [prompt, setPrompt] = useState('');
   const [mode, setMode] = useState<'build' | 'plan'>('build');
   const [dockTab, setDockTab] = useState<'projects' | 'templates'>('projects');
@@ -352,7 +355,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors whitespace-nowrap cursor-pointer"
                           title="Open full-screen Stack & Database Studio"
                         >
-                          <Cpu className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
+                          {getStackLogo(selectedStack) ? (
+                            <StackLogoBadge
+                              stackId={selectedStack}
+                              label={
+                                selectedStack === 'auto'
+                                  ? 'Auto-Detect'
+                                  : getStackCatalogEntry(selectedStack).shortLabel
+                              }
+                              customLogoUrl={getStackLogo(selectedStack)}
+                              size="xs"
+                            />
+                          ) : (
+                            <Cpu className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
+                          )}
                           <span>
                             {selectedStack === 'auto'
                               ? 'Stack: Auto'

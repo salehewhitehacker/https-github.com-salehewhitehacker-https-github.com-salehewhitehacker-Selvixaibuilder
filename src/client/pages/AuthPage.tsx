@@ -270,12 +270,28 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
     // 1. If server OAuth is already known active, open popup synchronously so browsers never block it
     if (cachedCfg?.mode === 'server_oauth') {
+      const canSameTabRedirect =
+        window.self === window.top && !window.location.hostname.toLowerCase().endsWith('.run.app');
       const popup = window.open(
         '',
         'selvix_google_oauth',
         'width=540,height=680,menubar=no,toolbar=no,status=no'
       );
       if (!popup) {
+        if (canSameTabRedirect) {
+          try {
+            const freshCfg = await getGoogleOAuthConfig('public');
+            googleOAuthCfgRef.current = freshCfg;
+            if (freshCfg.mode === 'server_oauth' && freshCfg.url) {
+              window.location.assign(freshCfg.url);
+              return;
+            }
+          } catch (err) {
+            setBusyProvider(null);
+            setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+            return;
+          }
+        }
         setBusyProvider(null);
         setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
         return;
@@ -364,12 +380,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       }
 
       if (resolvedCfg?.mode === 'server_oauth' && resolvedCfg.url) {
+        const canSameTabRedirect =
+          window.self === window.top && !window.location.hostname.toLowerCase().endsWith('.run.app');
         const popup = window.open(
           resolvedCfg.url,
           'selvix_google_oauth',
           'width=540,height=680,menubar=no,toolbar=no,status=no'
         );
         if (!popup) {
+          if (canSameTabRedirect) {
+            window.location.assign(resolvedCfg.url);
+            return;
+          }
           setBusyProvider(null);
           setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
           return;
@@ -392,8 +414,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
       const hasCustomFirebase = Boolean(import.meta.env.VITE_FIREBASE_API_KEY?.trim());
       if (!hasCustomFirebase && !host.endsWith('.run.app') && host !== 'localhost' && host !== '127.0.0.1') {
+        const expectedCallback =
+          resolvedCfg?.redirectUri || `${window.location.origin}/api/auth/google/callback`;
         setError(
-          `Google Sign-In haijaunganishwa bado kwa ${window.location.origin}. Fungua Admin Vault > Google OAuth uweke Client ID & Client Secret (Callback: ${resolvedCfg?.redirectUri || `${window.location.origin}/api/auth/google/callback`}).`
+          `Google Sign-In is not yet configured for ${window.location.origin}. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (or configure them in Admin Vault > Google OAuth) with Authorized JS Origin ${window.location.origin} and Redirect URI ${expectedCallback}.`
         );
         setBusyProvider(null);
         return;

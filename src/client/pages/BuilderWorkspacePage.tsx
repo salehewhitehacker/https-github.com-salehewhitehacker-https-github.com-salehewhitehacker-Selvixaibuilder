@@ -63,7 +63,9 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DeployModal } from '../components/DeployModal.tsx';
 import { RenameModal } from '../components/RenameModal.tsx';
 import { ShareProjectModal } from '../components/ShareProjectModal.tsx';
+import { StackLogoBadge } from '../components/StackLogoBadge.tsx';
 import { StackSelectorModal } from '../components/StackSelectorModal.tsx';
+import { useStackStudioLogos } from '../hooks/useStackStudioLogos.ts';
 
 interface BuilderWorkspacePageProps {
   project: Project | null;
@@ -149,6 +151,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   onLogAIUsage,
   onNavigate,
 }) => {
+  const { getStackLogo } = useStackStudioLogos();
   const [serverEntitlements, setServerEntitlements] =
     useState<WatermarkEntitlementDTO | null>(null);
   const [viewMode, setViewMode] = useState<'preview' | 'code' | 'split'>('preview');
@@ -562,10 +565,19 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           <button
             type="button"
             onClick={() => setStackModalOpen(true)}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0]/50 transition-colors whitespace-nowrap"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0]/50 transition-colors whitespace-nowrap cursor-pointer"
             title={`Active stack: ${activeStackMeta.label}. Click to change target language/framework or database.`}
           >
-            <Cpu className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
+            {getStackLogo(activeStackId) ? (
+              <StackLogoBadge
+                stackId={activeStackId}
+                label={activeStackMeta.label}
+                customLogoUrl={getStackLogo(activeStackId)}
+                size="xs"
+              />
+            ) : (
+              <Cpu className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
+            )}
             <span>{activeStackMeta.shortLabel}</span>
           </button>
         </div>

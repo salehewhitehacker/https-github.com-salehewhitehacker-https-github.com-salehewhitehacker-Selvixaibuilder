@@ -774,8 +774,11 @@ export async function getSafeIntegrationsSummary(
   );
   const googleOauth = summarizeStoredOAuthPair(
     row?.netlifyTokenEncrypted,
-    process.env.GOOGLE_OAUTH_CLIENT_ID || process.env.VITE_GOOGLE_OAUTH_CLIENT_ID,
-    process.env.GOOGLE_OAUTH_CLIENT_SECRET,
+    process.env.GOOGLE_OAUTH_CLIENT_ID ||
+      process.env.GOOGLE_CLIENT_ID ||
+      process.env.VITE_GOOGLE_OAUTH_CLIENT_ID ||
+      process.env.VITE_GOOGLE_CLIENT_ID,
+    process.env.GOOGLE_OAUTH_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET,
     'google'
   );
   const supabase = resolve(row?.supabaseOauthEncrypted, process.env.SUPABASE_OAUTH_SECRET);
