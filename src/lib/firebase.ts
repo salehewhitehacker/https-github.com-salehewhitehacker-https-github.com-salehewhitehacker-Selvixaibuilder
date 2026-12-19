@@ -1,6 +1,11 @@
 import { getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
 const rawCfg = defaultFirebaseConfig as {
@@ -31,22 +36,57 @@ const firestoreDatabaseId =
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 
-export const db =
+const targetFirestoreDatabaseId =
   firestoreDatabaseId && firestoreDatabaseId !== '(default)'
-    ? getFirestore(app, firestoreDatabaseId)
-    : getFirestore(app);
+    ? firestoreDatabaseId
+    : undefined;
+
+export const db = (() => {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+      },
+      targetFirestoreDatabaseId
+    );
+  } catch {
+    return targetFirestoreDatabaseId
+      ? getFirestore(app, targetFirestoreDatabaseId)
+      : getFirestore(app);
+  }
+})();
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
-async function testConnection(): Promise<void> {
+function isOfflineOrUnavailableError(error: unknown): boolean {
+  const code = (error as { code?: string })?.code ?? '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return code === 'unavailable' || msg.includes('the client is offline');
+}
+
+async function testConnection(retried = false): Promise<void> {
   if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (!firebaseConfig.projectId || !firebaseConfig.apiKey || !firebaseConfig.appId) {
+    console.error('Please check your Firebase configuration.');
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (!isOfflineOrUnavailableError(error)) {
+      // Any server-side response such as permission-denied confirms Firestore is reachable.
+      return;
     }
+    if (!retried) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2500));
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      await testConnection(true);
+      return;
+    }
+    console.error('Please check your Firebase configuration.');
   }
 }
 

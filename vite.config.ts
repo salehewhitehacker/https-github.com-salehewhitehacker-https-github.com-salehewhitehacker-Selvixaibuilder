@@ -154,6 +154,7 @@ export default defineConfig(() => {
         'qrcode',
         'firebase/app',
         'firebase/auth',
+        'firebase/firestore',
         'use-sync-external-store/shim',
         'workbox-window',
       ],

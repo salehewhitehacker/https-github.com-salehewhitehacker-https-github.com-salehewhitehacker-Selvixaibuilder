@@ -1677,6 +1677,7 @@ adminRouter.get('/projects', async (req: AdminRequest, res) => {
       const list: AdminProjectRecord[] = [];
 
       for (const p of projRows) {
+        if (seenProjectIds.has(p.projectId)) continue;
         seenProjectIds.add(p.projectId);
         const owner = userByUid.get(p.ownerUid);
         const dep = depByProjectId.get(p.projectId);

@@ -143,9 +143,11 @@ export function useProjects() {
     localProjectStorage.saveSettings(settings);
   }, [settings]);
 
+  const uniqueProjects = useMemo(() => dedupeProjectsById(projects), [projects]);
+
   const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) ?? null,
-    [projects, activeProjectId]
+    () => uniqueProjects.find((p) => p.id === activeProjectId) ?? null,
+    [uniqueProjects, activeProjectId]
   );
 
   const createBlankProject = useCallback(
@@ -602,14 +604,14 @@ export function useProjects() {
 
   const clearAllLocalData = useCallback(() => {
     localStorage.clear();
-    const fresh = localProjectStorage.getProjects(userProfile.id);
+    const fresh = sanitizeLoadedProjects(localProjectStorage.getProjects(userProfile.id));
     setProjects(fresh);
     setActiveProjectId(fresh[0]?.id ?? null);
     setUsageRecords([]);
   }, [userProfile.id]);
 
   return {
-    projects,
+    projects: uniqueProjects,
     activeProject,
     activeProjectId,
     setActiveProjectId,

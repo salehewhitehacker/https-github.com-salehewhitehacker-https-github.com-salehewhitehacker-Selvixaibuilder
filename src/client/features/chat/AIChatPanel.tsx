@@ -1697,14 +1697,15 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   <button
                     type="button"
                     onClick={onOpenStackSelector}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors truncate max-w-[125px]"
-                    title={`Target Stack: ${targetStack === 'auto' ? 'Auto-Detect' : getStackCatalogEntry(targetStack).label} · DB: ${targetDatabase}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors truncate max-w-[165px] cursor-pointer"
+                    title={`Open Stack Studio · ${targetStack === 'auto' ? 'Auto-Detect' : getStackCatalogEntry(targetStack).label} · DB: ${targetDatabase}`}
                   >
                     <Cpu className="w-3 h-3 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
                     <span className="truncate">
                       {targetStack === 'auto'
                         ? 'Auto'
                         : getStackCatalogEntry(targetStack).shortLabel}
+                      {targetDatabase !== 'auto' ? ` · ${targetDatabase}` : ''}
                     </span>
                   </button>
                 )}

@@ -349,14 +349,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         <button
                           type="button"
                           onClick={() => setStackModalOpen(true)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors whitespace-nowrap"
-                          title="Choose programming language, framework & database"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors whitespace-nowrap cursor-pointer"
+                          title="Open full-screen Stack & Database Studio"
                         >
                           <Cpu className="w-3.5 h-3.5 text-[#0B57D0] dark:text-[#60A5FA]" />
                           <span>
                             {selectedStack === 'auto'
                               ? 'Stack: Auto'
                               : getStackCatalogEntry(selectedStack).shortLabel}
+                            {selectedDatabase !== 'auto' ? ` · ${selectedDatabase}` : ''}
                           </span>
                         </button>
                       </div>
