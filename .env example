@@ -23,7 +23,7 @@ SELVIX_SUPPORT_EMAIL=
 
 # Google Sign-In OAuth (configure via .env OR Admin -> All APIs & Vault)
 VITE_GOOGLE_OAUTH_CLIENT_ID=
-GOOGLE_OAUTH_CLIENT_ID=
+GOOGLE_OAUTH_CLIENT_ID=71213853210-c1aq6m6va6eus26p22kqsculr82qn8ms.apps.googleusercontent.com
 GOOGLE_OAUTH_CLIENT_SECRET=
 
 # GitHub Direct OAuth (configure via .env OR Admin -> All APIs & Vault)
@@ -32,7 +32,7 @@ GITHUB_OAUTH_SECRET=
 GITHUB_REDIRECT_URI=
 
 # Supabase GitHub OAuth (if routing GitHub sign-in via Supabase Auth)
-SUPABASE_URL=
+SUPABASE_URL=https://rkfvhumbxrxblpthnshc.supabase.co/auth/v1/callback
 SUPABASE_ANON_KEY=
 SUPABASE_OAUTH_SECRET=
 
