@@ -53,6 +53,7 @@ import {
   fetchUserIntegrations,
 } from '../services/platformApi.ts';
 import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
+import { SnippeDocsPanel } from '../components/SnippeDocsPanel.tsx';
 
 interface IntegrationsPageProps {
   userId: string;
@@ -667,7 +668,7 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Send welcome emails when someone signs up, connect Gmail, Stripe, AzamPay..."
+            placeholder="Send welcome emails when someone signs up, connect Gmail, Stripe, AzamPay, Snippe..."
             className="w-full pl-10 pr-9 py-2.5 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#0B57D0]"
           />
           {searchQuery && (
@@ -766,14 +767,22 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
 
               <div className="hidden md:flex flex-col items-end justify-center gap-2 shrink-0 text-right">
                 <div className="flex items-center -space-x-2">
-                  {['gmail', 'google_drive', 'google_sheets', 'stripe', 'azampay'].map((iconId) => (
-                    <div
-                      key={iconId}
-                      className="w-10 h-10 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-white/15 flex items-center justify-center shadow-xs"
-                    >
-                      <BrandMarkSvg id={iconId} name={iconId} size={20} />
-                    </div>
-                  ))}
+                  {['gmail', 'google_drive', 'google_sheets', 'stripe', 'azampay', 'snippe'].map((iconId) => {
+                    const matched = catalog.find((i) => i.id === iconId);
+                    return (
+                      <div
+                        key={iconId}
+                        className="w-10 h-10 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-white/15 flex items-center justify-center shadow-xs"
+                      >
+                        <BrandMarkSvg
+                          id={iconId}
+                          name={matched?.name || iconId}
+                          logoUrl={matched?.logoUrl}
+                          size={20}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
                   Automatic Google OAuth + API Keys
@@ -888,7 +897,11 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
       {/* Modal 1: API Key / Webhook Connection Modal */}
       {apiModalItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] p-6 space-y-5 shadow-2xl">
+          <div
+            className={`w-full ${
+              apiModalItem.id === 'snippe' ? 'max-w-xl' : 'max-w-md'
+            } max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] p-6 space-y-5 shadow-2xl`}
+          >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-2xl bg-slate-50 dark:bg-white border border-slate-200 dark:border-white/15 flex items-center justify-center shrink-0">
@@ -991,6 +1004,8 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
                 </button>
               </div>
             </form>
+
+            {apiModalItem.id === 'snippe' && <SnippeDocsPanel />}
           </div>
         </div>
       )}

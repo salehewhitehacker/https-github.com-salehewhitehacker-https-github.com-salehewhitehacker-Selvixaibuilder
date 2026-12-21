@@ -10,8 +10,8 @@ export const DEFAULT_LANDING_STACK: LandingStackConfigDTO = {
   items: [
     {
       id: 'gemini-ai',
-      name: 'Gemini AI',
-      subtitle: 'Multi-Agent AI',
+      name: 'SELVIX AI',
+      subtitle: 'Unified AI Engine',
       badgeText: 'Ready to Use',
       badgeTone: 'ready',
       iconKey: 'gemini',

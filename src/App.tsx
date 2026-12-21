@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { Menu } from 'lucide-react';
+import { Bell, Menu, X } from 'lucide-react';
 import { auth } from './lib/firebase.ts';
 import {
   syncAuthenticatedUserToFirestore,
@@ -20,6 +20,7 @@ import type {
   LandingStackConfigDTO,
   LegalDocumentId,
   LegalDocumentsBundleDTO,
+  NotificationSoundSettingsDTO,
   PlanConfigDTO,
   PlanTier,
   PlatformTemplateSummary,
@@ -29,13 +30,17 @@ import type {
   ResourceSlug,
   SolutionPageDTO,
   TemplateDefinition,
+  UserNotificationItemDTO,
 } from './shared/types/models.ts';
 import { getEnvDomainDefaults } from './shared/config/domainConfig.ts';
 import { DEFAULT_LANDING_MARQUEE } from './shared/config/landingMarqueeDefaults.ts';
 import { DEFAULT_LANDING_STACK } from './shared/config/landingStackDefaults.ts';
 import { DEFAULT_LEGAL_DOCUMENTS } from './shared/config/legalDefaults.ts';
 import { DEFAULT_SOLUTIONS_PAGES } from './shared/config/solutionsDefaults.ts';
-import { setClientDomainConfig } from './client/services/domainRuntime.ts';
+import {
+  setClientDomainConfig,
+  setClientWatermarkTargetUrl,
+} from './client/services/domainRuntime.ts';
 import { useTheme } from './client/hooks/useTheme.ts';
 import { useProjects } from './client/hooks/useProjects.ts';
 import { checkServerHealth } from './client/services/apiClient.ts';
@@ -69,8 +74,21 @@ import { LandingPage } from './client/pages/LandingPage.tsx';
 import { PlansPage } from './client/pages/PlansPage.tsx';
 import { AuthPage, type AuthProviderId } from './client/pages/AuthPage.tsx';
 import { AppearanceModal } from './client/components/AppearancePanel.tsx';
+import { NotificationCenterModal } from './client/components/NotificationCenterModal.tsx';
 import { SearchModal } from './client/components/SearchModal.tsx';
 import { InviteBottomSheet } from './client/components/InviteBottomSheet.tsx';
+import {
+  clearReadNotificationsApi,
+  deleteNotificationApi,
+  fetchUserNotifications,
+  markAllNotificationsReadApi,
+  markNotificationReadApi,
+} from './client/services/notificationsApi.ts';
+import {
+  getAlertedNotificationIds,
+  playNotificationSound,
+  rememberAlertedNotificationIds,
+} from './client/services/notificationSound.ts';
 import { DashboardPage } from './client/pages/DashboardPage.tsx';
 import { BuilderWorkspacePage } from './client/pages/BuilderWorkspacePage.tsx';
 import { ProjectsPage } from './client/pages/ProjectsPage.tsx';
@@ -221,6 +239,7 @@ export default function App() {
     deleteSingleFile,
     appendMessages,
     updateMessageFeedback,
+    updateMessagePlanSpec,
     restoreVersion,
     renameProject,
     toggleStarProject,
@@ -301,6 +320,123 @@ export default function App() {
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminSession, setAdminSession] = useState<AdminSessionInfo | null>(null);
 
+  // In-app notifications state (unread badge + live sound alert)
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [userNotifications, setUserNotifications] = useState<UserNotificationItemDTO[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [notificationSoundSettings, setNotificationSoundSettings] =
+    useState<NotificationSoundSettingsDTO>({
+      soundEnabled: true,
+      ringtoneAssetId: null,
+      ringtoneName: null,
+      ringtoneMimeType: null,
+      ringtoneUrl: null,
+    });
+  const [incomingNotifToast, setIncomingNotifToast] = useState<UserNotificationItemDTO | null>(
+    null
+  );
+
+  const applyNotificationFeed = useCallback(
+    (
+      feed: {
+        notifications: UserNotificationItemDTO[];
+        unreadCount: number;
+        soundSettings: NotificationSoundSettingsDTO;
+      } | null,
+      allowSoundAlert = false
+    ) => {
+      if (!feed) return;
+      setUserNotifications(feed.notifications);
+      setUnreadNotificationsCount(feed.unreadCount);
+      setNotificationSoundSettings(feed.soundSettings);
+
+      if (allowSoundAlert && userProfile.id) {
+        const alertedIds = getAlertedNotificationIds(userProfile.id);
+        const brandNewUnread = feed.notifications.filter((n) => !n.isRead && !alertedIds.has(n.id));
+        if (brandNewUnread.length > 0) {
+          rememberAlertedNotificationIds(
+            userProfile.id,
+            brandNewUnread.map((n) => n.id)
+          );
+          setIncomingNotifToast(brandNewUnread[0]);
+          if (feed.soundSettings?.soundEnabled) {
+            void playNotificationSound(feed.soundSettings.ringtoneUrl);
+          }
+        }
+      }
+    },
+    [userProfile.id]
+  );
+
+  const refreshUserNotifications = useCallback(
+    async (allowSoundAlert = true) => {
+      if (!isAuthenticated) return;
+      const feed = await fetchUserNotifications();
+      applyNotificationFeed(feed, allowSoundAlert);
+    },
+    [isAuthenticated, applyNotificationFeed]
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated || !userProfile.id) {
+      setUserNotifications([]);
+      setUnreadNotificationsCount(0);
+      setIncomingNotifToast(null);
+      return;
+    }
+
+    void refreshUserNotifications(true);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshUserNotifications(true);
+      }
+    }, 25000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshUserNotifications(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isAuthenticated, userProfile.id, refreshUserNotifications]);
+
+  useEffect(() => {
+    if (!incomingNotifToast) return;
+    const t = window.setTimeout(() => setIncomingNotifToast(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [incomingNotifToast]);
+
+  const handleMarkNotificationRead = useCallback(
+    async (id: string) => {
+      const feed = await markNotificationReadApi(id);
+      applyNotificationFeed(feed, false);
+    },
+    [applyNotificationFeed]
+  );
+
+  const handleMarkAllNotificationsRead = useCallback(async () => {
+    const feed = await markAllNotificationsReadApi();
+    applyNotificationFeed(feed, false);
+  }, [applyNotificationFeed]);
+
+  const handleDeleteNotification = useCallback(
+    async (id: string) => {
+      const feed = await deleteNotificationApi(id);
+      applyNotificationFeed(feed, false);
+    },
+    [applyNotificationFeed]
+  );
+
+  const handleClearReadNotifications = useCallback(async () => {
+    const feed = await clearReadNotificationsApi();
+    applyNotificationFeed(feed, false);
+  }, [applyNotificationFeed]);
+
   const refreshCatalog = useCallback(() => {
     const uid = isAuthenticated ? userProfile.id : undefined;
     fetchPublicCatalog(uid)
@@ -320,6 +456,9 @@ export default function App() {
         if (catalog.domains) {
           setDomainConfig(catalog.domains);
           setClientDomainConfig(catalog.domains);
+        }
+        if (typeof catalog.watermarkTargetUrl === 'string') {
+          setClientWatermarkTargetUrl(catalog.watermarkTargetUrl);
         }
         if (catalog.legalDocuments) {
           setLegalDocuments(catalog.legalDocuments);
@@ -1537,6 +1676,11 @@ export default function App() {
         projectFilter={projectFilter}
         onNavigate={handleNavigate}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenNotifications={() => {
+          setNotificationsOpen(true);
+          void refreshUserNotifications(false);
+        }}
+        unreadNotificationsCount={unreadNotificationsCount}
         onOpenInvite={() => setInviteOpen(true)}
         referralOfferCredits={referralOffer.referrerRewardCredits}
         referralOfferEnabled={referralOffer.enabled}
@@ -1570,7 +1714,22 @@ export default function App() {
                 SELVIX AI BUILDER
               </span>
             </div>
-            <div className="w-8" />
+            <button
+              type="button"
+              onClick={() => {
+                setNotificationsOpen(true);
+                void refreshUserNotifications(false);
+              }}
+              className="relative p-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10"
+              aria-label="Open notifications"
+            >
+              <Bell className="w-5 h-5" />
+              {unreadNotificationsCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                </span>
+              )}
+            </button>
           </div>
         )}
 
@@ -1618,6 +1777,7 @@ export default function App() {
             onDeleteSingleFile={deleteSingleFile}
             onAppendMessages={appendMessages}
             onSetMessageFeedback={updateMessageFeedback}
+            onUpdateMessagePlanSpec={updateMessagePlanSpec}
             onRestoreVersion={restoreVersion}
             onLogAIUsage={logAIUsage}
             onNavigate={handleNavigate}
@@ -1772,6 +1932,81 @@ export default function App() {
             dashboardBackground={dashboardBackground}
             onSelectDashboardBackground={setDashboardBackground}
           />
+        )}
+        <NotificationCenterModal
+          open={notificationsOpen}
+          onClose={() => setNotificationsOpen(false)}
+          notifications={userNotifications}
+          unreadCount={unreadNotificationsCount}
+          soundSettings={notificationSoundSettings}
+          onMarkRead={handleMarkNotificationRead}
+          onMarkAllRead={handleMarkAllNotificationsRead}
+          onDelete={handleDeleteNotification}
+          onClearRead={handleClearReadNotifications}
+          onNavigatePath={(targetPath) => {
+            const clean = targetPath.replace(/^\/+/, '').split('/')[0] as AppRoute;
+            const validRoutes: AppRoute[] = [
+              'dashboard',
+              'builder',
+              'projects',
+              'analytics',
+              'templates',
+              'usage',
+              'settings',
+              'help',
+              'profile',
+              'plans',
+              'deployments',
+              'integrations',
+            ];
+            if (validRoutes.includes(clean)) {
+              handleNavigate(clean);
+            }
+          }}
+        />
+
+        {incomingNotifToast && !notificationsOpen && (
+          <div className="fixed bottom-5 right-5 z-[110] max-w-sm w-[calc(100vw-2.5rem)] rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] shadow-2xl overflow-hidden">
+            <div className="flex items-start gap-3 p-3.5">
+              {incomingNotifToast.imageUrl ? (
+                <img
+                  src={incomingNotifToast.imageUrl}
+                  alt=""
+                  className="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-white/10"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center shrink-0">
+                  <Bell className="w-4 h-4" />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setIncomingNotifToast(null);
+                  setNotificationsOpen(true);
+                }}
+                className="flex-1 min-w-0 text-left"
+              >
+                <div className="text-[10px] font-bold uppercase tracking-wider text-rose-500">
+                  Notification Mpya ({unreadNotificationsCount})
+                </div>
+                <div className="text-xs font-bold text-slate-900 dark:text-white truncate mt-0.5">
+                  {incomingNotifToast.title}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">
+                  {incomingNotifToast.message}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIncomingNotifToast(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white shrink-0"
+                aria-label="Funga taarifa"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         )}
       <OfflineIndicator />
     </div>

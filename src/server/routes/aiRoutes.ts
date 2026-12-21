@@ -1,11 +1,20 @@
 import { Router } from 'express';
 import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import { validateAIBuildRequest } from '../middleware/validateInput.ts';
+import {
+  cancelActiveExecution,
+  DuplicateExecutionError,
+  ExecutionCancelledError,
+} from '../services/ai/agentReliability.ts';
 import { runAIBuilder } from '../services/ai/builderEngine.ts';
 import { MaintenanceModeError, MissingApiKeyError } from '../services/ai/geminiClient.ts';
 import { generateStudioImages } from '../services/ai/imageStudioService.ts';
 import { qualifyAndRewardReferral } from '../services/admin/referralService.ts';
-import type { AIBuildRequest } from '../../shared/types/models.ts';
+import { getEffectiveGeminiRuntimeConfig } from '../services/admin/platformCatalogService.ts';
+import type {
+  AIBuildRequest,
+  AvailableAIProvidersResponseDTO,
+} from '../../shared/types/models.ts';
 
 export const aiRouter = Router();
 
@@ -13,6 +22,83 @@ const aiRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   maxRequests: 30,
   message: 'AI generation rate limit reached. Please wait a few minutes before sending more requests.',
+});
+
+function mapAIErrorResponse(err: unknown): { status: number; error: string; code: string } {
+  if (err instanceof DuplicateExecutionError) {
+    return { status: 409, error: err.message, code: 'DUPLICATE_EXECUTION' };
+  }
+  if (err instanceof ExecutionCancelledError) {
+    return { status: 499, error: err.message, code: 'EXECUTION_CANCELLED' };
+  }
+  if (err instanceof MissingApiKeyError || err instanceof MaintenanceModeError) {
+    return {
+      status: 503,
+      error: err.message,
+      code: err instanceof MaintenanceModeError ? 'AI_MAINTENANCE_MODE' : 'MISSING_API_KEY',
+    };
+  }
+
+  const apiErr = err as { status?: number; message?: string };
+  const status = apiErr.status;
+
+  if (status === 400 || status === 403) {
+    return {
+      status,
+      error:
+        'SELVIX AI could not authorize this request. Please contact an administrator to verify AI engine configuration.',
+      code: 'AI_AUTH_ERROR',
+    };
+  }
+
+  if (status === 404) {
+    return {
+      status: 502,
+      error: 'The active SELVIX AI engine is temporarily unavailable. Please retry in a moment.',
+      code: 'AI_MODEL_UNAVAILABLE',
+    };
+  }
+
+  if (status === 429) {
+    return {
+      status: 429,
+      error: 'SELVIX AI is currently busy. Please wait briefly and try again.',
+      code: 'RESOURCE_EXHAUSTED',
+    };
+  }
+
+  return {
+    status: 500,
+    error: 'SELVIX AI could not complete this request right now. Please try again.',
+    code: 'AI_GENERATION_FAILED',
+  };
+}
+
+// Public availability endpoint — never exposes third-party provider names, model IDs, or keys
+aiRouter.get('/providers', async (_req, res) => {
+  try {
+    const cfg = await getEffectiveGeminiRuntimeConfig();
+    const configured = Boolean(
+      cfg.apiKey || cfg.deepseekApiKey || cfg.openrouterApiKey || cfg.groqApiKey
+    );
+
+    const payload: AvailableAIProvidersResponseDTO = {
+      configured,
+      defaultModelLabel: configured ? 'SELVIX AI' : 'Unavailable',
+      models: [],
+      providers: [],
+    };
+
+    res.json(payload);
+  } catch (err) {
+    console.warn('[SELVIX AI Availability Check Warning]', err instanceof Error ? err.message : err);
+    res.json({
+      configured: false,
+      defaultModelLabel: 'Unavailable',
+      models: [],
+      providers: [],
+    } satisfies AvailableAIProvidersResponseDTO);
+  }
 });
 
 aiRouter.post('/generate', aiRateLimiter, validateAIBuildRequest, async (req, res) => {
@@ -26,48 +112,65 @@ aiRouter.post('/generate', aiRateLimiter, validateAIBuildRequest, async (req, re
     }
     res.json(result);
   } catch (err: unknown) {
-    if (err instanceof MissingApiKeyError || err instanceof MaintenanceModeError) {
-      res.status(503).json({
-        error: err.message,
-        code: err instanceof MaintenanceModeError ? 'AI_MAINTENANCE_MODE' : 'MISSING_API_KEY',
-      });
-      return;
+    const mapped = mapAIErrorResponse(err);
+    if (mapped.status >= 500) {
+      console.error('[Selvix AI Generation Error]', err instanceof Error ? err.message : err);
     }
-
-    const apiErr = err as { status?: number; message?: string };
-    const status = apiErr.status;
-
-    if (status === 400 || status === 403) {
-      res.status(status).json({
-        error:
-          'Gemini API rejected the request or key configuration. Please verify GEMINI_API_KEY in Settings > Secrets.',
-        code: 'API_KEY_INVALID',
-      });
-      return;
-    }
-
-    if (status === 404) {
-      res.status(502).json({
-        error: 'The configured AI model is unavailable. Please retry or check Admin Panel -> Multi-Agent AI & Keys.',
-        code: 'MODEL_NOT_FOUND',
-      });
-      return;
-    }
-
-    if (status === 429) {
-      res.status(429).json({
-        error: 'Gemini API quota exceeded. Please wait briefly or check your billing quota in Settings > Secrets.',
-        code: 'RESOURCE_EXHAUSTED',
-      });
-      return;
-    }
-
-    console.error('[Selvix AI Generation Error]', apiErr.message || err);
-    res.status(500).json({
-      error: apiErr.message || 'Failed to generate application code. Please try again.',
-      code: 'AI_GENERATION_FAILED',
-    });
+    res.status(mapped.status).json({ error: mapped.error, code: mapped.code });
   }
+});
+
+// Real-time Server-Sent Events (SSE) execution stream for genuine 8-stage build progress
+aiRouter.post('/generate/stream', aiRateLimiter, validateAIBuildRequest, async (req, res) => {
+  const payload = req.body as AIBuildRequest;
+  const abortController = new AbortController();
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const writeSse = (event: string, data: unknown) => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  req.on('close', () => {
+    if (!res.writableEnded) {
+      abortController.abort(new ExecutionCancelledError('Client closed execution stream.'));
+    }
+  });
+
+  try {
+    const result = await runAIBuilder(payload, {
+      signal: abortController.signal,
+      onEvent: (evt) => writeSse('step', evt),
+    });
+
+    if (payload.userId) {
+      qualifyAndRewardReferral(payload.userId).catch((err) => {
+        console.warn('[Referral Qualify Warning]', err instanceof Error ? err.message : err);
+      });
+    }
+
+    writeSse('result', result);
+    res.end();
+  } catch (err: unknown) {
+    const mapped = mapAIErrorResponse(err);
+    writeSse('error', { error: mapped.error, code: mapped.code, status: mapped.status });
+    res.end();
+  }
+});
+
+aiRouter.post('/cancel', (req, res) => {
+  const runId = typeof req.body?.runId === 'string' ? req.body.runId.trim() : '';
+  if (!runId || runId.length > 120) {
+    res.status(400).json({ error: 'Valid runId is required.' });
+    return;
+  }
+  const cancelled = cancelActiveExecution(runId);
+  res.json({ ok: true, runId, cancelled });
 });
 
 aiRouter.post('/generate-images', aiRateLimiter, async (req, res) => {
@@ -97,19 +200,18 @@ aiRouter.post('/generate-images', aiRateLimiter, async (req, res) => {
     const status = apiErr.status;
     if (status === 403 || status === 400) {
       res.status(status).json({
-        error:
-          'Image generation requires a billing-enabled Gemini API key or an OpenRouter API key configured in Admin Panel -> Multi-Agent AI & Keys.',
+        error: 'SELVIX AI image generation is not authorized right now. Please contact an administrator.',
       });
       return;
     }
     if (status === 429) {
       res.status(429).json({
-        error: 'Image generation quota reached. Please try again shortly or upgrade your key in Admin Panel.',
+        error: 'SELVIX AI image generation is currently busy. Please try again shortly.',
       });
       return;
     }
     res.status(500).json({
-      error: apiErr.message || 'Failed to generate AI images.',
+      error: 'SELVIX AI could not generate images right now. Please try again.',
     });
   }
 });

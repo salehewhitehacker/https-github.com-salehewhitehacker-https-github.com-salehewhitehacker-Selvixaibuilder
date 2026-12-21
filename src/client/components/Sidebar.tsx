@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   BarChart3,
+  Bell,
   ChevronDown,
   Clock,
   Code2,
@@ -40,6 +41,8 @@ interface SidebarProps {
   projectFilter: ProjectListFilter;
   onNavigate: (route: AppRoute, filter?: ProjectListFilter) => void;
   onOpenSearch: () => void;
+  onOpenNotifications?: () => void;
+  unreadNotificationsCount?: number;
   onOpenInvite: () => void;
   referralOfferCredits?: number;
   referralOfferEnabled?: boolean;
@@ -62,6 +65,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   projectFilter,
   onNavigate,
   onOpenSearch,
+  onOpenNotifications,
+  unreadNotificationsCount = 0,
   onOpenInvite,
   referralOfferCredits = 100,
   referralOfferEnabled = true,
@@ -194,6 +199,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">⌘K</span>
             )}
           </button>
+          {onOpenNotifications && (
+            <button
+              onClick={() => {
+                onOpenNotifications();
+                onCloseMobile();
+              }}
+              title={collapsed ? `Notifications (${unreadNotificationsCount})` : undefined}
+              className={navLinkClass(false)}
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="relative inline-flex">
+                  <Bell className="w-4 h-4 shrink-0" />
+                  {collapsed && unreadNotificationsCount > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                      {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                    </span>
+                  )}
+                </span>
+                {!collapsed && <span>Notifications</span>}
+              </span>
+              {!collapsed && unreadNotificationsCount > 0 && (
+                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm">
+                  {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Projects Group */}

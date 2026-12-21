@@ -235,14 +235,62 @@ export interface ToolStepSummary {
   status: 'done' | 'skipped';
 }
 
+export type AIWorkspaceMode = 'build' | 'chat' | 'plan' | 'fix';
+
+export interface AIPlanStep {
+  id: string;
+  title: string;
+  description: string;
+  agent?: string;
+  files?: string[];
+  completed?: boolean;
+}
+
+export interface AIImplementationPlan {
+  summary?: string;
+  projectAnalysis: string;
+  requirements: string[];
+  architecture: string;
+  databaseDesign: string;
+  implementationSteps: AIPlanStep[];
+  dependencies: string[];
+  risks: string[];
+  testingStrategy: string;
+  affectedFiles: string[];
+  status?: 'draft' | 'approved' | 'building' | 'completed';
+}
+
+export interface AvailableAIProviderModelDTO {
+  id: string;
+  provider: 'gemini' | 'deepseek' | 'openrouter' | 'groq';
+  providerLabel: string;
+  model: string;
+  label: string;
+  tier: 'fast' | 'balanced' | 'flagship';
+  supportsVision: boolean;
+  recommended?: boolean;
+}
+
+export interface AvailableAIProvidersResponseDTO {
+  configured: boolean;
+  defaultModelLabel: string;
+  models: AvailableAIProviderModelDTO[];
+  providers: Array<{
+    id: 'gemini' | 'deepseek' | 'openrouter' | 'groq';
+    label: string;
+    configured: boolean;
+  }>;
+}
+
 export interface ConversationMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
-  mode?: 'build' | 'plan' | 'fix';
+  mode?: AIWorkspaceMode;
   attachments?: PromptAttachment[];
   generatedImages?: GeneratedMediaItem[];
   plan?: string[];
+  planSpec?: AIImplementationPlan;
   modifiedFiles?: Array<{
     path: string;
     action: 'create' | 'update' | 'delete';
@@ -255,11 +303,19 @@ export interface ConversationMessage {
   errorDetail?: string;
   tokensUsed?: number;
   creditsCharged?: number;
+  executionMode?: AIExecutionMode;
+  selectedAgents?: string[];
+  executionEvents?: AIExecutionStreamEvent[];
+  executionMetrics?: AIExecutionMetrics;
+  reviewWarnings?: string[];
   agentPipeline?: {
     architectModel: string;
     coderModel: string;
     debuggerModel: string;
     autoFixed: boolean;
+    executionMode?: AIExecutionMode;
+    complexity?: AITaskComplexity;
+    selectedAgents?: string[];
   };
   createdAt: string;
 }
@@ -305,7 +361,7 @@ export interface AIUsageRecord {
   projectId: string;
   projectName: string;
   model: string;
-  mode: 'build' | 'plan' | 'fix';
+  mode: AIWorkspaceMode;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -340,10 +396,13 @@ export interface AIBuildRequest {
   userPlanTier?: string;
   projectId?: string;
   prompt: string;
-  mode: 'build' | 'plan' | 'fix';
+  mode: AIWorkspaceMode;
   projectName: string;
   targetStack?: ProjectStackId;
   targetDatabase?: DatabaseTargetId;
+  preferredProvider?: 'gemini' | 'deepseek' | 'openrouter' | 'groq';
+  preferredModel?: string;
+  approvedPlan?: string;
   existingFiles: Array<{ path: string; content: string }>;
   conversationHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
   attachments?: AIBuildAttachmentInput[];
@@ -357,9 +416,61 @@ export interface AIFileMutation {
   content: string;
 }
 
+export type AITaskComplexity = 'simple' | 'medium' | 'complex' | 'large';
+export type AIExecutionMode =
+  | 'chat_only'
+  | 'fast_build'
+  | 'assisted'
+  | 'multi_agent'
+  | 'parallel_decomposed';
+export type AIExecutionStageId =
+  | 'understanding'
+  | 'selecting_mode'
+  | 'inspecting_files'
+  | 'planning'
+  | 'writing_code'
+  | 'security_check'
+  | 'validating'
+  | 'fixing_errors'
+  | 'completed';
+
+export interface AIExecutionStreamEvent {
+  runId: string;
+  stage: AIExecutionStageId;
+  status: 'active' | 'done' | 'skipped' | 'error';
+  message: string;
+  timestamp: string;
+  detail?: string;
+  agent?: string;
+  executionMode?: AIExecutionMode;
+}
+
+export interface AIExecutionMetrics {
+  totalDurationMs: number;
+  agentDurationsMs: Record<string, number>;
+  avgModelResponseMs: number;
+  modelCallCount: number;
+  retryCount: number;
+  validationDurationMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  buildStatus: 'running' | 'completed' | 'completed_with_warnings' | 'failed' | 'cancelled';
+  lastStage: AIExecutionStageId;
+  contextStats?: {
+    filesInspected: number;
+    totalProjectFiles: number;
+    historyCompressed: boolean;
+    analysisCacheHit: boolean;
+  };
+}
+
 export interface AIBuildResponse {
+  runId?: string;
   assistantMessage: string;
   plan: string[];
+  planSpec?: AIImplementationPlan;
   projectTitle?: string;
   detectedStack?: Exclude<ProjectStackId, 'auto'>;
   files: AIFileMutation[];
@@ -368,11 +479,20 @@ export interface AIBuildResponse {
   toolSteps?: ToolStepSummary[];
   validationSummary?: SandboxExecutionResult;
   creditsCharged?: number;
+  executionMode?: AIExecutionMode;
+  taskComplexity?: AITaskComplexity;
+  selectedAgents?: string[];
+  executionEvents?: AIExecutionStreamEvent[];
+  executionMetrics?: AIExecutionMetrics;
+  reviewWarnings?: string[];
   agentPipeline?: {
     architectModel: string;
     coderModel: string;
     debuggerModel: string;
     autoFixed: boolean;
+    executionMode?: AIExecutionMode;
+    complexity?: AITaskComplexity;
+    selectedAgents?: string[];
   };
   usage: {
     model: string;
@@ -491,6 +611,7 @@ export interface AIConfigSummary {
   debuggerModel: string;
   multiAgentEnabled: boolean;
   defaultWatermarkEnabled: boolean;
+  watermarkTargetUrl?: string | null;
   hasEnvKey: boolean;
   hasOverrideKey: boolean;
   keySource: 'database_override' | 'environment_secret' | 'unconfigured';
@@ -691,6 +812,56 @@ export interface DeploymentInfrastructureStatusDTO {
   supportedFrameworks: Array<{ id: Exclude<DeploymentFramework, 'auto'>; label: string; defaultOutputDir: string }>;
 }
 
+export type AccurateDeploymentStatus =
+  | 'Preview Ready'
+  | 'Building'
+  | 'Deploying'
+  | 'Published'
+  | 'Failed'
+  | 'SSL Pending'
+  | 'DNS Pending'
+  | 'Unpublished'
+  | 'Suspended';
+
+export interface SlugAvailabilityDTO {
+  requestedSlug: string;
+  normalizedSlug: string;
+  available: boolean;
+  reserved: boolean;
+  reason: string | null;
+  suggestedSlug: string;
+  alternatives: string[];
+}
+
+export interface ProductionUrlVerificationDTO {
+  url: string;
+  hostname: string;
+  verified: boolean;
+  dnsResolved: boolean;
+  resolvedIps: string[];
+  httpStatus: number | null;
+  httpsReachable: boolean;
+  sslActive: boolean;
+  accurateStatus: AccurateDeploymentStatus;
+  checkedAt: string;
+  message: string;
+}
+
+export interface CustomDomainVerificationDTO {
+  domain: string;
+  projectId: string;
+  verified: boolean;
+  verificationToken: string;
+  txtRecordHost: string;
+  txtRecordValue: string;
+  cnameTarget: string;
+  dnsMatched: boolean;
+  conflictProjectId?: string | null;
+  sslStatus: SslProvisioningStatus;
+  message: string;
+  checkedAt: string;
+}
+
 export interface PublishedDeploymentDTO {
   slug: string;
   projectId: string;
@@ -699,7 +870,7 @@ export interface PublishedDeploymentDTO {
   subdomainAlias: string;
   filesCount: number;
   visitsCount: number;
-  status: 'active' | 'suspended';
+  status: 'active' | 'suspended' | 'unpublished';
   isFeatured: boolean;
   deployEngine: 'selvix_local_dev' | 'selvix_vps';
   activeRunId?: string | null;
@@ -733,6 +904,11 @@ export interface IntegrationConfigSummary {
   paypalEnabled: boolean;
   hasPaypalKey: boolean;
   maskedPaypalKey: string;
+  palmpesaEnabled: boolean;
+  hasPalmpesaKey: boolean;
+  maskedPalmpesaKey: string;
+  hasPalmpesaSigningSecret: boolean;
+  maskedPalmpesaSigningSecret: string;
   whatsappMerchantPhone: string;
   whatsappEnabled: boolean;
   gatewayRules: Record<PaymentGatewayId, GatewayCapabilityConfig>;
@@ -768,7 +944,7 @@ export interface IntegrationConfigSummary {
   updatedAt?: string | null;
 }
 
-export type PaymentGatewayId = 'azampay' | 'selcom' | 'flutterwave' | 'stripe' | 'paypal';
+export type PaymentGatewayId = 'palmpesa' | 'azampay' | 'selcom' | 'flutterwave' | 'stripe' | 'paypal';
 export type PaymentMethodCategory = 'mobile_money' | 'card' | 'whatsapp';
 
 export interface GatewayCapabilityConfig {
@@ -810,6 +986,7 @@ export interface PublicPaymentMethodsDTO {
   hasAutomatedGateway: boolean;
   whatsappAvailable: boolean;
   whatsappMerchantPhone: string;
+  palmpesaEnabled: boolean;
   azampayEnabled: boolean;
   selcomEnabled: boolean;
   flutterwaveEnabled: boolean;
@@ -823,6 +1000,7 @@ export interface PaymentTransactionDTO {
   id: number;
   userUid: string;
   userEmail: string;
+  customerName?: string | null;
   market: 'local_tz' | 'international' | string;
   provider: string;
   currency: string;
@@ -832,7 +1010,30 @@ export interface PaymentTransactionDTO {
   phoneNumber?: string | null;
   status: 'pending' | 'completed' | 'failed';
   reference: string;
+  externalOrderId?: string | null;
+  providerReference?: string | null;
+  providerChannel?: string | null;
+  providerStatus?: string | null;
+  failureReason?: string | null;
+  lastEventId?: string | null;
+  statusUrl?: string | null;
+  fulfilledAt?: string | null;
+  updatedAt?: string | null;
   createdAt: string;
+}
+
+export interface PaymentRevenueBucketDTO {
+  tzs: number;
+  usd: number;
+  usdEquivalent: number;
+  count: number;
+}
+
+export interface PaymentRevenueSummaryDTO {
+  today: PaymentRevenueBucketDTO;
+  lastWeek: PaymentRevenueBucketDTO;
+  thisMonth: PaymentRevenueBucketDTO;
+  allTime: PaymentRevenueBucketDTO;
 }
 
 export interface ReferralSettingsDTO {
@@ -1220,4 +1421,57 @@ export interface AdminEmailCenterDataDTO {
   };
   users: AdminEmailRecipientSummary[];
   campaigns: EmailCampaignRecordDTO[];
+}
+
+export type InAppNotificationKind = 'welcome' | 'announcement' | 'system' | 'personal';
+
+export interface NotificationSoundSettingsDTO {
+  soundEnabled: boolean;
+  ringtoneAssetId: string | null;
+  ringtoneName: string | null;
+  ringtoneMimeType: string | null;
+  ringtoneUrl: string | null;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface UserNotificationItemDTO {
+  id: string;
+  title: string;
+  message: string;
+  imageUrl: string | null;
+  ctaLabel: string | null;
+  ctaUrl: string | null;
+  kind: InAppNotificationKind;
+  isRead: boolean;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface UserNotificationsFeedDTO {
+  notifications: UserNotificationItemDTO[];
+  unreadCount: number;
+  soundSettings: NotificationSoundSettingsDTO;
+}
+
+export interface AdminNotificationRecordDTO {
+  id: string;
+  title: string;
+  message: string;
+  imageUrl: string | null;
+  ctaLabel: string | null;
+  ctaUrl: string | null;
+  kind: InAppNotificationKind;
+  targetMode: 'all' | 'selected';
+  targetUids: string[];
+  recipientCount: number;
+  readCount: number;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface AdminNotificationsOverviewDTO {
+  soundSettings: NotificationSoundSettingsDTO;
+  notifications: AdminNotificationRecordDTO[];
+  users: AdminEmailRecipientSummary[];
 }

@@ -5,7 +5,11 @@ import { Router, type Request, type Response } from 'express';
 import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import QRCode from 'qrcode';
 import { adminAuth } from '../../lib/firebase-admin.ts';
-import { withRlsContext } from '../../db/index.ts';
+import {
+  isDatabaseUnavailableError,
+  logDatabaseUnavailableOnce,
+  withRlsContext,
+} from '../../db/index.ts';
 import {
   adminCredentials,
   passwordResetOtps,
@@ -24,6 +28,7 @@ import {
   addUnsubscribedEmail,
   verifyUnsubscribeToken,
 } from '../services/admin/emailPlatformConfigService.ts';
+import { ensureWelcomeNotificationForUser } from '../services/admin/notificationService.ts';
 import {
   issueGitHubStateToken,
   issueGoogleStateToken,
@@ -656,6 +661,10 @@ publicAuthRouter.post('/sync', async (req, res) => {
     })
       .then((state) => {
         if (!state.shouldSendWelcome) return;
+        void ensureWelcomeNotificationForUser({
+          uid: synced.uid,
+          fullName: fullName || email.split('@')[0],
+        });
         sendWelcomeEmail({
           toEmail: email,
           fullName: fullName || email.split('@')[0],
@@ -680,6 +689,11 @@ publicAuthRouter.post('/sync', async (req, res) => {
       role: synced.role,
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Auth Sync', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Auth Sync Error]', err);
     res.status(500).json({ error: 'Failed to synchronize user workspace record.' });
   }
@@ -1034,6 +1048,10 @@ async function syncAndIssuePublicGoogleSession(params: {
   }
 
   if (isFirstSignup) {
+    void ensureWelcomeNotificationForUser({
+      uid: synced.uid,
+      fullName: userRecord?.fullName ?? fullName,
+    });
     sendWelcomeEmail({
       toEmail: verified.email,
       fullName: userRecord?.fullName ?? fullName,
@@ -1457,6 +1475,13 @@ publicAuthRouter.post('/google-verify', async (req, res) => {
       user: sessionResult.user,
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Google Public Verify DB Sync', err);
+      res.status(503).json({
+        error: 'Database temporarily unavailable. Please try again once PostgreSQL is reachable.',
+      });
+      return;
+    }
     console.error('[Google Public Verify DB Sync Error]', err);
     res.status(500).json({
       error: 'Google verification succeeded, but syncing your workspace account failed. Please try again.',
@@ -1585,6 +1610,10 @@ publicAuthRouter.post('/firebase-verify', async (req, res) => {
     }
 
     if (isFirstSignup) {
+      void ensureWelcomeNotificationForUser({
+        uid: synced.uid,
+        fullName: userRecord?.fullName ?? fullName,
+      });
       sendWelcomeEmail({
         toEmail: email,
         fullName: userRecord?.fullName ?? fullName,
@@ -1626,6 +1655,13 @@ publicAuthRouter.post('/firebase-verify', async (req, res) => {
       ),
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Firebase Public Verify DB Sync', err);
+      res.status(503).json({
+        error: 'Database temporarily unavailable. Please try again once PostgreSQL is reachable.',
+      });
+      return;
+    }
     console.error('[Firebase Public Verify DB Sync Error]', err);
     res.status(500).json({
       error: 'Google verification succeeded, but syncing your workspace account failed. Please try again.',
@@ -1645,6 +1681,11 @@ publicAuthRouter.get('/entitlements', async (req, res) => {
     const entitlements = await getWatermarkEntitlements(uid, projectId);
     res.json({ ok: true, entitlements });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Auth Entitlements', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Auth Entitlements Error]', err);
     res.status(500).json({ error: 'Failed to load workspace entitlements.' });
   }
@@ -1664,6 +1705,11 @@ publicAuthRouter.get('/projects', async (req, res) => {
     const projects = await listOwnedUserProjects(identity.uid);
     res.json({ ok: true, projects });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Projects Load', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Projects Load Error]', err);
     res.status(500).json({ error: 'Failed to load saved projects.' });
   }
@@ -1698,6 +1744,11 @@ publicAuthRouter.post('/projects/sync', async (req, res) => {
     });
     res.json({ ok: true });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Projects Sync', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Projects Sync Error]', err);
     res.status(500).json({ error: 'Failed to sync workspace projects.' });
   }
@@ -1722,6 +1773,11 @@ publicAuthRouter.delete('/projects/:projectId', async (req, res) => {
     const deleted = await deleteOwnedUserProject(identity.uid, projectId);
     res.json({ ok: true, deleted });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Project Delete', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Project Delete Error]', err);
     res.status(500).json({ error: 'Failed to delete project.' });
   }
@@ -1781,6 +1837,11 @@ publicAuthRouter.get('/session', async (req, res) => {
       ),
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Public Session', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Public Session Error]', err);
     res.status(500).json({ error: 'Unable to verify session.' });
   }
@@ -1875,6 +1936,10 @@ async function syncAndIssueGitHubStyleSession(params: {
   }
 
   if (isFirstSignup) {
+    void ensureWelcomeNotificationForUser({
+      uid: synced.uid,
+      fullName,
+    });
     sendWelcomeEmail({
       toEmail: email,
       fullName,
@@ -2583,6 +2648,11 @@ publicAuthRouter.post('/register', async (req, res) => {
       };
     });
 
+    void ensureWelcomeNotificationForUser({
+      uid: synced.uid,
+      fullName,
+    });
+
     const welcomePromise = sendWelcomeEmail({
       toEmail: email,
       fullName,
@@ -2633,6 +2703,11 @@ publicAuthRouter.post('/register', async (req, res) => {
       ),
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Public Register', err);
+      res.status(503).json({ error: 'Database temporarily unavailable. Please try again later.' });
+      return;
+    }
     console.error('[Public Register Error]', err);
     res.status(500).json({ error: 'Imeshindwa kufungua akaunti. Tafadhali jaribu tena.' });
   }
@@ -2744,6 +2819,11 @@ publicAuthRouter.post('/login', async (req, res) => {
       ),
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Public Login', err);
+      res.status(503).json({ error: 'Database temporarily unavailable. Please try again later.' });
+      return;
+    }
     console.error('[Public Login Error]', err);
     res.status(500).json({ error: 'Hitilafu ya kuingia. Tafadhali jaribu tena.' });
   }
@@ -3457,6 +3537,11 @@ adminAuthRouter.get('/status', async (_req, res) => {
       ownerEmailHint: DEFAULT_OWNER_EMAIL,
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Admin Auth Status', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Admin Auth Status Error]', err);
     res.status(500).json({ error: 'Unable to check admin authentication status.' });
   }
@@ -3749,6 +3834,11 @@ adminAuthRouter.post('/login', async (req, res) => {
       },
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Admin Login', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Admin Login Error]', err);
     res.status(500).json({ error: 'Authentication service error.' });
   }
@@ -3844,6 +3934,11 @@ adminAuthRouter.post('/firebase-login', async (req, res) => {
       },
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Firebase Admin Login', err);
+      res.status(503).json({ error: 'Database temporarily unavailable. Please try again once PostgreSQL is reachable.' });
+      return;
+    }
     console.error('[Firebase Admin Login Error]', err);
     res.status(401).json({ error: 'Invalid or expired Firebase authentication token.' });
   }
@@ -3933,6 +4028,11 @@ adminAuthRouter.post('/google-login', async (req, res) => {
       },
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Google Admin Login', err);
+      res.status(503).json({ error: 'Database temporarily unavailable. Please try again once PostgreSQL is reachable.' });
+      return;
+    }
     console.error('[Google Admin Login Error]', err);
     res.status(401).json({
       error:

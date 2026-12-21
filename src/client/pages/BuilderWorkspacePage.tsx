@@ -15,8 +15,10 @@ import {
   PanelLeftOpen,
   Pencil,
   Plus,
+  Redo2,
   Save,
   Server,
+  Settings,
   Share2,
   Star,
   Trash2,
@@ -27,12 +29,17 @@ import {
   getStackCatalogEntry,
 } from '../../shared/runtime/stackCatalog.ts';
 import type {
+  AIExecutionMode,
+  AIExecutionStreamEvent,
+  AIImplementationPlan,
   AIUsageRecord,
+  AIWorkspaceMode,
   AppRoute,
   CollaboratorRole,
   ConversationMessage,
   DatabaseTargetId,
   DomainConfigDTO,
+  GeneratedFile,
   GeneratedMediaItem,
   LinkAccessPermission,
   Project,
@@ -52,10 +59,13 @@ import { getClientDomainConfig } from '../services/domainRuntime.ts';
 import { serializeAttachmentsForHistory } from '../hooks/useAttachments.ts';
 import type { ThemeMode } from '../hooks/useTheme.ts';
 import type { WorkspaceSettings } from '../services/projectStorage.ts';
-import { generateProjectWithAI } from '../services/apiClient.ts';
+import {
+  cancelAIBuildRun,
+  generateProjectWithAIStream,
+} from '../services/apiClient.ts';
 import { fetchWatermarkEntitlements } from '../services/platformApi.ts';
 import { exportProjectAsZip, exportUniversalWebBundle } from '../services/zipExporter.ts';
-import { AIChatPanel } from '../features/chat/AIChatPanel.tsx';
+import { AIChatPanel, type ChatComposerMode } from '../features/chat/AIChatPanel.tsx';
 import { CodeEditorPanel } from '../features/editor/CodeEditorPanel.tsx';
 import { LivePreviewPanel } from '../features/preview/LivePreviewPanel.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
@@ -118,6 +128,11 @@ interface BuilderWorkspacePageProps {
     messageId: string,
     feedback: 'up' | 'down' | undefined
   ) => void;
+  onUpdateMessagePlanSpec?: (
+    projectId: string,
+    messageId: string,
+    planSpec: AIImplementationPlan
+  ) => void;
   onRestoreVersion: (projectId: string, versionId: string) => void;
   onLogAIUsage: (record: Omit<AIUsageRecord, 'id' | 'userId' | 'createdAt'>) => void;
   onNavigate?: (route: AppRoute) => void;
@@ -147,6 +162,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   onDeleteSingleFile,
   onAppendMessages,
   onSetMessageFeedback,
+  onUpdateMessagePlanSpec,
   onRestoreVersion,
   onLogAIUsage,
   onNavigate,
@@ -155,7 +171,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   const [serverEntitlements, setServerEntitlements] =
     useState<WatermarkEntitlementDTO | null>(null);
   const [viewMode, setViewMode] = useState<'preview' | 'code' | 'split'>('preview');
-  const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('preview');
+  const [mobileTab, setMobileTab] = useState<'chat' | 'preview' | 'code'>('preview');
   const [activeFilePath, setActiveFilePath] = useState('');
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
@@ -163,9 +179,15 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [liveEvents, setLiveEvents] = useState<AIExecutionStreamEvent[]>([]);
+  const [liveStartedAtMs, setLiveStartedAtMs] = useState<number | null>(null);
+  const [liveExecutionMode, setLiveExecutionMode] = useState<AIExecutionMode | undefined>(undefined);
+  const [liveSelectedAgents, setLiveSelectedAgents] = useState<string[]>([]);
   const [aiError, setAiError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
   const [undoToast, setUndoToast] = useState(false);
+  const [redoToast, setRedoToast] = useState(false);
+  const [redoStacks, setRedoStacks] = useState<Record<string, Array<{ label: string; files: Record<string, GeneratedFile> }>>>({});
 
   const [clickToEditActive, setClickToEditActive] = useState(false);
   const [selectedElement, setSelectedElement] = useState<SelectedPreviewElement | null>(null);
@@ -178,6 +200,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   const [stackModalOpen, setStackModalOpen] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
   const zipMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -207,15 +230,16 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   const executePrompt = useCallback(
     async (
       promptText: string,
-      mode: 'build' | 'plan' | 'fix',
+      mode: AIWorkspaceMode,
       errorContext?: string,
       attachments?: PromptAttachment[],
       overrideStack?: ProjectStackId,
-      overrideDatabase?: DatabaseTargetId
+      overrideDatabase?: DatabaseTargetId,
+      approvedPlanText?: string
     ) => {
       if (!project || isGenerating) return;
-      if (project.isShared && project.sharedRole === 'viewer') {
-        setAiError('Mradi huu umeshirikiwa kwa ruhusa ya kusoma pekee (Viewer).');
+      if (project.isShared && project.sharedRole === 'viewer' && mode !== 'chat') {
+        setAiError('This shared project is view-only. Switch to Chat Mode to ask questions.');
         return;
       }
 
@@ -233,6 +257,11 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
       onAppendMessages(project.id, [userMsg]);
       setAiError(null);
       setIsGenerating(true);
+      setLiveEvents([]);
+      setLiveStartedAtMs(Date.now());
+      setLiveExecutionMode(undefined);
+      setLiveSelectedAgents([]);
+      activeRunIdRef.current = null;
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -251,7 +280,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             content: m.content,
           }));
 
-        const result = await generateProjectWithAI(
+        const result = await generateProjectWithAIStream(
           {
             userId: userProfile.id,
             userPlanTier: userProfile.planTier,
@@ -261,9 +290,11 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             projectName: project.name,
             targetStack: overrideStack ?? project.targetStack,
             targetDatabase: overrideDatabase ?? project.targetDatabase,
+            approvedPlan: approvedPlanText,
             existingFiles,
             conversationHistory,
-            selectedElement: mode === 'fix' ? undefined : selectedElement ?? undefined,
+            selectedElement:
+              mode === 'fix' || mode === 'chat' ? undefined : selectedElement ?? undefined,
             errorContext,
             attachments:
               attachments && attachments.length > 0
@@ -278,34 +309,59 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                   }))
                 : undefined,
           },
+          (evt) => {
+            if (evt.runId && !activeRunIdRef.current) {
+              activeRunIdRef.current = evt.runId;
+            }
+            if (evt.executionMode) {
+              setLiveExecutionMode(evt.executionMode);
+            }
+            if (evt.agent) {
+              setLiveSelectedAgents((prev) =>
+                prev.includes(evt.agent!) ? prev : [...prev, evt.agent!]
+              );
+            }
+            setLiveEvents((prev) => [...prev, evt]);
+          },
           controller.signal
         );
 
-        setSelectedElement(null);
-        setClickToEditActive(false);
+        if (mode !== 'chat') {
+          setSelectedElement(null);
+          setClickToEditActive(false);
+        }
 
         if (
+          mode === 'build' &&
           result.detectedStack &&
           (!project.targetStack || project.targetStack === 'auto') &&
           onUpdateProjectStack
         ) {
-          onUpdateProjectStack(project.id, result.detectedStack, overrideDatabase ?? project.targetDatabase);
+          onUpdateProjectStack(
+            project.id,
+            result.detectedStack,
+            overrideDatabase ?? project.targetDatabase
+          );
         }
 
-        if (result.projectTitle && project.name.startsWith('Untitled')) {
+        if (mode !== 'chat' && result.projectTitle && project.name.startsWith('Untitled')) {
           onRenameProject(project.id, result.projectTitle);
         }
 
+        // Strict safety guard: Chat & Plan mode NEVER mutate workspace files
+        const safeFiles = mode === 'chat' || mode === 'plan' ? [] : result.files;
+
         let createdVersionId: string | undefined;
         const snapshotLabel = `AI ${mode}: ${promptText.slice(0, 36)}`;
-        if (result.files.length > 0) {
+        if (safeFiles.length > 0) {
+          setRedoStacks((prev) => ({ ...prev, [project.id]: [] }));
           createdVersionId = onUpdateFiles(
             project.id,
-            result.files,
+            safeFiles,
             snapshotLabel,
             'ai'
           );
-          const firstUpdated = result.files.find((f) => f.action !== 'delete');
+          const firstUpdated = safeFiles.find((f) => f.action !== 'delete');
           if (firstUpdated) {
             setActiveFilePath(firstUpdated.path);
           }
@@ -322,7 +378,8 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           content: result.assistantMessage,
           mode,
           plan: result.plan,
-          modifiedFiles: result.files.map((f) => ({ path: f.path, action: f.action })),
+          planSpec: result.planSpec,
+          modifiedFiles: safeFiles.map((f) => ({ path: f.path, action: f.action })),
           generatedImages: result.generatedImages,
           suggestedFollowUps: result.suggestedFollowUps,
           toolSteps: result.toolSteps,
@@ -330,6 +387,11 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           versionLabel: createdVersionId ? snapshotLabel : undefined,
           tokensUsed: result.usage.totalTokens,
           creditsCharged: effectiveCreditsUsed,
+          executionMode: result.executionMode,
+          selectedAgents: result.selectedAgents,
+          executionEvents: result.executionEvents,
+          executionMetrics: result.executionMetrics,
+          reviewWarnings: result.reviewWarnings,
           agentPipeline: result.agentPipeline,
           createdAt: new Date().toISOString(),
         };
@@ -338,7 +400,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         onLogAIUsage({
           projectId: project.id,
           projectName: project.name,
-          model: result.usage.model,
+          model: 'SELVIX AI',
           mode,
           promptTokens: result.usage.promptTokens,
           completionTokens: result.usage.completionTokens,
@@ -347,7 +409,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           status: 'success',
         });
 
-        if (result.files.length > 0) {
+        if (safeFiles.length > 0) {
           setMobileTab('preview');
         }
       } catch (err: unknown) {
@@ -380,7 +442,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           onLogAIUsage({
             projectId: project.id,
             projectName: project.name,
-            model: 'gemini-4-hydrogen',
+            model: 'SELVIX AI',
             mode,
             promptTokens: 0,
             completionTokens: 0,
@@ -391,7 +453,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         }
       } finally {
         setIsGenerating(false);
+        setLiveStartedAtMs(null);
         abortRef.current = null;
+        activeRunIdRef.current = null;
       }
     },
     [
@@ -407,6 +471,14 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
       onLogAIUsage,
     ]
   );
+
+  const handleStopGeneration = useCallback(() => {
+    const runId = activeRunIdRef.current;
+    if (runId) {
+      cancelAIBuildRun(runId).catch(() => {});
+    }
+    abortRef.current?.abort();
+  }, []);
 
   // Server-authoritative watermark resolution (PostgreSQL plan >= $25 Pro OR Admin overrides)
   useEffect(() => {
@@ -476,13 +548,51 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   );
   const activeStackMeta = getStackCatalogEntry(activeStackId);
 
+  const projectRedoStack = redoStacks[project.id] ?? [];
   const canUndo = project.versions.length > 1;
+  const canRedo = projectRedoStack.length > 0;
+
+  const computeFileMutations = (
+    currentFiles: Record<string, GeneratedFile>,
+    targetFiles: Record<string, GeneratedFile>
+  ): Array<{ path: string; action: 'create' | 'update' | 'delete'; content: string }> => {
+    const mutations: Array<{ path: string; action: 'create' | 'update' | 'delete'; content: string }> = [];
+    for (const path of Object.keys(currentFiles)) {
+      if (!targetFiles[path]) {
+        mutations.push({ path, action: 'delete', content: '' });
+      }
+    }
+    for (const [path, file] of Object.entries(targetFiles)) {
+      if (!currentFiles[path]) {
+        mutations.push({ path, action: 'create', content: file.content });
+      } else if (currentFiles[path].content !== file.content) {
+        mutations.push({ path, action: 'update', content: file.content });
+      }
+    }
+    return mutations;
+  };
 
   const handleOneClickUndo = () => {
     if (!canUndo) return;
-    onRestoreVersion(project.id, project.versions[1].id);
+    const prevVersion = project.versions[1];
+    const currentSnapshot = { label: project.versions[0]?.label || 'Latest changes', files: structuredClone(project.files) };
+    setRedoStacks((prev) => ({
+      ...prev,
+      [project.id]: [currentSnapshot, ...(prev[project.id] ?? [])].slice(0, 15),
+    }));
+    onRestoreVersion(project.id, prevVersion.id);
     setUndoToast(true);
     setTimeout(() => setUndoToast(false), 1800);
+  };
+
+  const handleOneClickRedo = () => {
+    if (!canRedo) return;
+    const [nextSnap, ...rest] = projectRedoStack;
+    setRedoStacks((prev) => ({ ...prev, [project.id]: rest }));
+    const mutations = computeFileMutations(project.files, nextSnap.files);
+    onUpdateFiles(project.id, mutations, `Redo: ${nextSnap.label}`, 'manual');
+    setRedoToast(true);
+    setTimeout(() => setRedoToast(false), 1800);
   };
 
   const handleSaveSnapshot = () => {
@@ -492,9 +602,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 bg-slate-100 dark:bg-[#05070D]">
-      {/* Top Workspace Control Bar */}
-      <header className="h-14 px-3 sm:px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] flex items-center justify-between gap-3 shrink-0">
+    <div className="flex-1 flex flex-col h-[100dvh] lg:h-full min-h-0 bg-[#F8FAFC] dark:bg-[#05070D] overflow-x-hidden">
+      {/* Top Workspace Control Bar (Clean White / Light Theme) */}
+      <header className="h-14 px-3 sm:px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={onOpenMobileMenu}
@@ -514,13 +624,13 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             <BrandLogo size={22} />
           </button>
 
-          <h1 className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[160px] sm:max-w-[260px]">
+          <h1 className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[140px] sm:max-w-[240px]">
             {project.name}
           </h1>
 
           {project.isShared && (
-            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-blue-500/10 text-[#0B57D0] dark:text-[#60A5FA] text-[10px] font-semibold whitespace-nowrap">
-              Shared · {currentUserRole}
+            <span className="hidden sm:inline-flex items-center text-[11px] font-medium text-[#0B57D0] dark:text-[#60A5FA] whitespace-nowrap">
+              <span aria-hidden="true">· </span>Shared ({currentUserRole})
             </span>
           )}
 
@@ -565,7 +675,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           <button
             type="button"
             onClick={() => setStackModalOpen(true)}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0]/50 transition-colors whitespace-nowrap cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-slate-200 dark:border-white/10 bg-[#F8FAFC] dark:bg-white/[0.04] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0]/50 transition-colors whitespace-nowrap cursor-pointer"
             title={`Active stack: ${activeStackMeta.label}. Click to change target language/framework or database.`}
           >
             {getStackLogo(activeStackId) ? (
@@ -583,12 +693,12 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         </div>
 
         {/* Center Desktop View Switcher */}
-        <div className="hidden md:flex items-center gap-1 bg-slate-100 dark:bg-[#0C1733] p-1 rounded-lg border border-slate-200 dark:border-slate-800 shrink-0">
+        <div className="hidden md:flex items-center gap-0.5 bg-slate-100 dark:bg-white/[0.06] p-1 rounded-lg border border-slate-200/80 dark:border-white/10 shrink-0">
           <button
             onClick={() => setViewMode('preview')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
               viewMode === 'preview'
-                ? 'bg-white dark:bg-[#13295E] text-slate-900 dark:text-white shadow-xs'
+                ? 'bg-white dark:bg-[#131C31] text-slate-900 dark:text-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
@@ -597,9 +707,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           </button>
           <button
             onClick={() => setViewMode('split')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
               viewMode === 'split'
-                ? 'bg-white dark:bg-[#13295E] text-slate-900 dark:text-white shadow-xs'
+                ? 'bg-white dark:bg-[#131C31] text-slate-900 dark:text-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
@@ -608,9 +718,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           </button>
           <button
             onClick={() => setViewMode('code')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
               viewMode === 'code'
-                ? 'bg-white dark:bg-[#13295E] text-slate-900 dark:text-white shadow-xs'
+                ? 'bg-white dark:bg-[#131C31] text-slate-900 dark:text-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
@@ -647,15 +757,32 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             type="button"
             disabled={!canUndo || isViewer}
             onClick={handleOneClickUndo}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
-            title="One-Click Undo (rollback to previous version)"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
+            title="Undo last change"
+            aria-label="Undo"
           >
             {undoToast ? (
               <Check className="w-3.5 h-3.5 text-emerald-500" />
             ) : (
               <Undo2 className="w-3.5 h-3.5" />
             )}
-            <span className="hidden lg:inline">{undoToast ? 'Restored' : 'Undo'}</span>
+            <span className="hidden xl:inline">{undoToast ? 'Restored' : 'Undo'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!canRedo || isViewer}
+            onClick={handleOneClickRedo}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap"
+            title="Redo last undone change"
+            aria-label="Redo"
+          >
+            {redoToast ? (
+              <Check className="w-3.5 h-3.5 text-emerald-500" />
+            ) : (
+              <Redo2 className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden xl:inline">{redoToast ? 'Redone' : 'Redo'}</span>
           </button>
 
           <button
@@ -761,6 +888,18 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             <span className="hidden sm:inline">Publish</span>
           </button>
 
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('settings')}
+              className="hidden sm:inline-flex p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              title="Workspace Settings"
+              aria-label="Workspace Settings"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           {!project.isShared && (
             <button
               onClick={() => setDeleteOpen(true)}
@@ -774,47 +913,22 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         </div>
       </header>
 
-      {/* Mobile Pane Switcher (AI Chat, History, Preview) */}
-      <div className="md:hidden flex border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#081026] shrink-0">
+      {/* Mobile Pane Switcher (Chat, Preview, Code) */}
+      <div className="md:hidden grid grid-cols-3 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] shrink-0">
         <button
           type="button"
           onClick={() => {
             setHistoryDrawerOpen(false);
             setMobileTab('chat');
           }}
-          className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
-            mobileTab === 'chat' && !historyDrawerOpen
-              ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+          className={`py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+            mobileTab === 'chat'
+              ? 'border-[#0B57D0] text-[#0B57D0] dark:text-[#60A5FA]'
               : 'border-transparent text-slate-500 dark:text-slate-400'
           }`}
         >
           <MessageSquare className="w-3.5 h-3.5" />
-          <span>AI Chat</span>
-          {project.messages.length > 0 && (
-            <span className="text-[10px] font-mono tabular-nums opacity-75">
-              ({project.messages.length})
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setHistoryDrawerTab('timeline');
-            setHistoryDrawerOpen(true);
-            setMobileTab('chat');
-          }}
-          className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
-            mobileTab === 'chat' && historyDrawerOpen
-              ? 'border-orange-500 text-orange-600 dark:text-orange-400'
-              : 'border-transparent text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <History className="w-3.5 h-3.5" />
-          <span>History</span>
-          <span className="text-[10px] font-mono tabular-nums opacity-75">
-            ({project.versions.length})
-          </span>
+          <span>Chat</span>
         </button>
 
         <button
@@ -823,14 +937,30 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             setHistoryDrawerOpen(false);
             setMobileTab('preview');
           }}
-          className={`flex-1 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+          className={`py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
             mobileTab === 'preview'
-              ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+              ? 'border-[#0B57D0] text-[#0B57D0] dark:text-[#60A5FA]'
               : 'border-transparent text-slate-500 dark:text-slate-400'
           }`}
         >
           <Eye className="w-3.5 h-3.5" />
           <span>Preview</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setHistoryDrawerOpen(false);
+            setMobileTab('code');
+          }}
+          className={`py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+            mobileTab === 'code'
+              ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+              : 'border-transparent text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Code2 className="w-3.5 h-3.5" />
+          <span>Code</span>
         </button>
       </div>
 
@@ -842,7 +972,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             mobileTab === 'chat' ? 'flex' : 'hidden'
           } ${
             chatCollapsed ? 'md:hidden' : 'md:flex'
-          } w-full md:w-[330px] lg:w-[360px] shrink-0 flex-col min-h-0`}
+          } w-full md:w-[350px] lg:w-[390px] shrink-0 flex-col min-h-0`}
         >
           <AIChatPanel
             projectId={project.id}
@@ -853,6 +983,10 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             messages={project.messages}
             versions={project.versions}
             isGenerating={isGenerating}
+            liveEvents={liveEvents}
+            liveStartedAtMs={liveStartedAtMs}
+            liveExecutionMode={liveExecutionMode}
+            liveSelectedAgents={liveSelectedAgents}
             errorMessage={aiError}
             aiConfigured={aiConfigured}
             historyOpen={historyDrawerOpen}
@@ -871,11 +1005,20 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             }
             targetDatabase={project.targetDatabase ?? 'auto'}
             onOpenStackSelector={() => setStackModalOpen(true)}
-            onSendPrompt={(p, m, att) => executePrompt(p, m, undefined, att)}
-            onStopGeneration={() => abortRef.current?.abort()}
+            onSendPrompt={(p: string, m: ChatComposerMode, att, approvedPlanText) =>
+              executePrompt(p, m, undefined, att, undefined, undefined, approvedPlanText)
+            }
+            onUpdatePlanSpec={
+              onUpdateMessagePlanSpec
+                ? (messageId, nextPlan) =>
+                    onUpdateMessagePlanSpec(project.id, messageId, nextPlan)
+                : undefined
+            }
+            onStopGeneration={handleStopGeneration}
             onSelectFile={(path) => {
               setActiveFilePath(path);
               if (viewMode === 'preview') setViewMode('split');
+              setMobileTab('code');
             }}
             onRestoreVersion={(verId) => onRestoreVersion(project.id, verId)}
             onPreviewVersion={(verId) => {
@@ -897,7 +1040,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                 {
                   id: `msg-a-img-${Date.now() + 1}`,
                   role: 'assistant',
-                  content: `Nimeandaa picha ${images.length} kulingana na maelezo yako. Bonyeza picha yoyote kuiona kwa ukubwa (preview/zoom), au chagua "Use in App" kuiweka kwenye website yako.`,
+                  content: `Generated ${images.length} visual asset(s). Click any image to preview, zoom, or attach it to your app.`,
                   mode: 'build',
                   generatedImages: images,
                   toolSteps: [
@@ -908,8 +1051,8 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                     },
                   ],
                   suggestedFollowUps: [
-                    'Weka picha hizi kwenye Hero na Gallery ya app yangu',
-                    'Tengeneza picha nyingine za mtindo huu',
+                    'Place these images into my Hero and Gallery sections',
+                    'Generate matching variation images',
                   ],
                   createdAt: now,
                 },
@@ -927,14 +1070,16 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             mobileTab !== 'chat' ? 'flex' : 'hidden'
           } md:flex flex-1 min-w-0 min-h-0`}
         >
-          {/* Code Editor (Desktop/PC Only) */}
+          {/* Code Editor */}
           <div
             className={`${
+              mobileTab === 'code' ? 'flex w-full md:w-auto' : 'hidden'
+            } ${
               viewMode === 'code'
-                ? 'hidden md:flex md:w-full'
+                ? 'md:flex md:w-full'
                 : viewMode === 'split'
-                ? 'hidden md:flex md:w-1/2 border-r border-slate-200 dark:border-slate-800/80'
-                : 'hidden'
+                ? 'md:flex md:w-1/2 md:border-r border-slate-200 dark:border-slate-800/80'
+                : 'md:hidden'
             } flex-col min-w-0 min-h-0`}
           >
             <CodeEditorPanel
@@ -974,13 +1119,13 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           {/* Sandboxed Live Preview */}
           <div
             className={`${
-              mobileTab === 'preview'
-                ? 'flex w-full'
-                : viewMode === 'preview'
-                ? 'hidden md:flex md:w-full'
+              mobileTab === 'preview' ? 'flex w-full md:w-auto' : 'hidden'
+            } ${
+              viewMode === 'preview'
+                ? 'md:flex md:w-full'
                 : viewMode === 'split'
-                ? 'hidden md:flex md:w-1/2'
-                : 'hidden'
+                ? 'md:flex md:w-1/2'
+                : 'md:hidden'
             } flex-col min-w-0 min-h-0`}
           >
             <LivePreviewPanel

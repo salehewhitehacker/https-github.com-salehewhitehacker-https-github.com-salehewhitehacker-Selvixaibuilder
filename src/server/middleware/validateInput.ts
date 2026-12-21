@@ -74,8 +74,8 @@ export function validateAIBuildRequest(
   }
 
   const mode = body.mode ?? 'build';
-  if (mode !== 'build' && mode !== 'plan' && mode !== 'fix') {
-    res.status(400).json({ error: 'Invalid mode. Must be "build", "plan", or "fix".' });
+  if (mode !== 'build' && mode !== 'chat' && mode !== 'plan' && mode !== 'fix') {
+    res.status(400).json({ error: 'Invalid mode. Must be "build", "chat", "plan", or "fix".' });
     return;
   }
 
@@ -169,6 +169,23 @@ export function validateAIBuildRequest(
         }
       : undefined;
 
+  const allowedProviders = new Set(['gemini', 'deepseek', 'openrouter', 'groq']);
+  const preferredProvider =
+    typeof body.preferredProvider === 'string' &&
+    allowedProviders.has(body.preferredProvider.trim())
+      ? (body.preferredProvider.trim() as AIBuildRequest['preferredProvider'])
+      : undefined;
+
+  const preferredModel =
+    typeof body.preferredModel === 'string' && body.preferredModel.trim()
+      ? body.preferredModel.trim().slice(0, 100)
+      : undefined;
+
+  const approvedPlan =
+    typeof body.approvedPlan === 'string' && body.approvedPlan.trim()
+      ? body.approvedPlan.trim().slice(0, 10_000)
+      : undefined;
+
   req.body = {
     userId:
       typeof body.userId === 'string' && body.userId.trim()
@@ -177,6 +194,10 @@ export function validateAIBuildRequest(
     userPlanTier:
       typeof body.userPlanTier === 'string' && body.userPlanTier.trim()
         ? body.userPlanTier.trim().slice(0, 40)
+        : undefined,
+    projectId:
+      typeof body.projectId === 'string' && body.projectId.trim()
+        ? body.projectId.trim().slice(0, 120)
         : undefined,
     prompt:
       rawPrompt ||
@@ -194,6 +215,9 @@ export function validateAIBuildRequest(
       typeof body.targetDatabase === 'string' && body.targetDatabase.trim()
         ? (body.targetDatabase.trim().slice(0, 30) as AIBuildRequest['targetDatabase'])
         : undefined,
+    preferredProvider,
+    preferredModel,
+    approvedPlan,
     existingFiles: normalizedFiles,
     conversationHistory: normalizedHistory,
     attachments: normalizedAttachments,

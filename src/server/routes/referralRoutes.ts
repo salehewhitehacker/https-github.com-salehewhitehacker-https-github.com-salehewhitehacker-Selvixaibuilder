@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { isDatabaseUnavailableError, logDatabaseUnavailableOnce } from '../../db/index.ts';
 import {
   claimReferralInvite,
   ensureReferralSettingsSeeded,
@@ -28,6 +29,11 @@ referralRouter.get('/offer-info', async (_req, res) => {
     const settings = await ensureReferralSettingsSeeded();
     res.json({ settings });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Referral Offer Info', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Referral Offer Info Error]', err);
     res.status(500).json({ error: 'Failed to load referral offer settings.' });
   }

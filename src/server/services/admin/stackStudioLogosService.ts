@@ -1,5 +1,9 @@
 import { eq } from 'drizzle-orm';
-import { withRlsContext } from '../../../db/index.ts';
+import {
+  isDatabaseUnavailableError,
+  logDatabaseUnavailableOnce,
+  withRlsContext,
+} from '../../../db/index.ts';
 import { legalDocuments } from '../../../db/schema.ts';
 import {
   DATABASE_CATALOG,
@@ -104,6 +108,10 @@ async function readRow(
       };
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Stack Studio Logos', err);
+      return emptyConfig();
+    }
     console.warn('[Stack Studio Logos Read Warning]', err);
     return emptyConfig();
   }

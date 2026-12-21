@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS ai_system_settings (
   debugger_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
   multi_agent_enabled BOOLEAN NOT NULL DEFAULT true,
   default_watermark_enabled BOOLEAN NOT NULL DEFAULT true,
+  watermark_target_url TEXT,
   api_key_override_encrypted TEXT,
   openrouter_key_encrypted TEXT,
   deepseek_key_encrypted TEXT,
@@ -908,6 +909,106 @@ CREATE POLICY solution_pages_select_policy ON solution_pages
 
 DROP POLICY IF EXISTS solution_pages_write_policy ON solution_pages;
 CREATE POLICY solution_pages_write_policy ON solution_pages
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- in_app_notifications (additive, VPS-safe)
+CREATE TABLE IF NOT EXISTS in_app_notifications (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  image_url TEXT,
+  cta_label TEXT,
+  cta_url TEXT,
+  kind TEXT NOT NULL DEFAULT 'announcement',
+  target_mode TEXT NOT NULL DEFAULT 'all',
+  target_uids_json JSONB,
+  created_by TEXT NOT NULL DEFAULT 'system',
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_in_app_notifications_created_at ON in_app_notifications (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_in_app_notifications_target_mode ON in_app_notifications (target_mode);
+ALTER TABLE in_app_notifications ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS in_app_notifications_select_policy ON in_app_notifications;
+CREATE POLICY in_app_notifications_select_policy ON in_app_notifications
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth']));
+
+DROP POLICY IF EXISTS in_app_notifications_write_policy ON in_app_notifications;
+CREATE POLICY in_app_notifications_write_policy ON in_app_notifications
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- user_notification_states (per-user read & delete tracking)
+CREATE TABLE IF NOT EXISTS user_notification_states (
+  id TEXT PRIMARY KEY,
+  notification_id TEXT NOT NULL,
+  user_uid TEXT NOT NULL,
+  read_at TIMESTAMP,
+  deleted_at TIMESTAMP,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_notification_states_user_uid ON user_notification_states (user_uid);
+CREATE INDEX IF NOT EXISTS idx_user_notification_states_notif_id ON user_notification_states (notification_id);
+ALTER TABLE user_notification_states ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS user_notification_states_select_policy ON user_notification_states;
+CREATE POLICY user_notification_states_select_policy ON user_notification_states
+  FOR SELECT TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (user_uid = current_setting('app.current_uid', true)));
+
+DROP POLICY IF EXISTS user_notification_states_write_policy ON user_notification_states;
+CREATE POLICY user_notification_states_write_policy ON user_notification_states
+  FOR ALL TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (user_uid = current_setting('app.current_uid', true)))
+  WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (user_uid = current_setting('app.current_uid', true)));
+
+-- notification_settings (global sound toggle + uploaded ringtone pointer)
+CREATE TABLE IF NOT EXISTS notification_settings (
+  id TEXT PRIMARY KEY,
+  sound_enabled BOOLEAN NOT NULL DEFAULT true,
+  ringtone_asset_id TEXT,
+  ringtone_name TEXT,
+  ringtone_mime_type TEXT,
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+ALTER TABLE notification_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS notification_settings_select_policy ON notification_settings;
+CREATE POLICY notification_settings_select_policy ON notification_settings
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth']));
+
+DROP POLICY IF EXISTS notification_settings_write_policy ON notification_settings;
+CREATE POLICY notification_settings_write_policy ON notification_settings
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+-- notification_media_assets (uploaded images & custom audio ringtones)
+CREATE TABLE IF NOT EXISTS notification_media_assets (
+  id TEXT PRIMARY KEY,
+  asset_kind TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  original_name TEXT NOT NULL DEFAULT '',
+  base64_data TEXT NOT NULL,
+  byte_size INTEGER NOT NULL DEFAULT 0,
+  uploaded_by TEXT NOT NULL DEFAULT 'admin',
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+ALTER TABLE notification_media_assets ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS notification_media_assets_select_policy ON notification_media_assets;
+CREATE POLICY notification_media_assets_select_policy ON notification_media_assets
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth']));
+
+DROP POLICY IF EXISTS notification_media_assets_write_policy ON notification_media_assets;
+CREATE POLICY notification_media_assets_write_policy ON notification_media_assets
   FOR ALL TO public
   USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
   WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));

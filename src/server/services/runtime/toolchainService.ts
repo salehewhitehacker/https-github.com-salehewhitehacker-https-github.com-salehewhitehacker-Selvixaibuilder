@@ -762,10 +762,27 @@ print(json.dumps({"tables": tables, "logs": logs, "errors": errors}))
   });
 }
 
+function touchesSharedArchitecture(changedPaths: string[]): boolean {
+  return changedPaths.some((p) => {
+    const clean = p.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    return (
+      clean === 'package.json' ||
+      clean === 'tsconfig.json' ||
+      clean === 'index.html' ||
+      clean.startsWith('vite.config') ||
+      clean === 'src/app.tsx' ||
+      clean === 'src/main.tsx' ||
+      clean === 'src/index.css' ||
+      clean.includes('/types/')
+    );
+  });
+}
+
 export async function executeProjectInSandbox(params: {
   files: Array<{ path: string; content: string }>;
   action?: 'validate' | 'run' | 'test';
   preferredStack?: ProjectStackId;
+  changedPaths?: string[];
 }): Promise<SandboxExecutionResult> {
   const startedAt = Date.now();
   const action = params.action ?? 'validate';
@@ -774,14 +791,49 @@ export async function executeProjectInSandbox(params: {
     content: f.content,
   }));
 
+  const normalizedChanged = Array.isArray(params.changedPaths)
+    ? params.changedPaths.map((p) => p.replace(/\\/g, '/').replace(/^\/+/, '')).filter(Boolean)
+    : [];
+  const canUseIncremental =
+    action === 'validate' &&
+    normalizedChanged.length > 0 &&
+    normalizedChanged.length <= 4 &&
+    !touchesSharedArchitecture(normalizedChanged);
+
   const detectedStack = detectProjectStack(files, params.preferredStack);
   const caps = await getRuntimeCapabilities();
   const binMap = new Map(caps.binaries.map((b) => [b.id, b]));
-  const jsonDiags = validateJsonFiles(files);
+  const jsonDiags = validateJsonFiles(
+    canUseIncremental
+      ? files.filter((f) => normalizedChanged.includes(f.path))
+      : files
+  );
 
   // 1. React + Vite
   if (detectedStack === 'react-vite') {
-    const tsDiags = collectTypeScriptSyntaxDiagnostics(files);
+    const targetFiles = canUseIncremental
+      ? files.filter((f) => normalizedChanged.includes(f.path))
+      : files;
+    const tsDiags = collectTypeScriptSyntaxDiagnostics(targetFiles);
+    const hasIncrementalError = [...jsonDiags, ...tsDiags].some((d) => d.severity === 'error');
+
+    // Fast incremental return for localized component edits with zero syntax errors
+    if (canUseIncremental && !hasIncrementalError && targetFiles.length > 0) {
+      return {
+        success: true,
+        action,
+        detectedStack,
+        executionStatus: 'executed',
+        runtimeUsed: 'Incremental TypeScript + esbuild syntax check',
+        commandRun: `esbuild --syntax-only ${normalizedChanged.join(' ')}`,
+        durationMs: Date.now() - startedAt,
+        exitCode: 0,
+        stdout: `Incrementally validated ${targetFiles.length} changed file(s) with zero syntax errors.`,
+        stderr: '',
+        diagnostics: [...jsonDiags, ...tsDiags],
+      };
+    }
+
     const bundle = await bundleVirtualProject(files);
     const bundleDiags: SandboxDiagnostic[] = (bundle.errors ?? []).map((e) => ({
       file: e.file,

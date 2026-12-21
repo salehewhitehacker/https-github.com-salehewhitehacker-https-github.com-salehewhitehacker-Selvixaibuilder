@@ -4,6 +4,8 @@ import type {
   AdminDeploymentRecord,
   AdminDomainManagementDTO,
   AdminEmailCenterDataDTO,
+  AdminNotificationRecordDTO,
+  AdminNotificationsOverviewDTO,
   AdminProjectRecord,
   AdminSessionInfo,
   AdminUserRecord,
@@ -22,6 +24,8 @@ import type {
   LegalDocumentDTO,
   LegalDocumentId,
   LegalDocumentsBundleDTO,
+  NotificationSoundSettingsDTO,
+  PaymentRevenueSummaryDTO,
   PaymentTransactionDTO,
   PlanConfigDTO,
   PlatformRole,
@@ -45,6 +49,7 @@ export async function fetchPublicCatalog(uid?: string): Promise<{
   solutionsPages?: SolutionPageDTO[];
   landingMarquee?: LandingMarqueeConfigDTO;
   landingStack?: LandingStackConfigDTO;
+  watermarkTargetUrl?: string;
 }> {
   const qs = uid ? `?uid=${encodeURIComponent(uid)}` : '';
   const res = await fetch(`/api/public/catalog${qs}`);
@@ -340,6 +345,33 @@ export async function updateAdminUserStatus(
   if (!res.ok) throw new Error(data.error || 'Failed to update status.');
 }
 
+export async function deleteAdminUser(token: string, uid: string): Promise<{ ok: boolean; deletedUid: string }> {
+  const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete user.');
+  return data;
+}
+
+export async function bulkDeleteAdminUsers(
+  token: string,
+  uids: string[]
+): Promise<{ ok: boolean; deletedCount: number; deletedUids: string[]; skippedUids: string[] }> {
+  const res = await fetch('/api/admin/users/bulk-delete', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ uids }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete selected users.');
+  return data;
+}
+
 export async function updateAdminUserWatermark(
   token: string,
   uid: string,
@@ -514,6 +546,7 @@ export async function updateAdminAIConfig(
     debuggerModel?: string;
     multiAgentEnabled?: boolean;
     defaultWatermarkEnabled?: boolean;
+    watermarkTargetUrl?: string | null;
     apiKeyOverride?: string;
     clearApiKeyOverride?: boolean;
     openrouterApiKey?: string;
@@ -643,6 +676,23 @@ export async function applyAdminWatermarkBulk(
   return data;
 }
 
+export async function updateAdminWatermarkTargetUrl(
+  token: string,
+  watermarkTargetUrl: string
+): Promise<{ ok: boolean; watermarkTargetUrl: string; config: AIConfigSummary }> {
+  const res = await fetch('/api/admin/watermark/target-url', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ watermarkTargetUrl }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update watermark redirect link.');
+  return data;
+}
+
 export async function fetchAdminIntegrations(token: string): Promise<IntegrationConfigSummary> {
   const res = await fetch('/api/admin/integrations', {
     headers: { Authorization: `Bearer ${token}` },
@@ -693,6 +743,22 @@ export async function fetchAdminTransactions(token: string): Promise<PaymentTran
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to load payment transactions.');
   return data.transactions;
+}
+
+export async function fetchAdminTransactionsWithSummary(token: string): Promise<{
+  transactions: PaymentTransactionDTO[];
+  summary: PaymentRevenueSummaryDTO;
+}> {
+  const res = await fetch('/api/admin/transactions', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load payment transactions.');
+  const empty = { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 };
+  return {
+    transactions: Array.isArray(data.transactions) ? data.transactions : [],
+    summary: data.summary ?? { today: empty, lastWeek: empty, thisMonth: empty, allTime: empty },
+  };
 }
 
 export async function updateAdminTransactionStatus(
@@ -1233,6 +1299,126 @@ export async function sendAdminManualEmail(
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to dispatch notification email.');
   return data;
+}
+
+export async function fetchAdminInAppNotifications(
+  token: string
+): Promise<AdminNotificationsOverviewDTO> {
+  const res = await fetch('/api/admin/in-app-notifications', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load in-app notifications.');
+  return {
+    soundSettings: data.soundSettings,
+    notifications: Array.isArray(data.notifications) ? data.notifications : [],
+    users: Array.isArray(data.users) ? data.users : [],
+  };
+}
+
+export async function updateAdminNotificationSoundApi(
+  token: string,
+  soundEnabled: boolean
+): Promise<NotificationSoundSettingsDTO> {
+  const res = await fetch('/api/admin/in-app-notifications/settings', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ soundEnabled }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update sound setting.');
+  return data.soundSettings;
+}
+
+export async function uploadAdminNotificationImageApi(
+  token: string,
+  payload: { dataUrl: string; mimeType?: string; fileName?: string }
+): Promise<{ assetId: string; url: string }> {
+  const res = await fetch('/api/admin/in-app-notifications/upload-image', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to upload notification image.');
+  return data;
+}
+
+export async function uploadAdminNotificationRingtoneApi(
+  token: string,
+  payload: { dataUrl: string; mimeType?: string; fileName?: string }
+): Promise<NotificationSoundSettingsDTO> {
+  const res = await fetch('/api/admin/in-app-notifications/upload-ringtone', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to upload ringtone.');
+  return data.soundSettings;
+}
+
+export async function removeAdminNotificationRingtoneApi(
+  token: string
+): Promise<NotificationSoundSettingsDTO> {
+  const res = await fetch('/api/admin/in-app-notifications/ringtone', {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to remove ringtone.');
+  return data.soundSettings;
+}
+
+export async function sendAdminInAppNotificationApi(
+  token: string,
+  payload: {
+    title: string;
+    message: string;
+    imageUrl?: string | null;
+    ctaLabel?: string | null;
+    ctaUrl?: string | null;
+    targetMode: 'all' | 'selected';
+    targetUids?: string[];
+  }
+): Promise<AdminNotificationsOverviewDTO & { record: AdminNotificationRecordDTO }> {
+  const res = await fetch('/api/admin/in-app-notifications/send', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to send in-app notification.');
+  return data;
+}
+
+export async function deleteAdminInAppNotificationApi(
+  token: string,
+  id: string
+): Promise<AdminNotificationsOverviewDTO> {
+  const res = await fetch(`/api/admin/in-app-notifications/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete notification.');
+  return {
+    soundSettings: data.soundSettings,
+    notifications: Array.isArray(data.notifications) ? data.notifications : [],
+    users: Array.isArray(data.users) ? data.users : [],
+  };
 }
 
 

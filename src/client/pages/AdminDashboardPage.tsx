@@ -7,6 +7,7 @@ import {
   BadgeCheck,
   Ban,
   BarChart3,
+  Bell,
   BookOpen,
   Boxes,
   Check,
@@ -16,6 +17,7 @@ import {
   Copy,
   Cpu,
   CreditCard,
+  ExternalLink,
   Eye,
   FileText,
   Gift,
@@ -24,6 +26,7 @@ import {
   KeyRound,
   Layers,
   LayoutTemplate,
+  Link2,
   Loader2,
   LogOut,
   Mail,
@@ -87,6 +90,7 @@ import type {
   LegalDocumentId,
   LegalDocumentsBundleDTO,
   PaymentGatewayId,
+  PaymentRevenueSummaryDTO,
   PaymentTransactionDTO,
   PlanConfigDTO,
   PlatformRole,
@@ -118,10 +122,13 @@ import {
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
 import { AdminStackLogosPanel } from '../components/admin/AdminStackLogosPanel.tsx';
+import { AdminInAppNotificationsPanel } from '../components/admin/AdminInAppNotificationsPanel.tsx';
 import { SelvixWatermarkBadge } from '../components/SelvixWatermarkBadge.tsx';
+import { setClientWatermarkTargetUrl } from '../services/domainRuntime.ts';
 import { parseLegalMarkdown, renderInlineLegalText } from './LegalPage.tsx';
 import {
   applyAdminWatermarkBulk,
+  bulkDeleteAdminUsers,
   changeAdminPassword,
   checkAdminDomainHealth,
   createAdminTemplate,
@@ -129,6 +136,7 @@ import {
   deleteAdminCustomerStoryApi,
   deleteAdminSolutionPageApi,
   deleteAdminTemplate,
+  deleteAdminUser,
   deleteAdminWorkspaceIntegrationApi,
   deleteAllAdminTemplates,
   disableTwoFactor,
@@ -150,7 +158,7 @@ import {
   fetchAdminReferrals,
   fetchAdminSolutions,
   fetchAdminTemplates,
-  fetchAdminTransactions,
+  fetchAdminTransactionsWithSummary,
   fetchAdminUsers,
   fetchAdminWorkspaceIntegrations,
   logoutAdmin,
@@ -188,6 +196,7 @@ import {
   updateAdminUserStatus,
   updateAdminUserTemplatesAccess,
   updateAdminUserWatermark,
+  updateAdminWatermarkTargetUrl,
   uploadAdminEmailImage,
   verifyTwoFactor,
 } from '../services/adminApi.ts';
@@ -199,6 +208,7 @@ type AdminTab =
   | 'users'
   | 'deployments'
   | 'domains'
+  | 'in-app-notifications'
   | 'notifications'
   | 'watermark'
   | 'referrals'
@@ -497,6 +507,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [adminProjectsList, setAdminProjectsList] = useState<AdminProjectRecord[]>([]);
   const [watermarkSearch, setWatermarkSearch] = useState('');
   const [bulkWatermarkLoading, setBulkWatermarkLoading] = useState(false);
+  const [watermarkTargetUrlInput, setWatermarkTargetUrlInput] = useState('');
+  const [savingWatermarkUrl, setSavingWatermarkUrl] = useState(false);
   const [inspectingSlug, setInspectingSlug] = useState<string | null>(null);
 
   // Domain Management state
@@ -515,6 +527,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // Payment Gateways, Hidden Deploy Engines & Transactions state
   const [integrations, setIntegrations] = useState<IntegrationConfigSummary | null>(null);
   const [intForm, setIntForm] = useState<{
+    palmpesaEnabled: boolean;
+    palmpesaKey: string;
+    palmpesaSigningSecret: string;
     azampayEnabled: boolean;
     azampayKey: string;
     selcomEnabled: boolean;
@@ -549,6 +564,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     primaryDomain: string;
     wildcardDomain: string;
   }>({
+    palmpesaEnabled: false,
+    palmpesaKey: '',
+    palmpesaSigningSecret: '',
     azampayEnabled: false,
     azampayKey: '',
     selcomEnabled: false,
@@ -562,6 +580,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     whatsappMerchantPhone: '+255755000000',
     whatsappEnabled: false,
     gatewayRules: {
+      palmpesa: { ...DEFAULT_GATEWAY_RULES.palmpesa, supportedCountries: [...DEFAULT_GATEWAY_RULES.palmpesa.supportedCountries] },
       azampay: { ...DEFAULT_GATEWAY_RULES.azampay, supportedCountries: [...DEFAULT_GATEWAY_RULES.azampay.supportedCountries] },
       selcom: { ...DEFAULT_GATEWAY_RULES.selcom, supportedCountries: [...DEFAULT_GATEWAY_RULES.selcom.supportedCountries] },
       flutterwave: { ...DEFAULT_GATEWAY_RULES.flutterwave, supportedCountries: [...DEFAULT_GATEWAY_RULES.flutterwave.supportedCountries] },
@@ -592,6 +611,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [savingIntegrations, setSavingIntegrations] = useState(false);
   const [savingAllApis, setSavingAllApis] = useState(false);
   const [transactionsList, setTransactionsList] = useState<PaymentTransactionDTO[]>([]);
+  const [revenueSummary, setRevenueSummary] = useState<PaymentRevenueSummaryDTO>({
+    today: { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 },
+    lastWeek: { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 },
+    thisMonth: { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 },
+    allTime: { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 },
+  });
+  const [selectedUserUids, setSelectedUserUids] = useState<string[]>([]);
+  const [deleteUsersModal, setDeleteUsersModal] = useState<{
+    mode: 'single' | 'bulk';
+    uids: string[];
+    label: string;
+  } | null>(null);
+  const [deletingUsers, setDeletingUsers] = useState(false);
+  const [selectedTxDetail, setSelectedTxDetail] = useState<PaymentTransactionDTO | null>(null);
 
   const activeStudioDomain =
     domainMgmt?.config.studioDomain || intForm.primaryDomain || defaultDomains.studioDomain;
@@ -853,7 +886,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         fetchAdminProjects(token).catch(() => [] as AdminProjectRecord[]),
         fetchAdminIntegrations(token).catch(() => null),
         fetchAdminDomains(token).catch(() => null),
-        fetchAdminTransactions(token).catch(() => [] as PaymentTransactionDTO[]),
+        fetchAdminTransactionsWithSummary(token).catch(() => ({
+          transactions: [] as PaymentTransactionDTO[],
+          summary: {
+            today: { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 },
+            lastWeek: { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 },
+            thisMonth: { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 },
+            allTime: { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 },
+          },
+        })),
         fetchAdminLegalDocuments(token).catch(() => DEFAULT_LEGAL_DOCUMENTS),
         fetchAdminCustomerStories(token).catch(() => [] as CustomerStoryDTO[]),
         fetchAdminWorkspaceIntegrations(token).catch(() => [] as WorkspaceIntegrationCatalogItemDTO[]),
@@ -868,6 +909,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       setTemplatesList(tpls);
       setPlansList(plns);
       setAiConfig(aiCfg);
+      setWatermarkTargetUrlInput(aiCfg.watermarkTargetUrl || '');
+      if (aiCfg.watermarkTargetUrl) {
+        setClientWatermarkTargetUrl(aiCfg.watermarkTargetUrl);
+      }
       setAiForm({
         activeModel: aiCfg.activeModel || 'gemini-4-hydrogen',
         fallbackModel: aiCfg.fallbackModel || 'gemini-4-hydrogen',
@@ -904,6 +949,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         setIntegrations(intCfg);
         setIntForm((prev) => ({
           ...prev,
+          palmpesaEnabled: Boolean(intCfg.palmpesaEnabled),
           azampayEnabled: intCfg.azampayEnabled,
           selcomEnabled: intCfg.selcomEnabled,
           flutterwaveEnabled: intCfg.flutterwaveEnabled,
@@ -913,6 +959,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           whatsappEnabled: Boolean(intCfg.whatsappEnabled),
           gatewayRules: intCfg.gatewayRules
             ? {
+                palmpesa: { ...(intCfg.gatewayRules.palmpesa ?? DEFAULT_GATEWAY_RULES.palmpesa), supportedCountries: [...(intCfg.gatewayRules.palmpesa?.supportedCountries ?? ['TZ'])] },
                 azampay: { ...intCfg.gatewayRules.azampay, supportedCountries: [...(intCfg.gatewayRules.azampay?.supportedCountries ?? ['TZ'])] },
                 selcom: { ...intCfg.gatewayRules.selcom, supportedCountries: [...(intCfg.gatewayRules.selcom?.supportedCountries ?? ['TZ'])] },
                 flutterwave: { ...intCfg.gatewayRules.flutterwave, supportedCountries: [...(intCfg.gatewayRules.flutterwave?.supportedCountries ?? ['TZ', 'KE', 'UG'])] },
@@ -942,7 +989,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             defaultDomains.publishDomain,
         }));
       }
-      setTransactionsList(txs);
+      setTransactionsList(txs.transactions);
+      setRevenueSummary(txs.summary);
       if (legalBundle) {
         setLegalDocs(legalBundle);
         setLegalForms({
@@ -1076,6 +1124,47 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       await loadAllAdminData();
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Failed to update status.');
+    }
+  };
+
+  const canDeleteTargetUser = (u: AdminUserRecord) => {
+    if (!canEditCatalog) return false;
+    if (u.uid === adminUser.uid) return false;
+    if ((u.role === 'super_admin' || u.role === 'admin') && !isSuperAdmin) return false;
+    return true;
+  };
+
+  const handleToggleUserSelected = (uid: string) => {
+    setSelectedUserUids((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const handleConfirmDeleteUsers = async () => {
+    if (!deleteUsersModal || deletingUsers) return;
+    setDeletingUsers(true);
+    try {
+      if (deleteUsersModal.mode === 'single') {
+        const uid = deleteUsersModal.uids[0];
+        await deleteAdminUser(token, uid);
+        setSelectedUserUids((prev) => prev.filter((id) => id !== uid));
+        notify('ok', 'User deleted successfully.');
+      } else {
+        const res = await bulkDeleteAdminUsers(token, deleteUsersModal.uids);
+        setSelectedUserUids([]);
+        notify(
+          'ok',
+          res.skippedUids.length > 0
+            ? `Deleted ${res.deletedCount} user(s); skipped ${res.skippedUids.length} protected account(s).`
+            : `Deleted ${res.deletedCount} user(s).`
+        );
+      }
+      setDeleteUsersModal(null);
+      await loadAllAdminData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to delete user(s).');
+    } finally {
+      setDeletingUsers(false);
     }
   };
 
@@ -1366,6 +1455,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const handleSaveWatermarkTargetUrl = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setSavingWatermarkUrl(true);
+    try {
+      const res = await updateAdminWatermarkTargetUrl(token, watermarkTargetUrlInput.trim());
+      setAiConfig(res.config);
+      setWatermarkTargetUrlInput(res.config.watermarkTargetUrl || '');
+      setClientWatermarkTargetUrl(res.watermarkTargetUrl);
+      notify(
+        'ok',
+        res.config.watermarkTargetUrl
+          ? `Link ya watermark imehifadhiwa: ${res.config.watermarkTargetUrl}`
+          : 'Link ya watermark imerudishwa kwenye tovuti kuu ya studio.'
+      );
+    } catch (err) {
+      notify(
+        'err',
+        err instanceof Error ? err.message : 'Failed to save watermark redirect link.'
+      );
+    } finally {
+      setSavingWatermarkUrl(false);
+    }
+  };
+
   const updateGatewayRule = (
     gatewayId: PaymentGatewayId,
     patch: Partial<GatewayCapabilityConfig>
@@ -1384,6 +1497,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   const buildIntegrationsPayload = (): Record<string, unknown> => {
     const payload: Record<string, unknown> = {
+      palmpesaEnabled: intForm.palmpesaEnabled,
       azampayEnabled: intForm.azampayEnabled,
       selcomEnabled: intForm.selcomEnabled,
       flutterwaveEnabled: intForm.flutterwaveEnabled,
@@ -1392,6 +1506,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       whatsappMerchantPhone: intForm.whatsappMerchantPhone.trim(),
       whatsappEnabled: intForm.whatsappEnabled,
       gatewayRules: {
+        palmpesa: { ...intForm.gatewayRules.palmpesa, enabled: intForm.palmpesaEnabled },
         azampay: { ...intForm.gatewayRules.azampay, enabled: intForm.azampayEnabled },
         selcom: { ...intForm.gatewayRules.selcom, enabled: intForm.selcomEnabled },
         flutterwave: { ...intForm.gatewayRules.flutterwave, enabled: intForm.flutterwaveEnabled },
@@ -1412,6 +1527,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       wildcardDomain:
         intForm.wildcardDomain.trim() || intForm.hostingBaseDomain.trim() || activePublishDomain,
     };
+    if (intForm.palmpesaKey.trim()) payload.palmpesaKey = intForm.palmpesaKey.trim();
+    if (intForm.palmpesaSigningSecret.trim()) {
+      payload.palmpesaSigningSecret = intForm.palmpesaSigningSecret.trim();
+    }
     if (intForm.azampayKey.trim()) payload.azampayKey = intForm.azampayKey.trim();
     if (intForm.selcomKey.trim()) payload.selcomKey = intForm.selcomKey.trim();
     if (intForm.flutterwaveKey.trim()) payload.flutterwaveKey = intForm.flutterwaveKey.trim();
@@ -1447,6 +1566,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }));
     setIntForm((prev) => ({
       ...prev,
+      palmpesaKey: '',
+      palmpesaSigningSecret: '',
       azampayKey: '',
       selcomKey: '',
       flutterwaveKey: '',
@@ -2504,6 +2625,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'users', label: 'Users & Credits', icon: Users },
     { id: 'deployments', label: 'Projects & Live Sites', icon: Rocket },
     { id: 'domains', label: 'Domain Management', icon: Globe },
+    { id: 'in-app-notifications', label: 'In-App Notifications', icon: Bell },
     { id: 'notifications', label: 'Email & Social', icon: Mail },
     { id: 'watermark', label: 'Watermark Control', icon: BadgeCheck },
     { id: 'referrals', label: 'Referrals & Offers', icon: Gift },
@@ -2961,10 +3083,36 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
                     </div>
 
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      {[
+                        { label: 'Today (Malipo ya Leo)', bucket: revenueSummary.today },
+                        { label: 'Last 7 Days (Wiki Iliyopita)', bucket: revenueSummary.lastWeek },
+                        { label: 'This Month (Mwezi Huu)', bucket: revenueSummary.thisMonth },
+                        { label: 'All-Time Total (Jumla Yote)', bucket: revenueSummary.allTime },
+                      ].map((card) => (
+                        <div
+                          key={card.label}
+                          className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-1"
+                        >
+                          <div className="text-xs text-slate-500 dark:text-slate-400">
+                            {card.label}
+                          </div>
+                          <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+                            {treasuryCurrency === 'TZS'
+                              ? `TZS ${card.bucket.tzs.toLocaleString()}`
+                              : formatTreasury(card.bucket.usdEquivalent)}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 tabular-nums">
+                            {card.bucket.count} completed · TZS {card.bucket.tzs.toLocaleString()}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
                     <div className="grid sm:grid-cols-3 gap-4">
                       <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-1">
                         <div className="text-xs text-slate-500 dark:text-slate-400">
-                          30-Day Settlement Volume
+                          Verified Settlement Volume
                         </div>
                         <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
                           {formatTreasury(displayVolumeUsd)}
@@ -3440,12 +3588,74 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </div>
                   </div>
 
+                  {/* Bulk Action Bar */}
+                  {canEditCatalog && filteredUsers.some((u) => canDeleteTargetUser(u)) && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] px-4 py-2.5 text-xs">
+                      <div className="flex items-center gap-3 text-slate-600 dark:text-slate-300">
+                        <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                          <input
+                            type="checkbox"
+                            checked={
+                              filteredUsers.filter(canDeleteTargetUser).length > 0 &&
+                              filteredUsers
+                                .filter(canDeleteTargetUser)
+                                .every((u) => selectedUserUids.includes(u.uid))
+                            }
+                            onChange={(e) => {
+                              const deletable = filteredUsers
+                                .filter(canDeleteTargetUser)
+                                .map((u) => u.uid);
+                              setSelectedUserUids(e.target.checked ? deletable : []);
+                            }}
+                            className="rounded border-slate-300"
+                          />
+                          <span>Select all visible ({filteredUsers.filter(canDeleteTargetUser).length})</span>
+                        </label>
+                        {selectedUserUids.length > 0 && (
+                          <span className="font-semibold text-orange-600 dark:text-orange-400">
+                            {selectedUserUids.length} selected
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {selectedUserUids.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedUserUids([])}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-slate-600 dark:text-slate-300 font-semibold"
+                          >
+                            Clear
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={selectedUserUids.length === 0}
+                          onClick={() =>
+                            setDeleteUsersModal({
+                              mode: 'bulk',
+                              uids: selectedUserUids,
+                              label: `${selectedUserUids.length} selected user account(s)`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white font-semibold"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete Selected</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Users Table */}
                   <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden">
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-50 dark:bg-[#070B14] border-b border-slate-200 dark:border-white/10 text-slate-500">
                           <tr>
+                            <th className="py-3 pl-4 pr-2 w-8">
+                              <span className="sr-only">Select</span>
+                            </th>
                             <th className="py-3 px-4 font-semibold">User &amp; Email</th>
                             <th className="py-3 px-4 font-semibold">Role</th>
                             <th className="py-3 px-4 font-semibold">Plan</th>
@@ -3453,13 +3663,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <th className="py-3 px-4 font-semibold">Watermark</th>
                             <th className="py-3 px-4 font-semibold text-right">AI Credits</th>
                             <th className="py-3 px-4 font-semibold">Credit Controls</th>
-                            <th className="py-3 px-4 font-semibold text-right">Status</th>
+                            <th className="py-3 px-4 font-semibold text-right">Status &amp; Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-white/5">
                           {filteredUsers.map((u) => (
                             <React.Fragment key={u.uid}>
                               <tr className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
+                                <td className="py-3 pl-4 pr-2">
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Select ${u.email}`}
+                                    disabled={!canDeleteTargetUser(u)}
+                                    checked={selectedUserUids.includes(u.uid)}
+                                    onChange={() => handleToggleUserSelected(u.uid)}
+                                    className="rounded border-slate-300 disabled:opacity-30"
+                                  />
+                                </td>
                                 <td className="py-3 px-4">
                                   <div className="font-semibold text-slate-900 dark:text-white">
                                     {u.fullName}
@@ -3590,24 +3810,42 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 </td>
 
                                 <td className="py-3 px-4 text-right">
-                                  <button
-                                    type="button"
-                                    disabled={!canEditCatalog}
-                                    onClick={() => handleStatusToggle(u.uid, u.status)}
-                                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
-                                      u.status === 'active'
-                                        ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300'
-                                        : 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-red-700 dark:text-red-300'
-                                    }`}
-                                  >
-                                    {u.status === 'active' ? 'Active' : 'Suspended'}
-                                  </button>
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={!canEditCatalog}
+                                      onClick={() => handleStatusToggle(u.uid, u.status)}
+                                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                                        u.status === 'active'
+                                          ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300'
+                                          : 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/20 text-red-700 dark:text-red-300'
+                                      }`}
+                                    >
+                                      {u.status === 'active' ? 'Active' : 'Suspended'}
+                                    </button>
+                                    {canDeleteTargetUser(u) && (
+                                      <button
+                                        type="button"
+                                        title={`Delete ${u.email}`}
+                                        onClick={() =>
+                                          setDeleteUsersModal({
+                                            mode: 'single',
+                                            uids: [u.uid],
+                                            label: u.email,
+                                          })
+                                        }
+                                        className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
                                 </td>
                               </tr>
 
                               {creditEditorUid === u.uid && (
                                 <tr className="bg-slate-50/90 dark:bg-[#070B14]">
-                                  <td colSpan={8} className="px-4 py-3">
+                                  <td colSpan={9} className="px-4 py-3">
                                     <div className="flex flex-wrap items-center gap-3">
                                       <Coins className="w-4 h-4 text-orange-500 shrink-0" />
                                       <span className="text-xs font-semibold">
@@ -3990,15 +4228,106 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         Selvix AI Watermark Control
                       </h1>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Dhibiti badge ya <span className="font-semibold text-sky-500">Built with Selvix AI (favicon + badge)</span> — hutokea baada ya mtumiaji kutengeneza website/web app, na haifutiki hadi alipie Pro ($25/mo)+ au uzime wewe hapa kwa mtu mmoja, project moja, au watu wote.
+                        Dhibiti badge nyeusi ya <span className="font-semibold text-slate-900 dark:text-white">Built with Selvix AI</span> — hutokea baada ya mtumiaji kutengeneza website/web app, na haifutiki hadi alipie Pro ($25/mo)+ au uzime wewe hapa kwa mtu mmoja, project moja, au watu wote.
                       </p>
                     </div>
 
-                    <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-[#050A18] px-4 py-3 flex items-center gap-4">
-                      <span className="text-[11px] font-semibold text-slate-400">Live Badge Preview:</span>
-                      <SelvixWatermarkBadge previewOnly />
+                    <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#111827] px-4 py-3 flex items-center gap-4">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Live Badge Preview:
+                      </span>
+                      <SelvixWatermarkBadge
+                        previewOnly
+                        studioUrl={watermarkTargetUrlInput.trim() || aiConfig?.watermarkTargetUrl || undefined}
+                      />
                     </div>
                   </div>
+
+                  {/* Watermark Redirect Link Card */}
+                  <form
+                    onSubmit={handleSaveWatermarkTargetUrl}
+                    className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-xl bg-slate-900 dark:bg-white/10 text-white flex items-center justify-center shrink-0">
+                          <Link2 className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                            Watermark Redirect Link (Tovuti ya Kuelekeza Mtumiaji)
+                          </h2>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            Weka link ya tovuti ambayo mtu atapelekwa akibonyeza badge ya <span className="font-semibold text-slate-700 dark:text-slate-200">Built with Selvix AI</span>. Ukiacha wazi, itatumia link kuu ya studio.
+                          </p>
+                        </div>
+                      </div>
+
+                      {(watermarkTargetUrlInput.trim() || aiConfig?.watermarkTargetUrl) && (
+                        <a
+                          href={
+                            /^https?:\/\//i.test(
+                              (watermarkTargetUrlInput.trim() || aiConfig?.watermarkTargetUrl || '')
+                            )
+                              ? watermarkTargetUrlInput.trim() || aiConfig?.watermarkTargetUrl || '#'
+                              : `https://${watermarkTargetUrlInput.trim() || aiConfig?.watermarkTargetUrl}`
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5 transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Fungua Link</span>
+                        </a>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                      <input
+                        type="text"
+                        value={watermarkTargetUrlInput}
+                        onChange={(e) => setWatermarkTargetUrlInput(e.target.value)}
+                        placeholder={`https://${defaultDomains.studioDomain}`}
+                        disabled={!canEditCatalog || savingWatermarkUrl}
+                        className="flex-1 min-w-0 px-3.5 py-2.5 text-xs sm:text-sm font-mono rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070C18] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-white/30"
+                      />
+
+                      {canEditCatalog && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="submit"
+                            disabled={savingWatermarkUrl}
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+                          >
+                            {savingWatermarkUrl ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{savingWatermarkUrl ? 'Inahifadhi...' : 'Hifadhi Link'}</span>
+                          </button>
+
+                          {watermarkTargetUrlInput.trim() && (
+                            <button
+                              type="button"
+                              disabled={savingWatermarkUrl}
+                              onClick={() => setWatermarkTargetUrlInput('')}
+                              className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 transition-colors"
+                            >
+                              Weka Default
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span>Link inayotumika sasa:</span>
+                      <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                        {aiConfig?.watermarkTargetUrl || `https://${defaultDomains.studioDomain} (default)`}
+                      </span>
+                    </div>
+                  </form>
 
                   {/* Global Control Card (Watu Wote / All Users) */}
                   <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-4">
@@ -5341,6 +5670,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
                       {[
                         {
+                          key: 'palmpesa',
+                          title: 'PalmPesa (Tanzania)',
+                          envVar: 'PALMPESA_API_TOKEN',
+                          enabled: intForm.palmpesaEnabled,
+                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, palmpesaEnabled: v })),
+                          hasKey: Boolean(integrations?.hasPalmpesaKey),
+                          masked: integrations?.maskedPalmpesaKey || 'Not set',
+                          source: integrations?.keySources?.palmpesa,
+                          value: intForm.palmpesaKey,
+                          onChange: (v: string) => setIntForm((f) => ({ ...f, palmpesaKey: v })),
+                          clearFlag: 'clearPalmpesaKey',
+                          placeholder: 'Paste PalmPesa API Bearer Token',
+                        },
+                        {
                           key: 'azampay',
                           title: 'AzamPay (Tanzania)',
                           envVar: 'AZAMPAY_API_KEY',
@@ -6454,6 +6797,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         {(
                           [
                             {
+                              id: 'palmpesa' as PaymentGatewayId,
+                              enabled: intForm.palmpesaEnabled,
+                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, palmpesaEnabled: v })),
+                              keyVal: intForm.palmpesaKey,
+                              onKeyChange: (v: string) => setIntForm((f) => ({ ...f, palmpesaKey: v })),
+                              hasKey: Boolean(integrations?.hasPalmpesaKey),
+                              maskedKey: integrations?.maskedPalmpesaKey || '',
+                              placeholder: 'Paste PalmPesa API Bearer Token',
+                            },
+                            {
                               id: 'azampay' as PaymentGatewayId,
                               enabled: intForm.azampayEnabled,
                               onToggle: (v: boolean) => setIntForm((f) => ({ ...f, azampayEnabled: v })),
@@ -6693,6 +7046,35 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
                     </div>
 
+                    {/* PalmPesa Optional Webhook Signing Secret */}
+                    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                      <div className="space-y-1 max-w-xl">
+                        <div className="text-xs font-bold text-slate-900 dark:text-white">
+                          PalmPesa Webhook Signing Secret (Optional · HMAC-SHA256)
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          When set, <span className="font-mono">POST /api/payments/palmpesa/callback</span> verifies raw-body{' '}
+                          <span className="font-mono">X-PalmPesa-Signature</span> headers. Current:{' '}
+                          <span className="font-mono">
+                            {integrations?.hasPalmpesaSigningSecret
+                              ? integrations.maskedPalmpesaSigningSecret
+                              : 'Not set'}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 min-w-[260px]">
+                        <input
+                          type="password"
+                          value={intForm.palmpesaSigningSecret}
+                          onChange={(e) =>
+                            setIntForm((f) => ({ ...f, palmpesaSigningSecret: e.target.value }))
+                          }
+                          placeholder="PALMPESA_SIGNING_SECRET"
+                          className="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                        />
+                      </div>
+                    </div>
+
                     {isSuperAdmin && (
                       <button
                         type="submit"
@@ -6706,6 +7088,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     )}
                   </form>
 
+                  {/* Real-Data Revenue Summary Cards (strictly 0 until real completed payments exist) */}
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {[
+                      { label: 'Malipo ya Leo (Today)', bucket: revenueSummary.today },
+                      { label: 'Wiki Iliyopita (Last 7 Days)', bucket: revenueSummary.lastWeek },
+                      { label: 'Mwezi Huu (This Month)', bucket: revenueSummary.thisMonth },
+                      { label: 'Jumla Yote (All-Time Total)', bucket: revenueSummary.allTime },
+                    ].map((card) => (
+                      <div
+                        key={card.label}
+                        className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-4 space-y-1"
+                      >
+                        <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          {card.label}
+                        </div>
+                        <div className="text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                          TZS {card.bucket.tzs.toLocaleString()}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          USD ${card.bucket.usd.toLocaleString()} · {card.bucket.count} completed
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
                   {/* Payment Transactions Ledger */}
                   <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] overflow-hidden">
                     <div className="px-5 py-3.5 border-b border-slate-200 dark:border-white/10 text-sm font-bold">
@@ -6713,29 +7120,39 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </div>
                     {transactionsList.length === 0 ? (
                       <div className="p-8 text-center text-xs text-slate-500">
-                        No payment transactions recorded yet.
+                        No payment transactions recorded yet. All totals remain 0 until a real payment is completed.
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs">
                           <thead className="bg-slate-50 dark:bg-[#070B14] border-b border-slate-200 dark:border-white/10 text-slate-500">
                             <tr>
-                              <th className="py-2.5 px-4 font-semibold">Reference</th>
-                              <th className="py-2.5 px-4 font-semibold">User</th>
-                              <th className="py-2.5 px-4 font-semibold">Provider / Network</th>
+                              <th className="py-2.5 px-4 font-semibold">Transaction / Order ID</th>
+                              <th className="py-2.5 px-4 font-semibold">Customer</th>
+                              <th className="py-2.5 px-4 font-semibold">Provider / Channel</th>
                               <th className="py-2.5 px-4 font-semibold">Amount</th>
-                              <th className="py-2.5 px-4 font-semibold">Plan / Credits</th>
                               <th className="py-2.5 px-4 font-semibold">Status</th>
+                              <th className="py-2.5 px-4 font-semibold">Date</th>
                               <th className="py-2.5 px-4 font-semibold text-right">Actions</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 dark:divide-white/5">
                             {transactionsList.map((tx) => (
                               <tr key={tx.id}>
-                                <td className="py-2.5 px-4 font-mono text-[11px] font-bold text-[#0B57D0]">
-                                  {tx.reference}
+                                <td className="py-2.5 px-4 font-mono text-[11px]">
+                                  <div className="font-bold text-[#0B57D0]">{tx.reference}</div>
+                                  {tx.externalOrderId && (
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      {tx.externalOrderId}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-2.5 px-4">
+                                  {tx.customerName && (
+                                    <div className="font-semibold text-slate-900 dark:text-white">
+                                      {tx.customerName}
+                                    </div>
+                                  )}
                                   <div>{tx.userEmail}</div>
                                   {tx.phoneNumber && (
                                     <div className="text-[11px] font-mono text-slate-400">
@@ -6743,18 +7160,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                     </div>
                                   )}
                                 </td>
-                                <td className="py-2.5 px-4 capitalize">
-                                  {tx.provider} ({tx.market})
+                                <td className="py-2.5 px-4">
+                                  <div className="capitalize font-medium">{tx.provider}</div>
+                                  <div className="text-[10px] text-slate-400">
+                                    {tx.providerChannel || tx.market} · {tx.planTier} (+{tx.creditsAdded} cr)
+                                  </div>
                                 </td>
                                 <td className="py-2.5 px-4 font-mono font-bold tabular-nums">
                                   {tx.currency} {tx.amount.toLocaleString()}
                                 </td>
-                                <td className="py-2.5 px-4 tabular-nums">
-                                  {tx.planTier} (+{tx.creditsAdded} cr)
-                                </td>
                                 <td className="py-2.5 px-4">
                                   <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize ${
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase ${
                                       tx.status === 'completed'
                                         ? 'bg-emerald-500/15 text-emerald-600'
                                         : tx.status === 'failed'
@@ -6762,28 +7179,40 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                         : 'bg-amber-500/15 text-amber-600'
                                     }`}
                                   >
-                                    {tx.status}
+                                    {tx.providerStatus || tx.status}
                                   </span>
                                 </td>
+                                <td className="py-2.5 px-4 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                  {new Date(tx.createdAt).toLocaleString()}
+                                </td>
                                 <td className="py-2.5 px-4 text-right">
-                                  {tx.status === 'pending' && canEditCatalog && (
-                                    <div className="inline-flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleTransactionStatus(tx.id, 'completed')}
-                                        className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
-                                      >
-                                        Approve &amp; Credit
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleTransactionStatus(tx.id, 'failed')}
-                                        className="px-2.5 py-1 rounded-md border border-red-300 text-red-600 text-[11px] font-semibold"
-                                      >
-                                        Reject
-                                      </button>
-                                    </div>
-                                  )}
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedTxDetail(tx)}
+                                      className="px-2 py-1 rounded-md border border-slate-200 dark:border-white/15 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                                    >
+                                      Details
+                                    </button>
+                                    {tx.status === 'pending' && canEditCatalog && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleTransactionStatus(tx.id, 'completed')}
+                                          className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
+                                        >
+                                          Approve &amp; Credit
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleTransactionStatus(tx.id, 'failed')}
+                                          className="px-2.5 py-1 rounded-md border border-red-300 text-red-600 text-[11px] font-semibold"
+                                        >
+                                          Reject
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
                                 </td>
                               </tr>
                             ))}
@@ -10813,6 +11242,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 />
               )}
 
+              {/* 15B. IN-APP NOTIFICATIONS & RINGTONE SOUND CONTROL */}
+              {activeTab === 'in-app-notifications' && (
+                <AdminInAppNotificationsPanel
+                  token={token}
+                  canEdit={canEditCatalog}
+                  onNotify={notify}
+                />
+              )}
+
               {/* 16. EMAIL NOTIFICATIONS & SOCIAL MEDIA BRANDING TAB */}
               {activeTab === 'notifications' && (
                 <div className="max-w-7xl space-y-6">
@@ -11638,6 +12076,130 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
         </main>
       </div>
+
+      {/* In-app Delete User(s) Confirmation Modal */}
+      {deleteUsersModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-red-500/15 text-red-600 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Confirm User Deletion
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  You are about to permanently delete <strong>{deleteUsersModal.label}</strong> and their owned projects/deployments. Completed payment ledger records are preserved for accounting.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingUsers}
+                onClick={() => setDeleteUsersModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingUsers}
+                onClick={handleConfirmDeleteUsers}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-xs font-semibold"
+              >
+                {deletingUsers && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Delete Permanently</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Payment Transaction Details Modal */}
+      {selectedTxDetail && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Payment Record Details
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSelectedTxDetail(null)}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/15 text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <dt className="text-slate-400">Transaction ID</dt>
+                <dd className="font-mono font-semibold text-slate-900 dark:text-white break-all">
+                  {selectedTxDetail.reference}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">PalmPesa Order ID</dt>
+                <dd className="font-mono font-semibold text-slate-900 dark:text-white break-all">
+                  {selectedTxDetail.externalOrderId || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Customer</dt>
+                <dd className="font-semibold text-slate-900 dark:text-white">
+                  {selectedTxDetail.customerName || '—'} ({selectedTxDetail.userEmail})
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Phone</dt>
+                <dd className="font-mono">{selectedTxDetail.phoneNumber || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Amount</dt>
+                <dd className="font-mono font-bold">
+                  {selectedTxDetail.currency} {selectedTxDetail.amount.toLocaleString()}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Status</dt>
+                <dd className="uppercase font-semibold">
+                  {selectedTxDetail.providerStatus || selectedTxDetail.status}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Provider / Channel</dt>
+                <dd className="capitalize">
+                  {selectedTxDetail.provider} {selectedTxDetail.providerChannel ? `(${selectedTxDetail.providerChannel})` : ''}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Provider Reference</dt>
+                <dd className="font-mono">{selectedTxDetail.providerReference || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Created At</dt>
+                <dd>{new Date(selectedTxDetail.createdAt).toLocaleString()}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Fulfilled At</dt>
+                <dd>
+                  {selectedTxDetail.fulfilledAt
+                    ? new Date(selectedTxDetail.fulfilledAt).toLocaleString()
+                    : 'Not fulfilled'}
+                </dd>
+              </div>
+              {selectedTxDetail.failureReason && (
+                <div className="sm:col-span-2">
+                  <dt className="text-red-500">Failure Reason</dt>
+                  <dd className="text-red-600 dark:text-red-400">{selectedTxDetail.failureReason}</dd>
+                </div>
+              )}
+            </dl>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

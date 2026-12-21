@@ -8,6 +8,11 @@ export const GATEWAY_METADATA: Record<
   PaymentGatewayId,
   { id: PaymentGatewayId; label: string; description: string }
 > = {
+  palmpesa: {
+    id: 'palmpesa',
+    label: 'PalmPesa',
+    description: 'Tanzania Mobile Money (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa) instant USSD push',
+  },
   azampay: {
     id: 'azampay',
     label: 'AzamPay',
@@ -36,6 +41,12 @@ export const GATEWAY_METADATA: Record<
 };
 
 export const DEFAULT_GATEWAY_RULES: Record<PaymentGatewayId, GatewayCapabilityConfig> = {
+  palmpesa: {
+    enabled: false,
+    supportedCountries: ['TZ'],
+    supportsMobileMoney: true,
+    supportsCard: false,
+  },
   azampay: {
     enabled: false,
     supportedCountries: ['TZ'],
@@ -180,4 +191,29 @@ export function formatCurrencyAmount(amount: number, currency: PaymentCountryOpt
   if (currency === 'USD') return `$${amount.toLocaleString()}`;
   if (currency === 'EUR') return `€${amount.toLocaleString()}`;
   return `${currency} ${amount.toLocaleString()}`;
+}
+
+/**
+ * Normalizes Tanzanian mobile-money phone numbers into PalmPesa's required format:
+ * `2556XXXXXXXX` or `2557XXXXXXXX`.
+ */
+export function normalizeTanzaniaPhone(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return null;
+
+  let normalized = '';
+  if (digits.startsWith('255') && digits.length === 12) {
+    normalized = digits;
+  } else if (digits.startsWith('0') && digits.length === 10) {
+    normalized = `255${digits.slice(1)}`;
+  } else if (digits.length === 9 && (digits.startsWith('6') || digits.startsWith('7'))) {
+    normalized = `255${digits}`;
+  } else if (digits.startsWith('00255') && digits.length === 14) {
+    normalized = digits.slice(2);
+  } else {
+    return null;
+  }
+
+  return /^255[67]\d{8}$/.test(normalized) ? normalized : null;
 }

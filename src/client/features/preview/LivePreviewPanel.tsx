@@ -28,7 +28,7 @@ import {
   bundleProjectForPreview,
   executeProjectSandboxApi,
 } from '../../services/apiClient.ts';
-import { getClientDomainConfig } from '../../services/domainRuntime.ts';
+import { getClientWatermarkTargetUrl } from '../../services/domainRuntime.ts';
 import {
   isPlaceholderStarterFiles,
   SELVIX_FAVICON_HEAD_TAG,
@@ -902,7 +902,7 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
           iframeRendered && (
             <SelvixWatermarkBadge
               key={`${refreshTick}-${bundleResult?.code?.length ?? 0}`}
-              studioUrl={studioUrl || getClientDomainConfig().studioUrl}
+              studioUrl={studioUrl || getClientWatermarkTargetUrl()}
               onRequestUpgrade={onRequestUpgrade}
             />
           )}

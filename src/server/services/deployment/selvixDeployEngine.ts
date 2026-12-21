@@ -27,15 +27,20 @@ import {
   shouldShowWatermarkForUser,
   syncUserProjectsMetadata,
 } from '../admin/platformCatalogService.ts';
-import { getEffectiveDomainConfig } from './domainManagementService.ts';
+import {
+  checkDomainConnectionAndSsl,
+  getEffectiveDomainConfig,
+} from './domainManagementService.ts';
 import { bundleVirtualProject } from '../preview/bundlerService.ts';
 import {
   DEPLOYMENT_LIMITS,
   SELVIX_NOT_CONFIGURED_MESSAGE,
   deleteConfinedDeploymentArtifacts,
   dispatchBuildToVpsAgent,
+  generateUniqueSlugCandidates,
   getDecryptedHostingInfrastructure,
   getDeploymentInfrastructureStatus,
+  isReservedSubdomain,
   normalizeCustomDomain,
   normalizeDeploySlug,
   provisionCloudflareDnsIfConfigured,
@@ -462,7 +467,12 @@ export function toPublishedDto(
     subdomainAlias: `${row.slug}.${baseDomain}`,
     filesCount: row.filesCount,
     visitsCount: row.visitsCount,
-    status: row.status === 'suspended' ? 'suspended' : 'active',
+    status:
+      row.status === 'suspended'
+        ? 'suspended'
+        : row.status === 'unpublished'
+        ? 'unpublished'
+        : 'active',
     isFeatured: row.isFeatured,
     deployEngine: row.deployEngine === 'selvix_vps' ? 'selvix_vps' : 'selvix_local_dev',
     activeRunId: row.activeRunId ?? null,
@@ -1204,6 +1214,9 @@ export async function rollbackDeploymentRun(params: {
       },
     ];
 
+    const preservedEnv = target.environment === 'vps_production' ? 'vps_production' : 'local_dev';
+    const preservedEngine = preservedEnv === 'vps_production' ? 'selvix_vps' : 'selvix_local_dev';
+
     const [newRun] = await tx
       .insert(deploymentRuns)
       .values({
@@ -1213,7 +1226,7 @@ export async function rollbackDeploymentRun(params: {
         slug: target.slug,
         versionNumber: nextVersion,
         title: target.title,
-        environment: 'local_dev',
+        environment: preservedEnv,
         status: 'ready',
         triggerType: 'rollback',
         framework: target.framework,
@@ -1223,10 +1236,10 @@ export async function rollbackDeploymentRun(params: {
         bundleSizeBytes: target.bundleSizeBytes,
         durationMs: 120,
         deploymentCreditsUsed: 0,
-        liveUrl: `/app/${target.slug}`,
+        liveUrl: preservedEnv === 'vps_production' ? target.liveUrl : `/app/${target.slug}`,
         futureDomainUrl: target.futureDomainUrl,
         customDomain: target.customDomain,
-        sslStatus: 'not_configured',
+        sslStatus: target.sslStatus,
         logsJson: rollbackLogs,
         validationJson: target.validationJson,
         bundledCode: target.bundledCode,
@@ -1246,7 +1259,8 @@ export async function rollbackDeploymentRun(params: {
         bundledCode: target.bundledCode || '',
         bundledCss: target.bundledCss || '',
         filesCount: target.filesCount,
-        deployEngine: 'selvix_local_dev',
+        status: 'active',
+        deployEngine: preservedEngine,
         activeRunId: rollbackRunId,
         framework: target.framework,
         customDomain: target.customDomain,
@@ -1258,7 +1272,8 @@ export async function rollbackDeploymentRun(params: {
           bundledCode: target.bundledCode || '',
           bundledCss: target.bundledCss || '',
           filesCount: target.filesCount,
-          deployEngine: 'selvix_local_dev',
+          status: 'active',
+          deployEngine: preservedEngine,
           activeRunId: rollbackRunId,
           framework: target.framework,
           updatedAt: new Date(),
@@ -1409,4 +1424,365 @@ export async function getProjectDeploymentDashboardData(params: {
     history,
     validationPreview,
   };
+}
+
+export async function checkSlugAvailabilityForProject(params: {
+  slug: string;
+  projectId?: string;
+  fallbackName?: string;
+}): Promise<{
+  requestedSlug: string;
+  normalizedSlug: string;
+  available: boolean;
+  reserved: boolean;
+  reason: string | null;
+  suggestedSlug: string;
+  alternatives: string[];
+}> {
+  const requestedSlug = String(params.slug || params.fallbackName || '').trim();
+  const normalizedSlug = normalizeDeploySlug(requestedSlug || 'selvix-app');
+  const reserved = isReservedSubdomain(normalizedSlug);
+
+  let takenSlugs: string[] = [];
+  try {
+    takenSlugs = await withRlsContext('public', 'system_analytics', async (tx) => {
+      const [pubRows, cfgRows] = await Promise.all([
+        tx
+          .select({ slug: publishedDeployments.slug, projectId: publishedDeployments.projectId })
+          .from(publishedDeployments),
+        tx
+          .select({ slug: deploymentConfigs.slug, projectId: deploymentConfigs.projectId })
+          .from(deploymentConfigs),
+      ]);
+
+      const set = new Set<string>();
+      for (const r of [...pubRows, ...cfgRows]) {
+        if (!params.projectId || r.projectId !== params.projectId) {
+          set.add(r.slug.toLowerCase());
+        }
+      }
+      return Array.from(set);
+    });
+  } catch {
+    // Graceful degradation when DB is temporarily unreachable
+    takenSlugs = [];
+  }
+
+  const takenSet = new Set(takenSlugs);
+  const available = !reserved && !takenSet.has(normalizedSlug);
+  const { suggestedSlug, alternatives } = generateUniqueSlugCandidates(
+    normalizedSlug,
+    takenSet,
+    4
+  );
+
+  let reason: string | null = null;
+  if (reserved) {
+    reason = `"${normalizedSlug}" is a reserved platform subdomain and cannot be assigned to a project.`;
+  } else if (takenSet.has(normalizedSlug)) {
+    reason = `"${normalizedSlug}" is already in use by another project.`;
+  }
+
+  return {
+    requestedSlug,
+    normalizedSlug,
+    available,
+    reserved,
+    reason,
+    suggestedSlug: available ? normalizedSlug : suggestedSlug,
+    alternatives: available ? alternatives.filter((a) => a !== normalizedSlug) : alternatives,
+  };
+}
+
+export async function unpublishProjectDeployment(params: {
+  projectId: string;
+  ownerUid: string;
+}): Promise<{ ok: boolean; deployment: PublishedDeploymentDTO | null }> {
+  const domainCfg = await getEffectiveDomainConfig();
+  return withRlsContext(params.ownerUid, 'system_analytics', async (tx) => {
+    const rows = await tx
+      .select()
+      .from(publishedDeployments)
+      .where(eq(publishedDeployments.projectId, params.projectId));
+    const existing = rows[0];
+    if (!existing) return { ok: true, deployment: null };
+    if (existing.ownerUid !== params.ownerUid) {
+      throw new Error('FORBIDDEN');
+    }
+    if (existing.status === 'suspended') {
+      throw new Error('Cannot unpublish a deployment suspended by moderation.');
+    }
+
+    const [updated] = await tx
+      .update(publishedDeployments)
+      .set({
+        status: 'unpublished',
+        updatedAt: new Date(),
+      })
+      .where(eq(publishedDeployments.slug, existing.slug))
+      .returning();
+
+    return {
+      ok: true,
+      deployment: updated ? toPublishedDto(updated, domainCfg.publishDomain) : null,
+    };
+  });
+}
+
+export async function verifyProductionUrlReachability(params: {
+  slug: string;
+  customDomain?: string | null;
+}): Promise<{
+  url: string;
+  hostname: string;
+  verified: boolean;
+  dnsResolved: boolean;
+  resolvedIps: string[];
+  httpStatus: number | null;
+  httpsReachable: boolean;
+  sslActive: boolean;
+  accurateStatus:
+    | 'Preview Ready'
+    | 'Published'
+    | 'Failed'
+    | 'SSL Pending'
+    | 'DNS Pending';
+  checkedAt: string;
+  message: string;
+}> {
+  const domainCfg = await getEffectiveDomainConfig();
+  const safeSlug = normalizeDeploySlug(params.slug);
+  const targetHost =
+    normalizeCustomDomain(params.customDomain) || `${safeSlug}.${domainCfg.publishDomain}`;
+  const url = `https://${targetHost}`;
+
+  const health = await checkDomainConnectionAndSsl(
+    targetHost,
+    params.customDomain ? 'custom' : 'publish'
+  );
+
+  const dnsResolved = health.dnsStatus === 'connected';
+  const sslActive = health.sslStatus === 'valid' || health.sslStatus === 'expiring_soon';
+  const httpsReachable =
+    health.httpReachable &&
+    typeof health.httpStatusCode === 'number' &&
+    health.httpStatusCode >= 200 &&
+    health.httpStatusCode < 400;
+
+  let accurateStatus: 'Preview Ready' | 'Published' | 'Failed' | 'SSL Pending' | 'DNS Pending' =
+    'DNS Pending';
+  let message = '';
+
+  if (!dnsResolved) {
+    accurateStatus = 'DNS Pending';
+    message = `Wildcard or A/CNAME DNS for ${targetHost} is not resolving yet.`;
+  } else if (!sslActive) {
+    accurateStatus = 'SSL Pending';
+    message = `DNS resolves for ${targetHost}, but a valid SSL certificate is not active yet.`;
+  } else if (httpsReachable) {
+    accurateStatus = 'Published';
+    message = `Verified live over HTTPS (${health.httpStatusCode}) at ${url}.`;
+  } else {
+    accurateStatus = 'Failed';
+    message = `DNS and SSL are present for ${targetHost}, but HTTPS returned ${health.httpStatusCode ?? 'no response'}.`;
+  }
+
+  return {
+    url,
+    hostname: targetHost,
+    verified: accurateStatus === 'Published',
+    dnsResolved,
+    resolvedIps: health.dnsResolvedIps,
+    httpStatus: health.httpStatusCode ?? null,
+    httpsReachable,
+    sslActive,
+    accurateStatus,
+    checkedAt: health.checkedAt,
+    message,
+  };
+}
+
+export function buildCustomDomainVerificationToken(projectId: string, domain: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`selvix-custom-domain:${projectId}:${domain.toLowerCase()}`)
+    .digest('hex')
+    .slice(0, 28);
+}
+
+export async function verifyCustomDomainForProject(params: {
+  projectId: string;
+  ownerUid: string;
+  customDomain: string;
+}): Promise<{
+  domain: string;
+  projectId: string;
+  verified: boolean;
+  verificationToken: string;
+  txtRecordHost: string;
+  txtRecordValue: string;
+  cnameTarget: string;
+  dnsMatched: boolean;
+  conflictProjectId: string | null;
+  sslStatus: 'not_configured' | 'pending_dns' | 'active';
+  message: string;
+  checkedAt: string;
+}> {
+  const checkedAt = new Date().toISOString();
+  const normalized = normalizeCustomDomain(params.customDomain);
+  const domainCfg = await getEffectiveDomainConfig();
+  const cnameTarget = domainCfg.publishDomain;
+
+  if (!normalized) {
+    throw new Error('Please provide a valid custom domain (e.g. app.yourdomain.com).');
+  }
+
+  if (normalized === domainCfg.studioDomain || normalized === domainCfg.publishDomain) {
+    throw new Error('Platform root domains cannot be mapped as a project custom domain.');
+  }
+
+  const verificationToken = buildCustomDomainVerificationToken(params.projectId, normalized);
+  const txtRecordHost = `_selvix-verify.${normalized}`;
+  const txtRecordValue = `selvix-domain-verify=${verificationToken}`;
+
+  // Ownership and cross-project conflict check
+  const conflictProjectId = await withRlsContext(params.ownerUid, 'system_analytics', async (tx) => {
+    const [cfgRows, pubRows] = await Promise.all([
+      tx
+        .select({ projectId: deploymentConfigs.projectId, ownerUid: deploymentConfigs.ownerUid })
+        .from(deploymentConfigs)
+        .where(eq(deploymentConfigs.customDomain, normalized)),
+      tx
+        .select({ projectId: publishedDeployments.projectId, ownerUid: publishedDeployments.ownerUid })
+        .from(publishedDeployments)
+        .where(eq(publishedDeployments.customDomain, normalized)),
+    ]);
+
+    const other = [...cfgRows, ...pubRows].find((r) => r.projectId !== params.projectId);
+    return other?.projectId ?? null;
+  });
+
+  if (conflictProjectId) {
+    return {
+      domain: normalized,
+      projectId: params.projectId,
+      verified: false,
+      verificationToken,
+      txtRecordHost,
+      txtRecordValue,
+      cnameTarget,
+      dnsMatched: false,
+      conflictProjectId,
+      sslStatus: 'not_configured',
+      message: `${normalized} is already assigned to another Selvix project.`,
+      checkedAt,
+    };
+  }
+
+  const dnsNode = await import('node:dns/promises');
+  let txtMatched = false;
+  try {
+    const txtRecords = await dnsNode.resolveTxt(txtRecordHost);
+    txtMatched = txtRecords.some((chunks) => chunks.join('').includes(txtRecordValue));
+  } catch {
+    txtMatched = false;
+  }
+
+  const health = await checkDomainConnectionAndSsl(normalized, 'custom');
+  const cnameMatched = health.dnsCnameTargets.some(
+    (c) => c.toLowerCase().replace(/\.$/, '') === cnameTarget.toLowerCase()
+  );
+  const dnsMatched = health.dnsStatus === 'connected' || cnameMatched;
+  const verified = txtMatched && dnsMatched;
+  const sslStatus: 'not_configured' | 'pending_dns' | 'active' =
+    health.sslStatus === 'valid' || health.sslStatus === 'expiring_soon'
+      ? 'active'
+      : dnsMatched
+      ? 'pending_dns'
+      : 'not_configured';
+
+  await withRlsContext(params.ownerUid, 'system_analytics', async (tx) => {
+    await tx
+      .update(deploymentConfigs)
+      .set({
+        customDomain: normalized,
+        customDomainVerified: verified,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(deploymentConfigs.projectId, params.projectId),
+          eq(deploymentConfigs.ownerUid, params.ownerUid)
+        )
+      );
+
+    await tx
+      .update(publishedDeployments)
+      .set({
+        customDomain: normalized,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(publishedDeployments.projectId, params.projectId),
+          eq(publishedDeployments.ownerUid, params.ownerUid)
+        )
+      );
+  });
+
+  const message = verified
+    ? `Custom domain ${normalized} verified and mapped cleanly.`
+    : !txtMatched
+    ? `Add TXT record ${txtRecordHost} = "${txtRecordValue}" and point CNAME/A to ${cnameTarget} to complete verification.`
+    : `TXT verified, waiting for DNS A/CNAME propagation for ${normalized}.`;
+
+  return {
+    domain: normalized,
+    projectId: params.projectId,
+    verified,
+    verificationToken,
+    txtRecordHost,
+    txtRecordValue,
+    cnameTarget,
+    dnsMatched,
+    conflictProjectId: null,
+    sslStatus,
+    message,
+    checkedAt,
+  };
+}
+
+export async function removeCustomDomainForProject(params: {
+  projectId: string;
+  ownerUid: string;
+}): Promise<{ ok: boolean }> {
+  await withRlsContext(params.ownerUid, 'system_analytics', async (tx) => {
+    await tx
+      .update(deploymentConfigs)
+      .set({
+        customDomain: null,
+        customDomainVerified: false,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(deploymentConfigs.projectId, params.projectId),
+          eq(deploymentConfigs.ownerUid, params.ownerUid)
+        )
+      );
+
+    await tx
+      .update(publishedDeployments)
+      .set({
+        customDomain: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(publishedDeployments.projectId, params.projectId),
+          eq(publishedDeployments.ownerUid, params.ownerUid)
+        )
+      );
+  });
+  return { ok: true };
 }

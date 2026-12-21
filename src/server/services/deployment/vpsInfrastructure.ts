@@ -269,14 +269,159 @@ export async function getDeploymentInfrastructureStatus(): Promise<DeploymentInf
   };
 }
 
+export const RESERVED_SUBDOMAINS = new Set([
+  'builder',
+  'www',
+  'api',
+  'admin',
+  'app',
+  'apps',
+  'auth',
+  'login',
+  'signup',
+  'register',
+  'oauth',
+  'mail',
+  'webmail',
+  'smtp',
+  'imap',
+  'pop',
+  'static',
+  'assets',
+  'cdn',
+  'media',
+  'uploads',
+  'docs',
+  'status',
+  'blog',
+  'support',
+  'help',
+  'billing',
+  'pay',
+  'payments',
+  'checkout',
+  'webhook',
+  'webhooks',
+  'staging',
+  'stage',
+  'dev',
+  'development',
+  'preview',
+  'test',
+  'testing',
+  'sandbox',
+  'supabase',
+  'db',
+  'database',
+  'postgres',
+  'redis',
+  'ftp',
+  'sftp',
+  'ssh',
+  'ns1',
+  'ns2',
+  'ns3',
+  'dns',
+  'mx',
+  'dashboard',
+  'console',
+  'portal',
+  'studio',
+  'selvix',
+  'root',
+  'system',
+  'internal',
+  'localhost',
+]);
+
 export function normalizeDeploySlug(raw: string): string {
-  const cleaned = raw
+  const cleaned = String(raw || '')
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48);
   return cleaned || `selvix-app-${Date.now().toString(36)}`;
+}
+
+export function isReservedSubdomain(slug: string): boolean {
+  const normalized = slug.toLowerCase().trim();
+  return RESERVED_SUBDOMAINS.has(normalized);
+}
+
+export function generateUniqueSlugCandidates(
+  baseRaw: string,
+  takenSlugs: Iterable<string>,
+  count = 4
+): { suggestedSlug: string; alternatives: string[] } {
+  const taken = new Set(Array.from(takenSlugs, (s) => s.toLowerCase().trim()));
+  let base = normalizeDeploySlug(baseRaw).slice(0, 38).replace(/-+$/g, '');
+  if (!base || isReservedSubdomain(base)) {
+    base = base ? `${base}-app` : 'selvix-app';
+  }
+
+  const results: string[] = [];
+  const tryPush = (candidate: string) => {
+    const clean = candidate.slice(0, 48).replace(/-+$/g, '');
+    if (!clean || isReservedSubdomain(clean) || taken.has(clean) || results.includes(clean)) {
+      return;
+    }
+    results.push(clean);
+  };
+
+  tryPush(base);
+  const suffixes = ['app', 'web', 'live', 'site', 'hq', 'studio', '2', '3', '4', '5'];
+  for (const sfx of suffixes) {
+    if (results.length >= count) break;
+    tryPush(`${base}-${sfx}`);
+  }
+  let counter = 2;
+  while (results.length < count && counter < 200) {
+    tryPush(`${base}-${counter}`);
+    counter += 1;
+  }
+  if (results.length === 0) {
+    const fallback = `${base}-${crypto.randomBytes(2).toString('hex')}`;
+    results.push(fallback);
+  }
+
+  return {
+    suggestedSlug: results[0],
+    alternatives: results.slice(1, count),
+  };
+}
+
+export function validateIncomingHostname(rawHost?: string | null): string | null {
+  if (!rawHost || typeof rawHost !== 'string') return null;
+  const first = rawHost.split(',')[0]?.trim().toLowerCase() || '';
+  if (!first) return null;
+  // Reject path characters, control chars, whitespace, wildcards, credentials
+  if (/[\s/\\@?#*]/.test(first) || /[^\x21-\x7e]/.test(first)) return null;
+  // Strip IPv4 port safely (leave bracketed IPv6 rejected since not a project domain)
+  if (first.startsWith('[')) return null;
+  const hostOnly = first.split(':')[0]?.replace(/\.+$/, '') || '';
+  if (!hostOnly || hostOnly.length > 253) return null;
+  if (hostOnly.includes('..') || hostOnly.startsWith('-') || hostOnly.endsWith('-')) return null;
+  const hostRegex = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/;
+  return hostRegex.test(hostOnly) ? hostOnly : null;
+}
+
+export function extractProjectSubdomain(
+  rawHost: string | null | undefined,
+  baseDomain: string
+): string | null {
+  const host = validateIncomingHostname(rawHost);
+  const base = normalizeDomainHost(baseDomain);
+  if (!host || !base) return null;
+  const suffix = `.${base}`;
+  if (!host.endsWith(suffix)) return null;
+  const label = host.slice(0, host.length - suffix.length);
+  // Single-level subdomain only (reject nested a.b.selvixtech.online)
+  if (!label || label.includes('.')) return null;
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(label)) return null;
+  if (isReservedSubdomain(label)) return null;
+  return label;
 }
 
 export function normalizeCustomDomain(raw?: string | null): string | null {
@@ -285,7 +430,8 @@ export function normalizeCustomDomain(raw?: string | null): string | null {
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, '')
-    .replace(/\/.*$/, '');
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '');
   if (!cleaned) return null;
   const domainRegex = /^(?=.{3,120}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
   return domainRegex.test(cleaned) ? cleaned : null;
