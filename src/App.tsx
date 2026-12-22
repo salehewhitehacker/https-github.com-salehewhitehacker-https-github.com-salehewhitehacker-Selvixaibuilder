@@ -68,9 +68,11 @@ import {
   type VerifiedPublicUserDTO,
 } from './client/services/platformApi.ts';
 import { BrandLogo } from './client/components/BrandLogo.tsx';
-import { OfflineIndicator } from './client/components/PWAInstallButton.tsx';
+import { OfflineIndicator, PWAInstallBanner } from './client/components/PWAInstallButton.tsx';
+import { isRunningAsInstalledApp } from './client/hooks/usePWAInstall.ts';
 import { Sidebar, type ProjectListFilter } from './client/components/Sidebar.tsx';
 import { AppWelcomeScreen } from './client/components/AppWelcomeScreen.tsx';
+import { LandingPage } from './client/pages/LandingPage.tsx';
 import { PlansPage } from './client/pages/PlansPage.tsx';
 import { AuthPage, type AuthProviderId } from './client/pages/AuthPage.tsx';
 import { AppearanceModal } from './client/components/AppearancePanel.tsx';
@@ -1637,12 +1639,48 @@ export default function App() {
       );
     }
 
+    if (isRunningAsInstalledApp()) {
+      return (
+        <AppWelcomeScreen
+          onGetStarted={() => setPublicAuthScreen('signup')}
+          onLogin={() => setPublicAuthScreen('login')}
+          onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+        />
+      );
+    }
+
     return (
-      <AppWelcomeScreen
-        onGetStarted={() => setPublicAuthScreen('signup')}
-        onLogin={() => setPublicAuthScreen('login')}
-        onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
-      />
+      <>
+        <PWAInstallBanner />
+        <LandingPage
+          domainConfig={domainConfig}
+          templatesCatalog={templatesCatalog}
+          plansCatalog={plansCatalog}
+          customerStories={customerStories}
+          solutionsPages={solutionsPages}
+          landingMarquee={landingMarquee}
+          landingStack={landingStack}
+          onOpenAuth={(mode) => setPublicAuthScreen(mode)}
+          onStartWithPrompt={(prompt, mode) => {
+            setPendingPrompt({ prompt, mode });
+            setPendingLandingTemplate(null);
+            setPublicAuthScreen('signup');
+          }}
+          onStartWithTemplate={(template) => {
+            setPendingLandingTemplate(template);
+            setPendingPrompt(null);
+            setPublicAuthScreen('signup');
+          }}
+          onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
+          onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
+          onOpenCapabilities={() => openCapabilitiesPage('landing')}
+          onOpenCommunity={() => openCommunityPage('landing')}
+          onOpenResource={(slug) => openResourcePage(slug, 'landing')}
+          onOpenPricing={() => openPricingPage('landing')}
+          onOpenSecurity={() => openSecurityPage('landing')}
+          onOpenFounderGuide={() => openFounderGuidePage('landing')}
+        />
+      </>
     );
   }
 
