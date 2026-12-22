@@ -32,6 +32,7 @@ export const AdminUserIntelligencePanel: React.FC<AdminUserIntelligencePanelProp
   const [total, setTotal] = useState(0);
   const [privacyNote, setPrivacyNote] = useState('');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [providerFilter, setProviderFilter] = useState('all');
@@ -41,6 +42,7 @@ export const AdminUserIntelligencePanel: React.FC<AdminUserIntelligencePanelProp
 
   const load = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await fetchUsersIntelligence(token, {
         search,
@@ -51,7 +53,9 @@ export const AdminUserIntelligencePanel: React.FC<AdminUserIntelligencePanelProp
       setTotal(res.total);
       setPrivacyNote(res.privacyNote);
     } catch (err) {
-      onNotify('err', err instanceof Error ? err.message : 'Failed to load user intelligence.');
+      const msg = err instanceof Error ? err.message : 'Failed to load user intelligence.';
+      setError(msg);
+      onNotify('err', msg);
     } finally {
       setLoading(false);
     }
@@ -157,6 +161,17 @@ export const AdminUserIntelligencePanel: React.FC<AdminUserIntelligencePanelProp
           <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400">
             <Loader2 className="w-4 h-4 animate-spin text-[#22D3EE]" />
             <span>Loading intelligence table...</span>
+          </div>
+        ) : error ? (
+          <div className="p-5 flex items-center justify-between gap-4 text-xs text-red-600 dark:text-red-300 bg-red-50/70 dark:bg-red-950/20">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-400/40 font-semibold hover:bg-red-500/25 shrink-0"
+            >
+              Retry
+            </button>
           </div>
         ) : users.length === 0 ? (
           <div className="py-12 text-center text-xs text-slate-500">No users match these filters.</div>

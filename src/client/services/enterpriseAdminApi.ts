@@ -542,16 +542,41 @@ export function toggleCouponApi(token: string, id: number, isActive: boolean) {
   });
 }
 
-export function askAiAdminAssistantApi(token: string, question: string) {
+export interface AiAssistantStatusDTO {
+  aiConnected: boolean;
+  configuredProviders: Array<{
+    id: 'gemini' | 'openrouter' | 'deepseek' | 'groq';
+    name: string;
+    configured: boolean;
+    model: string;
+  }>;
+  activeModel: string;
+  fallbackModel: string;
+  maintenanceMode: boolean;
+}
+
+export function fetchAiAdminAssistantStatus(token: string) {
+  return enterpriseFetch<AiAssistantStatusDTO>(token, '/assistant/status');
+}
+
+export function askAiAdminAssistantApi(
+  token: string,
+  question: string,
+  history?: Array<{ role: 'admin' | 'assistant'; text: string }>
+) {
   return enterpriseFetch<{
     answer: string;
     citations: Array<{ label: string; value: string }>;
     generatedAt: string;
     requiresConfirmation?: boolean;
     dataSource: string;
+    aiConnected?: boolean;
+    providerUsed?: string;
+    modelUsed?: string;
+    fallbackNote?: string;
   }>(token, '/assistant/ask', {
     method: 'POST',
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, history }),
   });
 }
 

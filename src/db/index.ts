@@ -429,7 +429,18 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
                 'user_integration_connections',
                 'user_auth_accounts',
                 'password_reset_otps',
-                'project_invitations'
+                'project_invitations',
+                'ai_usage_logs',
+                'ai_budget_settings',
+                'security_events',
+                'support_tickets',
+                'support_ticket_messages',
+                'discount_coupons',
+                'platform_announcements',
+                'platform_feature_flags',
+                'database_backup_logs',
+                'admin_alert_states',
+                'enterprise_role_profiles'
               )) AS tbl_cnt,
            (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
@@ -452,7 +463,7 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
       );
       const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
       const colCount = checkRes.rows[0]?.col_cnt ?? 0;
-      if (tblCount >= 9 && colCount >= 14) {
+      if (tblCount >= 20 && colCount >= 14) {
         global._dbSchemaVerified = true;
         return;
       }
@@ -684,7 +695,134 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
           assigned_by TEXT NOT NULL DEFAULT 'system',
           updated_at TIMESTAMP NOT NULL DEFAULT NOW()
         );
-      `).catch(() => {});
+
+        ALTER TABLE ai_usage_logs ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS ai_usage_logs_select_policy ON ai_usage_logs;
+        CREATE POLICY ai_usage_logs_select_policy ON ai_usage_logs
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_analytics','system_ai_runtime']));
+        DROP POLICY IF EXISTS ai_usage_logs_insert_policy ON ai_usage_logs;
+        CREATE POLICY ai_usage_logs_insert_policy ON ai_usage_logs
+          FOR INSERT TO public
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_ai_runtime','system_analytics']));
+
+        ALTER TABLE ai_budget_settings ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS ai_budget_settings_select_policy ON ai_budget_settings;
+        CREATE POLICY ai_budget_settings_select_policy ON ai_budget_settings
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_ai_runtime','system_analytics']));
+        DROP POLICY IF EXISTS ai_budget_settings_write_policy ON ai_budget_settings;
+        CREATE POLICY ai_budget_settings_write_policy ON ai_budget_settings
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+        ALTER TABLE security_events ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS security_events_select_policy ON security_events;
+        CREATE POLICY security_events_select_policy ON security_events
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_analytics']));
+        DROP POLICY IF EXISTS security_events_insert_policy ON security_events;
+        CREATE POLICY security_events_insert_policy ON security_events
+          FOR INSERT TO public
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap','system_analytics']));
+        DROP POLICY IF EXISTS security_events_update_policy ON security_events;
+        CREATE POLICY security_events_update_policy ON security_events
+          FOR UPDATE TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+        ALTER TABLE support_tickets ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS support_tickets_select_policy ON support_tickets;
+        CREATE POLICY support_tickets_select_policy ON support_tickets
+          FOR SELECT TO public
+          USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])) OR (user_uid = current_setting('app.current_uid', true)));
+        DROP POLICY IF EXISTS support_tickets_insert_policy ON support_tickets;
+        CREATE POLICY support_tickets_insert_policy ON support_tickets
+          FOR INSERT TO public
+          WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user'])) OR (user_uid = current_setting('app.current_uid', true)));
+        DROP POLICY IF EXISTS support_tickets_update_policy ON support_tickets;
+        CREATE POLICY support_tickets_update_policy ON support_tickets
+          FOR UPDATE TO public
+          USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])) OR (user_uid = current_setting('app.current_uid', true)));
+
+        ALTER TABLE support_ticket_messages ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS support_ticket_messages_select_policy ON support_ticket_messages;
+        CREATE POLICY support_ticket_messages_select_policy ON support_ticket_messages
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user']));
+        DROP POLICY IF EXISTS support_ticket_messages_insert_policy ON support_ticket_messages;
+        CREATE POLICY support_ticket_messages_insert_policy ON support_ticket_messages
+          FOR INSERT TO public
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user']));
+
+        ALTER TABLE discount_coupons ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS discount_coupons_select_policy ON discount_coupons;
+        CREATE POLICY discount_coupons_select_policy ON discount_coupons
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']));
+        DROP POLICY IF EXISTS discount_coupons_write_policy ON discount_coupons;
+        CREATE POLICY discount_coupons_write_policy ON discount_coupons
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+        ALTER TABLE platform_announcements ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS platform_announcements_select_policy ON platform_announcements;
+        CREATE POLICY platform_announcements_select_policy ON platform_announcements
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth']));
+        DROP POLICY IF EXISTS platform_announcements_write_policy ON platform_announcements;
+        CREATE POLICY platform_announcements_write_policy ON platform_announcements
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+        ALTER TABLE platform_feature_flags ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS platform_feature_flags_select_policy ON platform_feature_flags;
+        CREATE POLICY platform_feature_flags_select_policy ON platform_feature_flags
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth']));
+        DROP POLICY IF EXISTS platform_feature_flags_write_policy ON platform_feature_flags;
+        CREATE POLICY platform_feature_flags_write_policy ON platform_feature_flags
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+        ALTER TABLE database_backup_logs ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS database_backup_logs_select_policy ON database_backup_logs;
+        CREATE POLICY database_backup_logs_select_policy ON database_backup_logs
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+        DROP POLICY IF EXISTS database_backup_logs_write_policy ON database_backup_logs;
+        CREATE POLICY database_backup_logs_write_policy ON database_backup_logs
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));
+
+        ALTER TABLE admin_alert_states ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS admin_alert_states_select_policy ON admin_alert_states;
+        CREATE POLICY admin_alert_states_select_policy ON admin_alert_states
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']));
+        DROP POLICY IF EXISTS admin_alert_states_write_policy ON admin_alert_states;
+        CREATE POLICY admin_alert_states_write_policy ON admin_alert_states
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']));
+
+        ALTER TABLE enterprise_role_profiles ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS enterprise_role_profiles_select_policy ON enterprise_role_profiles;
+        CREATE POLICY enterprise_role_profiles_select_policy ON enterprise_role_profiles
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']));
+        DROP POLICY IF EXISTS enterprise_role_profiles_write_policy ON enterprise_role_profiles;
+        CREATE POLICY enterprise_role_profiles_write_policy ON enterprise_role_profiles
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));
+      `).catch((ddlErr: unknown) => {
+        console.warn('[PostgreSQL Additive Migration]', ddlErr instanceof Error ? ddlErr.message : ddlErr);
+      });
 
       const candidateSchemaPaths = [
         path.resolve(process.cwd(), 'supabase', 'schema.sql'),

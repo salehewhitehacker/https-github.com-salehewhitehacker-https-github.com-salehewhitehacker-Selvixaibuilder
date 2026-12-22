@@ -25,6 +25,7 @@ export const AdminAIOpsCostPanel: React.FC<AdminAIOpsCostPanelProps> = ({
 }) => {
   const [data, setData] = useState<Awaited<ReturnType<typeof fetchAiOpsData>> | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [monthlyBudgetUsd, setMonthlyBudgetUsd] = useState(200);
   const [alertThresholdPct, setAlertThresholdPct] = useState(80);
@@ -33,6 +34,7 @@ export const AdminAIOpsCostPanel: React.FC<AdminAIOpsCostPanelProps> = ({
 
   const load = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await fetchAiOpsData(token);
       setData(res);
@@ -41,7 +43,9 @@ export const AdminAIOpsCostPanel: React.FC<AdminAIOpsCostPanelProps> = ({
       setPerUserDailyLimit(res.budget.perUserDailyLimit);
       setRequestTimeoutMs(res.budget.requestTimeoutMs);
     } catch (err) {
-      onNotify('err', err instanceof Error ? err.message : 'Failed to load AI operations.');
+      const msg = err instanceof Error ? err.message : 'Failed to load AI operations.';
+      setError(msg);
+      onNotify('err', msg);
     } finally {
       setLoading(false);
     }
@@ -75,6 +79,20 @@ export const AdminAIOpsCostPanel: React.FC<AdminAIOpsCostPanelProps> = ({
       <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
         <Loader2 className="w-4 h-4 animate-spin text-[#22D3EE]" />
         <span>Loading AI Operations &amp; Cost Intelligence...</span>
+      </div>
+    );
+  }
+  if (error && !data) {
+    return (
+      <div className="rounded-xl border border-red-500/30 bg-red-50/70 dark:bg-red-950/20 p-5 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-4">
+        <span>{error}</span>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-400/40 font-semibold hover:bg-red-500/25 shrink-0"
+        >
+          Retry
+        </button>
       </div>
     );
   }

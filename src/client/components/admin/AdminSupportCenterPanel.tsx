@@ -19,18 +19,22 @@ export const AdminSupportCenterPanel: React.FC<AdminSupportCenterPanelProps> = (
 }) => {
   const [data, setData] = useState<Awaited<ReturnType<typeof fetchSupportTicketsApi>> | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
 
   const load = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await fetchSupportTicketsApi(token);
       setData(res);
       if (!selectedId && res.tickets[0]) setSelectedId(res.tickets[0].id);
     } catch (err) {
-      onNotify('err', err instanceof Error ? err.message : 'Failed to load support tickets.');
+      const msg = err instanceof Error ? err.message : 'Failed to load support tickets.';
+      setError(msg);
+      onNotify('err', msg);
     } finally {
       setLoading(false);
     }
@@ -73,6 +77,20 @@ export const AdminSupportCenterPanel: React.FC<AdminSupportCenterPanelProps> = (
       <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
         <Loader2 className="w-4 h-4 animate-spin text-[#22D3EE]" />
         <span>Loading Customer Support Center...</span>
+      </div>
+    );
+  }
+  if (error && !data) {
+    return (
+      <div className="rounded-xl border border-red-500/30 bg-red-50/70 dark:bg-red-950/20 p-5 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-4">
+        <span>{error}</span>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-400/40 font-semibold hover:bg-red-500/25 shrink-0"
+        >
+          Retry
+        </button>
       </div>
     );
   }

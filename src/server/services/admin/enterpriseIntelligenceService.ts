@@ -123,52 +123,37 @@ export async function getExecutiveDashboardData(
   const dbHealth = await checkDatabaseHealth();
 
   return withRlsContext(adminUid, adminRole, async (tx) => {
-    const [
-      allUsers,
-      allAuth,
-      allProjects,
-      allDeployments,
-      allPlans,
-      allPayments,
-      allAiLogs,
-      budgetRows,
-      recentAudits,
-      recentSecurity,
-      openTicketsRows,
-      alertStatesRows,
-    ] = await Promise.all([
-      tx.select().from(users),
-      tx.select({
-        uid: userAuthAccounts.uid,
-        authProvidersJson: userAuthAccounts.authProvidersJson,
-        emailVerified: userAuthAccounts.emailVerified,
-        createdAt: userAuthAccounts.createdAt,
-      }).from(userAuthAccounts),
-      tx.select({
-        projectId: userProjects.projectId,
-        name: userProjects.name,
-        ownerUid: userProjects.ownerUid,
-        templateId: userProjects.templateId,
-        publishedAt: userProjects.publishedAt,
-        createdAt: userProjects.createdAt,
-      }).from(userProjects),
-      tx.select({
-        slug: publishedDeployments.slug,
-        title: publishedDeployments.title,
-        status: publishedDeployments.status,
-        framework: publishedDeployments.framework,
-        visitsCount: publishedDeployments.visitsCount,
-        publishedAt: publishedDeployments.publishedAt,
-      }).from(publishedDeployments),
-      tx.select().from(planConfigs),
-      tx.select().from(paymentTransactions),
-      tx.select().from(aiUsageLogs).where(gte(aiUsageLogs.createdAt, start)),
-      tx.select().from(aiBudgetSettings).limit(1),
-      tx.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(12),
-      tx.select().from(securityEvents).orderBy(desc(securityEvents.createdAt)).limit(20),
-      tx.select({ id: supportTickets.id, status: supportTickets.status }).from(supportTickets),
-      tx.select().from(adminAlertStates),
-    ]);
+    const allUsers = await tx.select().from(users);
+    const allAuth = await tx.select({
+      uid: userAuthAccounts.uid,
+      authProvidersJson: userAuthAccounts.authProvidersJson,
+      emailVerified: userAuthAccounts.emailVerified,
+      createdAt: userAuthAccounts.createdAt,
+    }).from(userAuthAccounts);
+    const allProjects = await tx.select({
+      projectId: userProjects.projectId,
+      name: userProjects.name,
+      ownerUid: userProjects.ownerUid,
+      templateId: userProjects.templateId,
+      publishedAt: userProjects.publishedAt,
+      createdAt: userProjects.createdAt,
+    }).from(userProjects);
+    const allDeployments = await tx.select({
+      slug: publishedDeployments.slug,
+      title: publishedDeployments.title,
+      status: publishedDeployments.status,
+      framework: publishedDeployments.framework,
+      visitsCount: publishedDeployments.visitsCount,
+      publishedAt: publishedDeployments.publishedAt,
+    }).from(publishedDeployments);
+    const allPlans = await tx.select().from(planConfigs);
+    const allPayments = await tx.select().from(paymentTransactions);
+    const allAiLogs = await tx.select().from(aiUsageLogs).where(gte(aiUsageLogs.createdAt, start));
+    const budgetRows = await tx.select().from(aiBudgetSettings).limit(1);
+    const recentAudits = await tx.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(12);
+    const recentSecurity = await tx.select().from(securityEvents).orderBy(desc(securityEvents.createdAt)).limit(20);
+    const openTicketsRows = await tx.select({ id: supportTickets.id, status: supportTickets.status }).from(supportTickets);
+    const alertStatesRows = await tx.select().from(adminAlertStates);
 
     const activeToday = allUsers.filter((u) => u.lastActiveAt && new Date(u.lastActiveAt) >= dayAgo).length;
     const weeklyActive = allUsers.filter((u) => u.lastActiveAt && new Date(u.lastActiveAt) >= weekAgo).length;
@@ -180,11 +165,11 @@ export async function getExecutiveDashboardData(
     ).length;
     const emailRegistrations = Math.max(0, allUsers.length - googleRegistrations);
 
-    const priceByPlan = new Map(allPlans.map((p) => [p.name.toLowerCase(), p.monthlyPriceUsd]));
+    const priceByPlan = new Map(allPlans.map((p) => [(p.name || '').toLowerCase(), p.monthlyPriceUsd || 0]));
     const activeSubscriptions = allUsers.filter(
-      (u) => u.status === 'active' && u.planTier.toLowerCase() !== 'free'
+      (u) => u.status === 'active' && (u.planTier || '').toLowerCase() !== 'free'
     ).length;
-    const mrrUsd = allUsers.reduce((sum, u) => sum + (priceByPlan.get(u.planTier.toLowerCase()) ?? 0), 0);
+    const mrrUsd = allUsers.reduce((sum, u) => sum + (priceByPlan.get((u.planTier || '').toLowerCase()) ?? 0), 0);
 
     const completedTxs = allPayments.filter((p) => p.status === 'completed');
     const revenueByCurrency: Record<string, number> = {};
@@ -395,20 +380,18 @@ export async function getUserIntelligenceList(
   const search = (filters.search || '').trim().toLowerCase();
 
   return withRlsContext(adminUid, adminRole, async (tx) => {
-    const [allUsers, allAuth, allRoles, allProjects, allDeployments, allSec, allAi] = await Promise.all([
-      tx.select().from(users).orderBy(desc(users.createdAt)),
-      tx.select({
-        uid: userAuthAccounts.uid,
-        authProvidersJson: userAuthAccounts.authProvidersJson,
-        emailVerified: userAuthAccounts.emailVerified,
-        createdAt: userAuthAccounts.createdAt,
-      }).from(userAuthAccounts),
-      tx.select().from(userRoles),
-      tx.select({ ownerUid: userProjects.ownerUid, filesCount: userProjects.filesCount, publishedAt: userProjects.publishedAt }).from(userProjects),
-      tx.select({ ownerUid: publishedDeployments.ownerUid }).from(publishedDeployments),
-      tx.select().from(securityEvents).orderBy(desc(securityEvents.createdAt)).limit(500),
-      tx.select({ userUid: aiUsageLogs.userUid, count: sql<number>`count(*)::int` }).from(aiUsageLogs).groupBy(aiUsageLogs.userUid),
-    ]);
+    const allUsers = await tx.select().from(users).orderBy(desc(users.createdAt));
+    const allAuth = await tx.select({
+      uid: userAuthAccounts.uid,
+      authProvidersJson: userAuthAccounts.authProvidersJson,
+      emailVerified: userAuthAccounts.emailVerified,
+      createdAt: userAuthAccounts.createdAt,
+    }).from(userAuthAccounts);
+    const allRoles = await tx.select().from(userRoles);
+    const allProjects = await tx.select({ ownerUid: userProjects.ownerUid, filesCount: userProjects.filesCount, publishedAt: userProjects.publishedAt }).from(userProjects);
+    const allDeployments = await tx.select({ ownerUid: publishedDeployments.ownerUid }).from(publishedDeployments);
+    const allSec = await tx.select().from(securityEvents).orderBy(desc(securityEvents.createdAt)).limit(500);
+    const allAi = await tx.select({ userUid: aiUsageLogs.userUid, count: sql<number>`count(*)::int` }).from(aiUsageLogs).groupBy(aiUsageLogs.userUid);
 
     const authByUid = new Map(allAuth.map((a) => [a.uid, a]));
     const roleByUserId = new Map(allRoles.map((r) => [r.userId, r.role]));
@@ -513,42 +496,40 @@ export async function getUserIntelligenceDetail(
     const u = userRows[0];
     if (!u) return null;
 
-    const [authRows, roleRows, projRows, depRows, txRows, secRows, aiRows, sessRows] = await Promise.all([
-      tx.select({
-        uid: userAuthAccounts.uid,
-        authProvidersJson: userAuthAccounts.authProvidersJson,
-        emailVerified: userAuthAccounts.emailVerified,
-        createdAt: userAuthAccounts.createdAt,
-      }).from(userAuthAccounts).where(eq(userAuthAccounts.uid, targetUid)),
-      tx.select().from(userRoles).where(eq(userRoles.userId, u.id)),
-      tx.select({
-        projectId: userProjects.projectId,
-        name: userProjects.name,
-        filesCount: userProjects.filesCount,
-        publishedAt: userProjects.publishedAt,
-        createdAt: userProjects.createdAt,
-        updatedAt: userProjects.updatedAt,
-      }).from(userProjects).where(eq(userProjects.ownerUid, targetUid)).orderBy(desc(userProjects.updatedAt)),
-      tx.select({
-        slug: publishedDeployments.slug,
-        title: publishedDeployments.title,
-        status: publishedDeployments.status,
-        visitsCount: publishedDeployments.visitsCount,
-        publishedAt: publishedDeployments.publishedAt,
-      }).from(publishedDeployments).where(eq(publishedDeployments.ownerUid, targetUid)),
-      tx.select().from(paymentTransactions).where(eq(paymentTransactions.userUid, targetUid)).orderBy(desc(paymentTransactions.createdAt)),
-      tx.select().from(securityEvents).where(eq(securityEvents.userUid, targetUid)).orderBy(desc(securityEvents.createdAt)).limit(30),
-      tx.select().from(aiUsageLogs).where(eq(aiUsageLogs.userUid, targetUid)).orderBy(desc(aiUsageLogs.createdAt)).limit(30),
-      tx.select({
-        id: adminSessions.id,
-        role: adminSessions.role,
-        authMethod: adminSessions.authMethod,
-        ipAddress: adminSessions.ipAddress,
-        expiresAt: adminSessions.expiresAt,
-        revokedAt: adminSessions.revokedAt,
-        createdAt: adminSessions.createdAt,
-      }).from(adminSessions).where(eq(adminSessions.userUid, targetUid)).orderBy(desc(adminSessions.createdAt)).limit(10),
-    ]);
+    const authRows = await tx.select({
+      uid: userAuthAccounts.uid,
+      authProvidersJson: userAuthAccounts.authProvidersJson,
+      emailVerified: userAuthAccounts.emailVerified,
+      createdAt: userAuthAccounts.createdAt,
+    }).from(userAuthAccounts).where(eq(userAuthAccounts.uid, targetUid));
+    const roleRows = await tx.select().from(userRoles).where(eq(userRoles.userId, u.id));
+    const projRows = await tx.select({
+      projectId: userProjects.projectId,
+      name: userProjects.name,
+      filesCount: userProjects.filesCount,
+      publishedAt: userProjects.publishedAt,
+      createdAt: userProjects.createdAt,
+      updatedAt: userProjects.updatedAt,
+    }).from(userProjects).where(eq(userProjects.ownerUid, targetUid)).orderBy(desc(userProjects.updatedAt));
+    const depRows = await tx.select({
+      slug: publishedDeployments.slug,
+      title: publishedDeployments.title,
+      status: publishedDeployments.status,
+      visitsCount: publishedDeployments.visitsCount,
+      publishedAt: publishedDeployments.publishedAt,
+    }).from(publishedDeployments).where(eq(publishedDeployments.ownerUid, targetUid));
+    const txRows = await tx.select().from(paymentTransactions).where(eq(paymentTransactions.userUid, targetUid)).orderBy(desc(paymentTransactions.createdAt));
+    const secRows = await tx.select().from(securityEvents).where(eq(securityEvents.userUid, targetUid)).orderBy(desc(securityEvents.createdAt)).limit(30);
+    const aiRows = await tx.select().from(aiUsageLogs).where(eq(aiUsageLogs.userUid, targetUid)).orderBy(desc(aiUsageLogs.createdAt)).limit(30);
+    const sessRows = await tx.select({
+      id: adminSessions.id,
+      role: adminSessions.role,
+      authMethod: adminSessions.authMethod,
+      ipAddress: adminSessions.ipAddress,
+      expiresAt: adminSessions.expiresAt,
+      revokedAt: adminSessions.revokedAt,
+      createdAt: adminSessions.createdAt,
+    }).from(adminSessions).where(eq(adminSessions.userUid, targetUid)).orderBy(desc(adminSessions.createdAt)).limit(10);
 
     const auth = authRows[0];
     const totalAiCostUsd = aiRows.reduce((s, l) => s + (l.estimatedCostMicroUsd || 0), 0) / 1_000_000;
@@ -656,27 +637,25 @@ export async function revokeUserAdminSessions(
 
 export async function getGlobalUserDistribution(adminUid: string, adminRole: string) {
   return withRlsContext(adminUid, adminRole, async (tx) => {
-    const [countryEvents, recentEvents, allUsers] = await Promise.all([
-      tx
-        .select({
-          countryCode: analyticsEvents.countryCode,
-          countryName: analyticsEvents.countryName,
-          visits: sql<number>`count(*)::int`,
-          uniqueVisitors: sql<number>`count(distinct ${analyticsEvents.visitorHash})::int`,
-        })
-        .from(analyticsEvents)
-        .groupBy(analyticsEvents.countryCode, analyticsEvents.countryName)
-        .orderBy(desc(sql`count(*)`))
-        .limit(50),
-      tx
-        .select({
-          countryCode: analyticsEvents.countryCode,
-          createdAt: analyticsEvents.createdAt,
-        })
-        .from(analyticsEvents)
-        .where(gte(analyticsEvents.createdAt, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000))),
-      tx.select({ region: users.region, createdAt: users.createdAt }).from(users),
-    ]);
+    const countryEvents = await tx
+      .select({
+        countryCode: analyticsEvents.countryCode,
+        countryName: analyticsEvents.countryName,
+        visits: sql<number>`count(*)::int`,
+        uniqueVisitors: sql<number>`count(distinct ${analyticsEvents.visitorHash})::int`,
+      })
+      .from(analyticsEvents)
+      .groupBy(analyticsEvents.countryCode, analyticsEvents.countryName)
+      .orderBy(desc(sql`count(*)`))
+      .limit(50);
+    const recentEvents = await tx
+      .select({
+        countryCode: analyticsEvents.countryCode,
+        createdAt: analyticsEvents.createdAt,
+      })
+      .from(analyticsEvents)
+      .where(gte(analyticsEvents.createdAt, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)));
+    const allUsers = await tx.select({ region: users.region, createdAt: users.createdAt }).from(users);
 
     const regionsMap = new Map<string, number>();
     for (const u of allUsers) {
@@ -715,19 +694,17 @@ export async function getAiOpsAndCostData(adminUid: string, adminRole: string) {
   startOfToday.setUTCHours(0, 0, 0, 0);
 
   return withRlsContext(adminUid, adminRole, async (tx) => {
-    const [logs, budgetRows, sysRows] = await Promise.all([
-      tx.select().from(aiUsageLogs).orderBy(desc(aiUsageLogs.createdAt)).limit(500),
-      tx.select().from(aiBudgetSettings).limit(1),
-      tx.select({
-        activeModel: aiSystemSettings.activeModel,
-        fallbackModel: aiSystemSettings.fallbackModel,
-        architectModel: aiSystemSettings.architectModel,
-        coderModel: aiSystemSettings.coderModel,
-        debuggerModel: aiSystemSettings.debuggerModel,
-        maxTokensPerRequest: aiSystemSettings.maxTokensPerRequest,
-        maintenanceMode: aiSystemSettings.maintenanceMode,
-      }).from(aiSystemSettings).limit(1),
-    ]);
+    const logs = await tx.select().from(aiUsageLogs).orderBy(desc(aiUsageLogs.createdAt)).limit(500);
+    const budgetRows = await tx.select().from(aiBudgetSettings).limit(1);
+    const sysRows = await tx.select({
+      activeModel: aiSystemSettings.activeModel,
+      fallbackModel: aiSystemSettings.fallbackModel,
+      architectModel: aiSystemSettings.architectModel,
+      coderModel: aiSystemSettings.coderModel,
+      debuggerModel: aiSystemSettings.debuggerModel,
+      maxTokensPerRequest: aiSystemSettings.maxTokensPerRequest,
+      maintenanceMode: aiSystemSettings.maintenanceMode,
+    }).from(aiSystemSettings).limit(1);
 
     const budget = budgetRows[0] ?? {
       id: 'default',
@@ -939,22 +916,20 @@ export async function updateAiBudgetSettings(
 
 export async function getSecurityCenterData(adminUid: string, adminRole: string) {
   return withRlsContext(adminUid, adminRole, async (tx) => {
-    const [events, activeSessions, creds, audits, profiles, adminRoleUsers] = await Promise.all([
-      tx.select().from(securityEvents).orderBy(desc(securityEvents.createdAt)).limit(100),
-      tx.select().from(adminSessions).where(isNull(adminSessions.revokedAt)).orderBy(desc(adminSessions.createdAt)).limit(30),
-      tx.select({ username: adminCredentials.username, ownerEmail: adminCredentials.ownerEmail, twoFactorEnabled: adminCredentials.twoFactorEnabled }).from(adminCredentials),
-      tx.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(50),
-      tx.select().from(enterpriseRoleProfiles),
-      tx
-        .select({
-          uid: users.uid,
-          email: users.email,
-          fullName: users.fullName,
-          role: userRoles.role,
-        })
-        .from(users)
-        .innerJoin(userRoles, eq(users.id, userRoles.userId)),
-    ]);
+    const events = await tx.select().from(securityEvents).orderBy(desc(securityEvents.createdAt)).limit(100);
+    const activeSessions = await tx.select().from(adminSessions).where(isNull(adminSessions.revokedAt)).orderBy(desc(adminSessions.createdAt)).limit(30);
+    const creds = await tx.select({ username: adminCredentials.username, ownerEmail: adminCredentials.ownerEmail, twoFactorEnabled: adminCredentials.twoFactorEnabled }).from(adminCredentials);
+    const audits = await tx.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(50);
+    const profiles = await tx.select().from(enterpriseRoleProfiles);
+    const adminRoleUsers = await tx
+      .select({
+        uid: users.uid,
+        email: users.email,
+        fullName: users.fullName,
+        role: userRoles.role,
+      })
+      .from(users)
+      .innerJoin(userRoles, eq(users.id, userRoles.userId));
 
     const profileMap = new Map(profiles.map((p) => [p.userUid, p.enterpriseRole]));
 
@@ -1031,21 +1006,19 @@ export async function getServerAndBackupHealth(adminUid: string, adminRole: stri
   const cpus = os.cpus();
 
   return withRlsContext(adminUid, adminRole, async (tx) => {
-    const [backups, tableCountsRes, deployStats, announcements, flags] = await Promise.all([
-      tx.select().from(databaseBackupLogs).orderBy(desc(databaseBackupLogs.createdAt)).limit(25),
-      tx.execute(sql`
-        SELECT
-          (SELECT count(*)::int FROM users) AS users_count,
-          (SELECT count(*)::int FROM user_projects) AS projects_count,
-          (SELECT count(*)::int FROM published_deployments) AS deployments_count,
-          (SELECT count(*)::int FROM payment_transactions) AS payments_count,
-          (SELECT count(*)::int FROM analytics_events) AS analytics_count,
-          (SELECT count(*)::int FROM ai_usage_logs) AS ai_logs_count
-      `),
-      tx.select({ status: deploymentRuns.status }).from(deploymentRuns).limit(100),
-      tx.select().from(platformAnnouncements).orderBy(desc(platformAnnouncements.createdAt)).limit(20),
-      tx.select().from(platformFeatureFlags).orderBy(platformFeatureFlags.category),
-    ]);
+    const backups = await tx.select().from(databaseBackupLogs).orderBy(desc(databaseBackupLogs.createdAt)).limit(25);
+    const tableCountsRes = await tx.execute(sql`
+      SELECT
+        (SELECT count(*)::int FROM users) AS users_count,
+        (SELECT count(*)::int FROM user_projects) AS projects_count,
+        (SELECT count(*)::int FROM published_deployments) AS deployments_count,
+        (SELECT count(*)::int FROM payment_transactions) AS payments_count,
+        (SELECT count(*)::int FROM analytics_events) AS analytics_count,
+        (SELECT count(*)::int FROM ai_usage_logs) AS ai_logs_count
+    `);
+    const deployStats = await tx.select({ status: deploymentRuns.status }).from(deploymentRuns).limit(100);
+    const announcements = await tx.select().from(platformAnnouncements).orderBy(desc(platformAnnouncements.createdAt)).limit(20);
+    const flags = await tx.select().from(platformFeatureFlags).orderBy(platformFeatureFlags.category);
 
     const row = (tableCountsRes.rows?.[0] ?? {}) as Record<string, number>;
     const failedDeploys = deployStats.filter((d) => d.status === 'failed').length;
@@ -1156,10 +1129,8 @@ export async function createMetadataBackupLog(
 
 export async function getAdminSupportTickets(adminUid: string, adminRole: string) {
   return withRlsContext(adminUid, adminRole, async (tx) => {
-    const [tickets, messages] = await Promise.all([
-      tx.select().from(supportTickets).orderBy(desc(supportTickets.updatedAt)).limit(200),
-      tx.select().from(supportTicketMessages).orderBy(supportTicketMessages.createdAt),
-    ]);
+    const tickets = await tx.select().from(supportTickets).orderBy(desc(supportTickets.updatedAt)).limit(200);
+    const messages = await tx.select().from(supportTicketMessages).orderBy(supportTicketMessages.createdAt);
     const msgMap = new Map<string, typeof messages>();
     for (const m of messages) {
       const list = msgMap.get(m.ticketId) ?? [];
