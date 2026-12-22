@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ArrowUp,
+  Bell,
   Cpu,
   Layers,
   Palette,
@@ -9,6 +10,7 @@ import {
 } from 'lucide-react';
 import { getStackCatalogEntry } from '../../shared/runtime/stackCatalog.ts';
 import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
+import { resolveProjectPreviewImage } from '../../shared/templates/projectPreviewResolver.ts';
 import type {
   AppRoute,
   DatabaseTargetId,
@@ -44,6 +46,8 @@ interface DashboardPageProps {
   templatesAvailable?: boolean;
   dashboardBackground?: DashboardBackgroundId;
   onOpenAppearance?: () => void;
+  onOpenNotifications?: () => void;
+  unreadNotificationsCount?: number;
   onStartFromPrompt: (
     prompt: string,
     mode: 'build' | 'plan',
@@ -77,6 +81,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   templatesAvailable = false,
   dashboardBackground = 'prism',
   onOpenAppearance,
+  onOpenNotifications,
+  unreadNotificationsCount = 0,
   onStartFromPrompt,
   onOpenProject,
   onUseTemplate,
@@ -236,8 +242,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 SELVIX AI BUILDER
               </span>
             </div>
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
               <span className="hidden sm:inline">Describe It. Build It. Launch It.</span>
+              {onOpenNotifications && (
+                <button
+                  type="button"
+                  onClick={onOpenNotifications}
+                  className="hidden lg:inline-flex relative items-center justify-center w-8 h-8 rounded-lg border border-slate-200/90 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-white/30 transition-colors cursor-pointer"
+                  title="Notifications"
+                  aria-label="Open notifications"
+                >
+                  <Bell className="w-4 h-4" />
+                  {unreadNotificationsCount > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white dark:ring-[#030712]">
+                      {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                    </span>
+                  )}
+                </button>
+              )}
               {onOpenAppearance && (
                 <button
                   type="button"
@@ -511,16 +533,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         const lastMsg = proj.messages[proj.messages.length - 1];
                         const previewCopy =
                           proj.lastPrompt || lastUserMsg?.content || lastMsg?.content || proj.description;
+                        const previewImg = resolveProjectPreviewImage(proj, templatesCatalog);
                         return (
                           <button
                             key={proj.id}
                             onClick={() => onOpenProject(proj.id)}
                             className="group text-left rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] hover:border-orange-500/60 overflow-hidden transition-colors flex flex-col"
                           >
-                            {proj.previewImage && (
+                            {previewImg && (
                               <div className="aspect-video w-full bg-slate-200 dark:bg-slate-900 overflow-hidden border-b border-slate-200 dark:border-white/10">
                                 <img
-                                  src={proj.previewImage}
+                                  src={previewImg}
                                   alt={proj.name}
                                   referrerPolicy="no-referrer"
                                   className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"

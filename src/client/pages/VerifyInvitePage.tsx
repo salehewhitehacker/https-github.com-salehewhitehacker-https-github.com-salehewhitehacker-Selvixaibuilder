@@ -82,7 +82,7 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
         onOpenAuth('login');
         return;
       }
-      setError(err instanceof Error ? err.message : 'Imeshindwa kuthibitisha mwaliko.');
+      setError(err instanceof Error ? err.message : 'Failed to verify invitation.');
     } finally {
       setVerifying(false);
     }
@@ -132,7 +132,7 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
           <div className="flex flex-col items-center text-center space-y-3">
             <BrandLogo size={50} />
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-              Thibitisha Mwaliko wa Mradi
+              Accept Project Invitation
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Verify project collaborator access to open the shared workspace in your account.
@@ -142,7 +142,7 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
           {loadingPreview ? (
             <div className="py-8 flex flex-col items-center justify-center gap-3 text-xs text-slate-500">
               <Loader2 className="w-6 h-6 animate-spin text-[#0B57D0]" />
-              <span>Inakagua kiungo cha mwaliko...</span>
+              <span>Checking invitation link...</span>
             </div>
           ) : preview ? (
             <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070C18] p-4 space-y-3">
@@ -155,7 +155,7 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
                     {preview.projectName}
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                    Mmiliki: <strong className="text-slate-700 dark:text-slate-200">{preview.ownerName}</strong>
+                    Owner: <strong className="text-slate-700 dark:text-slate-200">{preview.ownerName}</strong>
                   </div>
                 </div>
               </div>
@@ -184,7 +184,7 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
                     onClick={onSwitchAccount}
                     className="font-semibold underline hover:text-red-900 dark:hover:text-white"
                   >
-                    Badili akaunti (sasa umeingia kama {currentUserEmail})
+                    Switch account (currently signed in as {currentUserEmail})
                   </button>
                 )}
               </div>
@@ -194,7 +194,7 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
           {verifiedSuccess && (
             <div className="rounded-xl border border-emerald-300 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 p-3.5 flex items-center gap-2.5 text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>Uthibitisho umekamilika! Inafungua mradi kwenye akaunti yako...</span>
+              <span>Verification complete! Opening project in your account...</span>
             </div>
           )}
 
@@ -210,19 +210,19 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
                   {verifying ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Inathibitisha mwaliko...</span>
+                      <span>Verifying invitation...</span>
                     </>
                   ) : (
                     <>
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Thibitisha &amp; Fungua Mradi</span>
+                      <span>Confirm &amp; Open Project</span>
                     </>
                   )}
                 </button>
               ) : (
                 <div className="space-y-2.5">
                   <p className="text-xs text-center text-slate-600 dark:text-slate-300">
-                    Ingia au fungua akaunti kwa barua pepe iliyoalikwa (<strong>{preview.inviteeEmailMasked}</strong>) ili mradi uonekane kwenye akaunti yako.
+                    Sign in or create an account with the invited email (<strong>{preview.inviteeEmailMasked}</strong>) to access this project.
                   </p>
                   <button
                     type="button"
@@ -230,7 +230,7 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
                     className="w-full h-11 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                   >
                     <LogIn className="w-4 h-4" />
-                    <span>Ingia ili Kuthibitisha</span>
+                    <span>Sign In to Confirm</span>
                   </button>
                   <button
                     type="button"
@@ -238,7 +238,7 @@ export const VerifyInvitePage: React.FC<VerifyInvitePageProps> = ({
                     className="w-full h-11 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#070C18] hover:bg-slate-50 dark:hover:bg-white/[0.06] text-slate-800 dark:text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
                   >
                     <UserPlus className="w-4 h-4" />
-                    <span>Fungua Akaunti Mpya</span>
+                    <span>Create New Account</span>
                   </button>
                 </div>
               )}

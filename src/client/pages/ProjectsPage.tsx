@@ -12,7 +12,8 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import type { Project } from '../../shared/types/models.ts';
+import type { PlatformTemplateSummary, Project } from '../../shared/types/models.ts';
+import { resolveProjectPreviewImage } from '../../shared/templates/projectPreviewResolver.ts';
 import type { ProjectListFilter } from '../components/Sidebar.tsx';
 import { fetchWatermarkEntitlements } from '../services/platformApi.ts';
 import { exportProjectAsZip } from '../services/zipExporter.ts';
@@ -21,6 +22,7 @@ import { RenameModal } from '../components/RenameModal.tsx';
 
 interface ProjectsPageProps {
   projects: Project[];
+  templatesCatalog?: PlatformTemplateSummary[] | null;
   initialFilter?: ProjectListFilter;
   onOpenProject: (projectId: string) => void;
   onNewProject: () => void;
@@ -32,6 +34,7 @@ interface ProjectsPageProps {
 
 export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   projects,
+  templatesCatalog,
   initialFilter = 'all',
   onOpenProject,
   onNewProject,
@@ -143,6 +146,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {filtered.map((proj) => {
               const lastMsg = proj.messages[proj.messages.length - 1];
+              const previewImg = resolveProjectPreviewImage(proj, templatesCatalog);
               return (
                 <div
                   key={proj.id}
@@ -153,9 +157,9 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                     onClick={() => onOpenProject(proj.id)}
                     className="relative w-full aspect-video bg-gradient-to-br from-slate-100 via-blue-50 to-orange-50 dark:from-[#0B1426] dark:via-[#111F3D] dark:to-[#1B1418] border-b border-slate-200 dark:border-white/10 overflow-hidden text-left"
                   >
-                    {proj.previewImage ? (
+                    {previewImg ? (
                       <img
-                        src={proj.previewImage}
+                        src={previewImg}
                         alt={`${proj.name} preview`}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"

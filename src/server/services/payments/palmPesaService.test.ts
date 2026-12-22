@@ -6,12 +6,14 @@ import {
   computeRevenueSummary,
   evaluatePalmPesaTransition,
   fetchPalmPesaPaymentStatus,
+  formatPalmPesaFailureReason,
   initiatePalmPesaPayment,
   normalizePalmPesaPhone,
   validatePalmPesaTransactionId,
   validatePublicHttpsCallbackUrl,
   verifyPalmPesaCallbackSignature,
 } from './palmPesaService.ts';
+import { renderPaymentReceiptEmailHtml } from '../emailService.ts';
 
 test('normalizePalmPesaPhone normalizes valid Tanzania formats and rejects invalid values', () => {
   assert.equal(normalizePalmPesaPhone('0712345678'), '255712345678');
@@ -339,4 +341,85 @@ test('computeRevenueSummary returns zeros when empty and ignores non-completed r
   assert.equal(summary.allTime.tzs, 17000);
   assert.equal(summary.allTime.usd, 25);
   assert.equal(summary.allTime.count, 4);
+});
+
+test('formatPalmPesaFailureReason maps all documented PalmPesa v2 failure codes', () => {
+  assert.match(formatPalmPesaFailureReason('SELCOM_REJECTED_ORDER') || '', /order/i);
+  assert.match(formatPalmPesaFailureReason('SELCOM_REJECTED_PUSH') || '', /USSD/i);
+  assert.match(formatPalmPesaFailureReason('PROVIDER_UNAVAILABLE') || '', /temporarily unavailable/i);
+  assert.match(formatPalmPesaFailureReason('PROVIDER_ERROR') || '', /error/i);
+  assert.equal(formatPalmPesaFailureReason(null), null);
+});
+
+test('initiatePalmPesaPayment handles 403 ACCOUNT_FROZEN cleanly', async () => {
+  const res = await initiatePalmPesaPayment({
+    apiToken: 'fake_test_token',
+    payload: {
+      transaction_id: 'SLX-FROZEN-001',
+      amount: 2000,
+      currency: 'TZS',
+      phone: '255712345678',
+      name: 'Test Customer',
+      email: 'test@example.com',
+      callback_url: 'https://builder.selvixtech.online/api/payments/palmpesa/callback',
+    },
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ code: 'ACCOUNT_FROZEN', message: 'Account frozen by risk team' }), {
+        status: 403,
+      }),
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.httpStatus, 403);
+  assert.match(res.error || '', /frozen/i);
+});
+
+test('renderPaymentReceiptEmailHtml uses light blue/white Selvix design with logo, full receipt fields, thank-you note, and zero ticks', () => {
+  const html = renderPaymentReceiptEmailHtml({
+    toEmail: 'customer@gmail.com',
+    fullName: 'Asha Juma',
+    planTier: 'Pay-As-You-Go',
+    creditsAdded: 25,
+    amount: 2000,
+    currency: 'TZS',
+    reference: 'SLX-RECEIPT-001',
+    orderId: 'PALMPESAV2A123',
+    providerReference: 'SELCOM987654',
+    providerChannel: 'TIGOPESATZ',
+    phoneNumber: '255712345678',
+    paidAt: '2026-12-22T11:35:10.000Z',
+    paymentMethodLabel: 'Selcom Pay · Mobile Money',
+    studioUrl: 'https://builder.selvixtech.online',
+    supportEmail: 'support@selvixtech.online',
+    branding: {
+      verifiedBadgeEnabled: true,
+      companyName: 'Selvix Technology',
+      companyAddress: 'Dar es Salaam, Tanzania',
+      footerTagline: 'Build faster with AI.',
+      socialLinks: {},
+    },
+  });
+
+  // Bright blue + white palette (not dark)
+  assert.match(html, /#EFF6FF/i);
+  assert.match(html, /#FFFFFF/i);
+  assert.match(html, /#0B57D0/i);
+  assert.doesNotMatch(html, /#0C0C0B/i);
+  assert.doesNotMatch(html, /#161513/i);
+
+  // Selvix AI logo & full receipt metadata
+  assert.match(html, /favicon-96x96\.png/);
+  assert.match(html, /Selvix AI Builder/);
+  assert.match(html, /TZS 2,000/);
+  assert.match(html, /22 December 2026/);
+  assert.match(html, /14:35:10 EAT/);
+  assert.match(html, /SLX-RECEIPT-001/);
+  assert.match(html, /PALMPESAV2A123/);
+  assert.match(html, /SELCOM987654/);
+  assert.match(html, /Mixx by Yas/);
+  assert.match(html, /255712345678/);
+  assert.match(html, /Asante kwa kuchagua huduma zetu/i);
+
+  // Strictly zero checkmarks or tick icons anywhere
+  assert.doesNotMatch(html, /[✓✔✅]/);
+  assert.doesNotMatch(html, /&#10003;|&#x2713;|CheckCircle/i);
 });

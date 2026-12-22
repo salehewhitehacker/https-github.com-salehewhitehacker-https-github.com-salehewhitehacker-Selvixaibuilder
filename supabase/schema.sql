@@ -1012,3 +1012,269 @@ CREATE POLICY notification_media_assets_write_policy ON notification_media_asset
   FOR ALL TO public
   USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
   WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+
+-- =========================================================================
+-- ENTERPRISE SUPER ADMIN CONTROL CENTER — ADDITIVE TABLES
+-- =========================================================================
+
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+  id SERIAL PRIMARY KEY,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  agent_role TEXT NOT NULL DEFAULT 'coder',
+  user_uid TEXT,
+  project_id TEXT,
+  request_type TEXT NOT NULL DEFAULT 'build',
+  status TEXT NOT NULL DEFAULT 'success',
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  total_tokens INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_micro_usd INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_created_at ON ai_usage_logs (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_provider ON ai_usage_logs (provider);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_user_uid ON ai_usage_logs (user_uid);
+ALTER TABLE ai_usage_logs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS ai_usage_logs_select_policy ON ai_usage_logs;
+CREATE POLICY ai_usage_logs_select_policy ON ai_usage_logs
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_analytics','system_ai_runtime']));
+DROP POLICY IF EXISTS ai_usage_logs_insert_policy ON ai_usage_logs;
+CREATE POLICY ai_usage_logs_insert_policy ON ai_usage_logs
+  FOR INSERT TO public
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_ai_runtime','system_analytics']));
+
+CREATE TABLE IF NOT EXISTS ai_budget_settings (
+  id TEXT PRIMARY KEY,
+  monthly_budget_usd INTEGER NOT NULL DEFAULT 200,
+  alert_threshold_pct INTEGER NOT NULL DEFAULT 80,
+  per_user_daily_limit INTEGER NOT NULL DEFAULT 100,
+  request_timeout_ms INTEGER NOT NULL DEFAULT 60000,
+  disabled_models_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  fallback_order_json JSONB NOT NULL DEFAULT '["gemini","openrouter","deepseek","groq"]'::jsonb,
+  provider_pricing_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+ALTER TABLE ai_budget_settings ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS ai_budget_settings_select_policy ON ai_budget_settings;
+CREATE POLICY ai_budget_settings_select_policy ON ai_budget_settings
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_ai_runtime','system_analytics']));
+DROP POLICY IF EXISTS ai_budget_settings_write_policy ON ai_budget_settings;
+CREATE POLICY ai_budget_settings_write_policy ON ai_budget_settings
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+CREATE TABLE IF NOT EXISTS security_events (
+  id SERIAL PRIMARY KEY,
+  user_uid TEXT,
+  email TEXT,
+  event_type TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'low',
+  risk_score INTEGER NOT NULL DEFAULT 0,
+  ip_address TEXT,
+  country_code TEXT,
+  country_name TEXT,
+  region TEXT,
+  city TEXT,
+  device_category TEXT,
+  os TEXT,
+  browser TEXT,
+  user_agent TEXT,
+  status TEXT NOT NULL DEFAULT 'recorded',
+  details_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_security_events_created_at ON security_events (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_security_events_user_uid ON security_events (user_uid);
+ALTER TABLE security_events ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS security_events_select_policy ON security_events;
+CREATE POLICY security_events_select_policy ON security_events
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_analytics']));
+DROP POLICY IF EXISTS security_events_insert_policy ON security_events;
+CREATE POLICY security_events_insert_policy ON security_events
+  FOR INSERT TO public
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap','system_analytics']));
+DROP POLICY IF EXISTS security_events_update_policy ON security_events;
+CREATE POLICY security_events_update_policy ON security_events
+  FOR UPDATE TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+CREATE TABLE IF NOT EXISTS support_tickets (
+  id TEXT PRIMARY KEY,
+  user_uid TEXT NOT NULL,
+  user_email TEXT NOT NULL,
+  user_name TEXT NOT NULL DEFAULT 'User',
+  category TEXT NOT NULL DEFAULT 'support',
+  priority TEXT NOT NULL DEFAULT 'medium',
+  status TEXT NOT NULL DEFAULT 'open',
+  subject TEXT NOT NULL,
+  description TEXT NOT NULL,
+  assigned_to TEXT,
+  rating INTEGER,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_created_at ON support_tickets (created_at DESC);
+ALTER TABLE support_tickets ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS support_tickets_select_policy ON support_tickets;
+CREATE POLICY support_tickets_select_policy ON support_tickets
+  FOR SELECT TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])) OR (user_uid = current_setting('app.current_uid', true)));
+DROP POLICY IF EXISTS support_tickets_insert_policy ON support_tickets;
+CREATE POLICY support_tickets_insert_policy ON support_tickets
+  FOR INSERT TO public
+  WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user'])) OR (user_uid = current_setting('app.current_uid', true)));
+DROP POLICY IF EXISTS support_tickets_update_policy ON support_tickets;
+CREATE POLICY support_tickets_update_policy ON support_tickets
+  FOR UPDATE TO public
+  USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])) OR (user_uid = current_setting('app.current_uid', true)));
+
+CREATE TABLE IF NOT EXISTS support_ticket_messages (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL,
+  sender_uid TEXT NOT NULL,
+  sender_email TEXT NOT NULL,
+  sender_role TEXT NOT NULL DEFAULT 'user',
+  message TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_support_ticket_messages_ticket ON support_ticket_messages (ticket_id);
+ALTER TABLE support_ticket_messages ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS support_ticket_messages_select_policy ON support_ticket_messages;
+CREATE POLICY support_ticket_messages_select_policy ON support_ticket_messages
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user']));
+DROP POLICY IF EXISTS support_ticket_messages_insert_policy ON support_ticket_messages;
+CREATE POLICY support_ticket_messages_insert_policy ON support_ticket_messages
+  FOR INSERT TO public
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user']));
+
+CREATE TABLE IF NOT EXISTS discount_coupons (
+  id SERIAL PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  discount_type TEXT NOT NULL DEFAULT 'percent',
+  discount_value INTEGER NOT NULL DEFAULT 10,
+  max_uses INTEGER NOT NULL DEFAULT 100,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  expires_at TIMESTAMP,
+  created_by TEXT NOT NULL DEFAULT 'admin',
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+ALTER TABLE discount_coupons ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS discount_coupons_select_policy ON discount_coupons;
+CREATE POLICY discount_coupons_select_policy ON discount_coupons
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']));
+DROP POLICY IF EXISTS discount_coupons_write_policy ON discount_coupons;
+CREATE POLICY discount_coupons_write_policy ON discount_coupons
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+CREATE TABLE IF NOT EXISTS platform_announcements (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'info',
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  show_banner BOOLEAN NOT NULL DEFAULT false,
+  created_by TEXT NOT NULL DEFAULT 'admin',
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+ALTER TABLE platform_announcements ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS platform_announcements_select_policy ON platform_announcements;
+CREATE POLICY platform_announcements_select_policy ON platform_announcements
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth']));
+DROP POLICY IF EXISTS platform_announcements_write_policy ON platform_announcements;
+CREATE POLICY platform_announcements_write_policy ON platform_announcements
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+CREATE TABLE IF NOT EXISTS platform_feature_flags (
+  key TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'platform',
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  updated_by TEXT,
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+ALTER TABLE platform_feature_flags ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS platform_feature_flags_select_policy ON platform_feature_flags;
+CREATE POLICY platform_feature_flags_select_policy ON platform_feature_flags
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth']));
+DROP POLICY IF EXISTS platform_feature_flags_write_policy ON platform_feature_flags;
+CREATE POLICY platform_feature_flags_write_policy ON platform_feature_flags
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+CREATE TABLE IF NOT EXISTS database_backup_logs (
+  id TEXT PRIMARY KEY,
+  backup_type TEXT NOT NULL DEFAULT 'metadata_snapshot',
+  status TEXT NOT NULL DEFAULT 'completed',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  retention_days INTEGER NOT NULL DEFAULT 30,
+  notes TEXT NOT NULL DEFAULT '',
+  initiated_by TEXT NOT NULL DEFAULT 'system',
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMP
+);
+ALTER TABLE database_backup_logs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS database_backup_logs_select_policy ON database_backup_logs;
+CREATE POLICY database_backup_logs_select_policy ON database_backup_logs
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+DROP POLICY IF EXISTS database_backup_logs_write_policy ON database_backup_logs;
+CREATE POLICY database_backup_logs_write_policy ON database_backup_logs
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));
+
+CREATE TABLE IF NOT EXISTS admin_alert_states (
+  alert_id TEXT PRIMARY KEY,
+  acknowledged_by TEXT NOT NULL,
+  acknowledged_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  resolved_at TIMESTAMP
+);
+ALTER TABLE admin_alert_states ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS admin_alert_states_select_policy ON admin_alert_states;
+CREATE POLICY admin_alert_states_select_policy ON admin_alert_states
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']));
+DROP POLICY IF EXISTS admin_alert_states_write_policy ON admin_alert_states;
+CREATE POLICY admin_alert_states_write_policy ON admin_alert_states
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']));
+
+CREATE TABLE IF NOT EXISTS enterprise_role_profiles (
+  user_uid TEXT PRIMARY KEY,
+  enterprise_role TEXT NOT NULL DEFAULT 'read_only_analyst',
+  assigned_by TEXT NOT NULL DEFAULT 'system',
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+ALTER TABLE enterprise_role_profiles ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS enterprise_role_profiles_select_policy ON enterprise_role_profiles;
+CREATE POLICY enterprise_role_profiles_select_policy ON enterprise_role_profiles
+  FOR SELECT TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth']));
+DROP POLICY IF EXISTS enterprise_role_profiles_write_policy ON enterprise_role_profiles;
+CREATE POLICY enterprise_role_profiles_write_policy ON enterprise_role_profiles
+  FOR ALL TO public
+  USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
+  WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));

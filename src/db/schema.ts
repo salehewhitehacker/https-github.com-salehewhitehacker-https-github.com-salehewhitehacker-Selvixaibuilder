@@ -768,6 +768,16 @@ export const workspaceIntegrationsCatalog = pgTable(
     brandColor: text('brand_color').notNull().default('#0B57D0'),
     apiKeyLabel: text('api_key_label').notNull().default('API Key'),
     apiKeyPlaceholder: text('api_key_placeholder').notNull().default('Paste your API key...'),
+    docsUrl: text('docs_url').notNull().default(''),
+    termsUrl: text('terms_url').notNull().default(''),
+    pricingUrl: text('pricing_url').notNull().default(''),
+    providerRulesUrl: text('provider_rules_url').notNull().default(''),
+    credentialsUrl: text('credentials_url').notNull().default(''),
+    createdByLabel: text('created_by_label').notNull().default(''),
+    createdByUrl: text('created_by_url').notNull().default(''),
+    limitationsText: text('limitations_text').notNull().default(''),
+    usesCredits: boolean('uses_credits').notNull().default(false),
+    supportsEnvironment: boolean('supports_environment').notNull().default(false),
     isRecommended: boolean('is_recommended').notNull().default(false),
     isFeatured: boolean('is_featured').notNull().default(false),
     isActive: boolean('is_active').notNull().default(true),
@@ -806,6 +816,12 @@ export const userIntegrationConnections = pgTable(
     accountLabel: text('account_label').notNull().default(''),
     secretEncrypted: text('secret_encrypted'),
     maskedSecret: text('masked_secret').notNull().default(''),
+    environment: text('environment').notNull().default('live'), // sandbox | live
+    publicClientId: text('public_client_id'),
+    accessScope: text('access_scope').notNull().default('workspace'), // workspace | private | restricted
+    approvalMode: text('approval_mode').notNull().default('ask'), // ask | always_allow | read_only
+    linkedProjectIdsJson: jsonb('linked_project_ids_json').$type<string[]>().notNull().default([]),
+    creditsUsed30d: integer('credits_used_30d').notNull().default(0),
     connectedAt: timestamp('connected_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
@@ -1037,3 +1053,333 @@ export const notificationMediaAssets = pgTable(
     }),
   ]
 );
+
+// =========================================================================
+// ENTERPRISE SUPER ADMIN CONTROL CENTER — ADDITIVE TABLES
+// =========================================================================
+
+export const aiUsageLogs = pgTable(
+  'ai_usage_logs',
+  {
+    id: serial('id').primaryKey(),
+    provider: text('provider').notNull(), // gemini | openrouter | deepseek | groq
+    model: text('model').notNull(),
+    agentRole: text('agent_role').notNull().default('coder'), // architect | coder | debugger | image | assistant
+    userUid: text('user_uid'),
+    projectId: text('project_id'),
+    requestType: text('request_type').notNull().default('build'), // build | chat | repair | image | assistant
+    status: text('status').notNull().default('success'), // success | failed
+    latencyMs: integer('latency_ms').notNull().default(0),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    totalTokens: integer('total_tokens').notNull().default(0),
+    estimatedCostMicroUsd: integer('estimated_cost_micro_usd').notNull().default(0), // $1 = 1,000,000 micro-USD
+    errorMessage: text('error_message'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('ai_usage_logs_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_analytics','system_ai_runtime'])`,
+    }),
+    pgPolicy('ai_usage_logs_insert_policy', {
+      for: 'insert',
+      to: 'public',
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','system_ai_runtime','system_analytics'])`,
+    }),
+  ]
+);
+
+export const aiBudgetSettings = pgTable(
+  'ai_budget_settings',
+  {
+    id: text('id').primaryKey(), // 'default'
+    monthlyBudgetUsd: integer('monthly_budget_usd').notNull().default(200),
+    alertThresholdPct: integer('alert_threshold_pct').notNull().default(80),
+    perUserDailyLimit: integer('per_user_daily_limit').notNull().default(100),
+    requestTimeoutMs: integer('request_timeout_ms').notNull().default(60000),
+    disabledModelsJson: jsonb('disabled_models_json').$type<string[]>().notNull().default([]),
+    fallbackOrderJson: jsonb('fallback_order_json').$type<string[]>().notNull().default(['gemini', 'openrouter', 'deepseek', 'groq']),
+    providerPricingJson: jsonb('provider_pricing_json')
+      .$type<Record<string, { inputPer1MTokensUsd: number; outputPer1MTokensUsd: number }>>()
+      .notNull()
+      .default({}),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('ai_budget_settings_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_ai_runtime','system_analytics'])`,
+    }),
+    pgPolicy('ai_budget_settings_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const securityEvents = pgTable(
+  'security_events',
+  {
+    id: serial('id').primaryKey(),
+    userUid: text('user_uid'),
+    email: text('email'),
+    eventType: text('event_type').notNull(), // login_success | login_failed | signup | google_signup | new_device | ip_change | session_revoked | admin_action | rate_limit
+    severity: text('severity').notNull().default('low'), // low | medium | high | critical
+    riskScore: integer('risk_score').notNull().default(0),
+    ipAddress: text('ip_address'),
+    countryCode: text('country_code'),
+    countryName: text('country_name'),
+    region: text('region'),
+    city: text('city'),
+    deviceCategory: text('device_category'),
+    os: text('os'),
+    browser: text('browser'),
+    userAgent: text('user_agent'),
+    status: text('status').notNull().default('recorded'), // recorded | flagged | resolved
+    detailsJson: jsonb('details_json').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('security_events_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','system_analytics'])`,
+    }),
+    pgPolicy('security_events_insert_policy', {
+      for: 'insert',
+      to: 'public',
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap','system_analytics'])`,
+    }),
+    pgPolicy('security_events_update_policy', {
+      for: 'update',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const supportTickets = pgTable(
+  'support_tickets',
+  {
+    id: text('id').primaryKey(),
+    userUid: text('user_uid').notNull(),
+    userEmail: text('user_email').notNull(),
+    userName: text('user_name').notNull().default('User'),
+    category: text('category').notNull().default('support'), // support | bug | feature | complaint | billing
+    priority: text('priority').notNull().default('medium'), // low | medium | high | urgent
+    status: text('status').notNull().default('open'), // open | in_progress | resolved | closed
+    subject: text('subject').notNull(),
+    description: text('description').notNull(),
+    assignedTo: text('assigned_to'),
+    rating: integer('rating'), // 1..5 CSAT
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('support_tickets_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])) OR (user_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('support_tickets_insert_policy', {
+      for: 'insert',
+      to: 'public',
+      withCheck: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user'])) OR (user_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('support_tickets_update_policy', {
+      for: 'update',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])) OR (user_uid = current_setting('app.current_uid', true))`,
+    }),
+  ]
+);
+
+export const supportTicketMessages = pgTable(
+  'support_ticket_messages',
+  {
+    id: text('id').primaryKey(),
+    ticketId: text('ticket_id').notNull(),
+    senderUid: text('sender_uid').notNull(),
+    senderEmail: text('sender_email').notNull(),
+    senderRole: text('sender_role').notNull().default('user'), // user | admin | support
+    message: text('message').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('support_ticket_messages_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user'])`,
+    }),
+    pgPolicy('support_ticket_messages_insert_policy', {
+      for: 'insert',
+      to: 'public',
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user'])`,
+    }),
+  ]
+);
+
+export const discountCoupons = pgTable(
+  'discount_coupons',
+  {
+    id: serial('id').primaryKey(),
+    code: text('code').notNull().unique(),
+    description: text('description').notNull().default(''),
+    discountType: text('discount_type').notNull().default('percent'), // percent | fixed_usd | credits
+    discountValue: integer('discount_value').notNull().default(10),
+    maxUses: integer('max_uses').notNull().default(100),
+    usedCount: integer('used_count').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    expiresAt: timestamp('expires_at'),
+    createdBy: text('created_by').notNull().default('admin'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('discount_coupons_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])`,
+    }),
+    pgPolicy('discount_coupons_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const platformAnnouncements = pgTable(
+  'platform_announcements',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    severity: text('severity').notNull().default('info'), // info | warning | critical | success
+    isActive: boolean('is_active').notNull().default(true),
+    showBanner: boolean('show_banner').notNull().default(false),
+    createdBy: text('created_by').notNull().default('admin'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('platform_announcements_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth'])`,
+    }),
+    pgPolicy('platform_announcements_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const platformFeatureFlags = pgTable(
+  'platform_feature_flags',
+  {
+    key: text('key').primaryKey(),
+    label: text('label').notNull(),
+    description: text('description').notNull().default(''),
+    category: text('category').notNull().default('platform'), // platform | ai | billing | security
+    enabled: boolean('enabled').notNull().default(true),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('platform_feature_flags_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth'])`,
+    }),
+    pgPolicy('platform_feature_flags_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const databaseBackupLogs = pgTable(
+  'database_backup_logs',
+  {
+    id: text('id').primaryKey(),
+    backupType: text('backup_type').notNull().default('metadata_snapshot'), // metadata_snapshot | scheduled | manual_export
+    status: text('status').notNull().default('completed'), // running | completed | failed
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    retentionDays: integer('retention_days').notNull().default(30),
+    notes: text('notes').notNull().default(''),
+    initiatedBy: text('initiated_by').notNull().default('system'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    completedAt: timestamp('completed_at'),
+  },
+  () => [
+    pgPolicy('database_backup_logs_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+    pgPolicy('database_backup_logs_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const adminAlertStates = pgTable(
+  'admin_alert_states',
+  {
+    alertId: text('alert_id').primaryKey(),
+    acknowledgedBy: text('acknowledged_by').notNull(),
+    acknowledgedAt: timestamp('acknowledged_at').defaultNow().notNull(),
+    resolvedAt: timestamp('resolved_at'),
+  },
+  () => [
+    pgPolicy('admin_alert_states_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])`,
+    }),
+    pgPolicy('admin_alert_states_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])`,
+    }),
+  ]
+);
+
+export const enterpriseRoleProfiles = pgTable(
+  'enterprise_role_profiles',
+  {
+    userUid: text('user_uid').primaryKey(),
+    enterpriseRole: text('enterprise_role').notNull().default('read_only_analyst'), // super_admin | system_admin | support_admin | finance_admin | read_only_analyst
+    assignedBy: text('assigned_by').notNull().default('system'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('enterprise_role_profiles_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])`,
+    }),
+    pgPolicy('enterprise_role_profiles_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+    }),
+  ]
+);
+

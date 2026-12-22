@@ -29,6 +29,7 @@ import {
   verifyUnsubscribeToken,
 } from '../services/admin/emailPlatformConfigService.ts';
 import { ensureWelcomeNotificationForUser } from '../services/admin/notificationService.ts';
+import { recordSecurityEvent } from '../services/admin/enterpriseTelemetryService.ts';
 import {
   issueGitHubStateToken,
   issueGoogleStateToken,
@@ -2732,6 +2733,12 @@ publicAuthRouter.post('/login', async (req, res) => {
     const rateKey = `pub:${ipAddress}:${email}`;
     const rate = checkLoginRateLimit(rateKey);
     if (!rate.allowed) {
+      void recordSecurityEvent({
+        email,
+        eventType: 'rate_limit',
+        ipAddress,
+        userAgent: req.headers['user-agent'],
+      });
       res.status(429).json({
         error: `Majaribio mengi yameshindikana. Jaribu tena baada ya dakika ${Math.ceil(rate.retryAfterSec / 60)}.`,
       });
@@ -2769,6 +2776,13 @@ publicAuthRouter.post('/login', async (req, res) => {
 
     if (!verifyPassword(password, authRow.passwordHash)) {
       recordLoginFailure(rateKey);
+      void recordSecurityEvent({
+        userUid: authRow.uid,
+        email,
+        eventType: 'login_failed',
+        ipAddress,
+        userAgent: req.headers['user-agent'],
+      });
       res.status(401).json({
         error: 'Barua pepe au nenosiri si sahihi. Hakikisha taarifa zako na ujaribu tena.',
       });
@@ -2803,6 +2817,14 @@ publicAuthRouter.post('/login', async (req, res) => {
       provider: 'email',
     });
     setPublicSessionCookie(req, res, token);
+    void recordSecurityEvent({
+      userUid: synced.uid,
+      email,
+      eventType: 'login_success',
+      ipAddress,
+      userAgent: req.headers['user-agent'],
+      details: { authMethod: 'email_password' },
+    });
 
     res.json({
       ok: true,

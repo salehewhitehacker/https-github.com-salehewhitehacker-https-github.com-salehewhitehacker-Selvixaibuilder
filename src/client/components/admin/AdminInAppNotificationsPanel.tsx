@@ -96,6 +96,10 @@ export const AdminInAppNotificationsPanel: React.FC<AdminInAppNotificationsPanel
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const ringtoneInputRef = useRef<HTMLInputElement | null>(null);
+  const onNotifyRef = useRef(onNotify);
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+  }, [onNotify]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -105,14 +109,14 @@ export const AdminInAppNotificationsPanel: React.FC<AdminInAppNotificationsPanel
       setNotifications(data.notifications);
       setUsersPool(data.users);
     } catch (err) {
-      onNotify(
+      onNotifyRef.current(
         'err',
         err instanceof Error ? err.message : 'Imeshindwa kupakia in-app notifications.'
       );
     } finally {
       setLoading(false);
     }
-  }, [token, onNotify]);
+  }, [token]);
 
   useEffect(() => {
     void loadOverview();

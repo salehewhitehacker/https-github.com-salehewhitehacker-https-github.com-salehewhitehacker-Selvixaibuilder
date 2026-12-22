@@ -2,9 +2,16 @@ import { NextFunction, Request, Response, Router } from 'express';
 import {
   connectUserIntegration,
   deleteUserCustomIntegration,
+  deleteUserIntegrationConnection,
   disconnectUserIntegration,
   getUserWorkspaceIntegrations,
+  updateUserIntegrationConnection,
 } from '../services/admin/workspaceIntegrationsService.ts';
+import type {
+  ConnectorAccessScope,
+  ConnectorApprovalMode,
+  ConnectorEnvironment,
+} from '../../shared/types/models.ts';
 import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 
 interface AuthenticatedUserRequest extends Request {
@@ -65,6 +72,23 @@ integrationsRouter.post('/connect', async (req: AuthenticatedUserRequest, res) =
         typeof body.customEndpointUrl === 'string' ? body.customEndpointUrl : undefined,
       accountLabel: typeof body.accountLabel === 'string' ? body.accountLabel : undefined,
       apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
+      environment:
+        typeof body.environment === 'string'
+          ? (body.environment as ConnectorEnvironment)
+          : undefined,
+      publicClientId:
+        typeof body.publicClientId === 'string' ? body.publicClientId : undefined,
+      accessScope:
+        typeof body.accessScope === 'string'
+          ? (body.accessScope as ConnectorAccessScope)
+          : undefined,
+      approvalMode:
+        typeof body.approvalMode === 'string'
+          ? (body.approvalMode as ConnectorApprovalMode)
+          : undefined,
+      linkedProjectIds: Array.isArray(body.linkedProjectIds)
+        ? body.linkedProjectIds.filter((x): x is string => typeof x === 'string')
+        : undefined,
     });
     res.json({ ok: true, connection });
   } catch (err) {
@@ -78,6 +102,62 @@ integrationsRouter.post('/connect', async (req: AuthenticatedUserRequest, res) =
       msg.includes('exceeds') ||
       msg.includes('not found');
     res.status(isClientErr ? 400 : 500).json({ error: msg });
+  }
+});
+
+integrationsRouter.patch('/connections/:id', async (req: AuthenticatedUserRequest, res) => {
+  try {
+    const user = req.firebaseUser!;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const updated = await updateUserIntegrationConnection({
+      ownerUid: user.uid,
+      integrationId: req.params.id,
+      accountLabel: typeof body.accountLabel === 'string' ? body.accountLabel : undefined,
+      environment:
+        typeof body.environment === 'string'
+          ? (body.environment as ConnectorEnvironment)
+          : undefined,
+      publicClientId:
+        typeof body.publicClientId === 'string' ? body.publicClientId : undefined,
+      accessScope:
+        typeof body.accessScope === 'string'
+          ? (body.accessScope as ConnectorAccessScope)
+          : undefined,
+      approvalMode:
+        typeof body.approvalMode === 'string'
+          ? (body.approvalMode as ConnectorApprovalMode)
+          : undefined,
+      linkedProjectIds: Array.isArray(body.linkedProjectIds)
+        ? body.linkedProjectIds.filter((x): x is string => typeof x === 'string')
+        : undefined,
+      apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Connection not found.' });
+      return;
+    }
+    res.json({ ok: true, connection: updated });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to update connection.';
+    res.status(400).json({ error: msg });
+  }
+});
+
+integrationsRouter.delete('/connections/:id', async (req: AuthenticatedUserRequest, res) => {
+  try {
+    const user = req.firebaseUser!;
+    const removed = await deleteUserIntegrationConnection({
+      ownerUid: user.uid,
+      integrationId: req.params.id,
+    });
+    if (!removed) {
+      res.status(404).json({ error: 'Connection not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to delete connection.';
+    res.status(400).json({ error: msg });
   }
 });
 

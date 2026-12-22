@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
-  CheckCircle2,
   Clock,
   Coins,
   CreditCard,
@@ -22,6 +21,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
 import type {
   AvailablePaymentGatewayDTO,
   PaymentMethodCategory,
@@ -146,12 +146,21 @@ export const PlansPage: React.FC<PlansPageProps> = ({
     status: 'pending' | 'completed' | 'failed';
     provider?: string;
     providerStatus?: string;
+    providerChannel?: string | null;
+    providerReference?: string | null;
     orderId?: string;
     reference: string;
+    amountPaid?: number;
+    currencyPaid?: string;
+    phoneNumber?: string | null;
+    customerEmail?: string | null;
+    paidAt?: string | null;
     message: string;
     checkoutUrl?: string;
     whatsappUrl?: string;
   } | null>(null);
+  const autoPollRef = useRef<number | null>(null);
+  const autoPollAttemptsRef = useRef(0);
 
   const loadPaymentMethods = async (countryOverride?: string) => {
     setLoadingMethods(true);
@@ -379,11 +388,11 @@ export const PlansPage: React.FC<PlansPageProps> = ({
 
     if (category === 'mobile_money' && chosenProvider === 'palmpesa') {
       if (!resolvedName) {
-        setCheckoutError('Please enter your full name to continue with PalmPesa.');
+        setCheckoutError('Please enter your full name to continue with Selcom Pay.');
         return;
       }
       if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
-        setCheckoutError('Please enter a valid email address for PalmPesa payment receipts.');
+        setCheckoutError('Please enter a valid email address so we can send your payment receipt.');
         return;
       }
     }
@@ -417,12 +426,24 @@ export const PlansPage: React.FC<PlansPageProps> = ({
         status: res.status,
         provider: res.provider || chosenProvider,
         providerStatus: res.providerStatus,
+        providerChannel: res.transaction?.providerChannel || mobileNetwork || null,
+        providerReference: res.transaction?.providerReference || null,
         orderId: res.orderId,
         reference: res.reference,
+        amountPaid: amount,
+        currencyPaid: currency,
+        phoneNumber: category === 'mobile_money' ? phoneInput.trim() : null,
+        customerEmail: resolvedEmail || null,
+        paidAt: res.transaction?.fulfilledAt || res.transaction?.updatedAt || new Date().toISOString(),
         message: res.message,
         checkoutUrl: res.checkoutUrl,
         whatsappUrl: res.whatsappUrl,
       });
+
+      if (res.status === 'pending' && (res.provider || chosenProvider) === 'palmpesa' && res.orderId) {
+        autoPollAttemptsRef.current = 0;
+        setStatusCheckNote('Waiting for PIN confirmation on your phone. Checking automatically...');
+      }
 
       if (res.status === 'completed' && profileCreditedForRef !== res.reference) {
         setProfileCreditedForRef(res.reference);
@@ -441,78 +462,138 @@ export const PlansPage: React.FC<PlansPageProps> = ({
     }
   };
 
+  const applyPalmPesaStatusPayload = (
+    res: Awaited<ReturnType<typeof checkPalmPesaPaymentStatus>>,
+    notice: NonNullable<typeof checkoutNotice>
+  ): 'final' | 'pending' => {
+    if (res.status === 'completed' || res.providerStatus === 'COMPLETED') {
+      setCheckoutResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'completed',
+              providerStatus: 'COMPLETED',
+              providerChannel: res.transaction?.providerChannel || prev.providerChannel,
+              providerReference: res.transaction?.providerReference || prev.providerReference,
+              paidAt: res.transaction?.fulfilledAt || res.transaction?.updatedAt || new Date().toISOString(),
+              message:
+                'Your payment has been received and your plan is now active. A full receipt has been sent to your email.',
+            }
+          : prev
+      );
+      setStatusCheckNote(null);
+      if (profileCreditedForRef !== res.reference && (res.fulfilledNow || res.fulfilled)) {
+        setProfileCreditedForRef(res.reference);
+        onUpdateProfile({
+          ...userProfile,
+          planTier: notice.planTier,
+          monthlyCreditsLimit: notice.monthlyCreditsLimit,
+          topUpCredits: (userProfile.topUpCredits ?? 0) + notice.addTopUpCredits,
+          billingCycle,
+        });
+      }
+      return 'final';
+    }
+
+    if (res.isFinal || res.status === 'failed') {
+      const reason =
+        res.failureReason ||
+        `Payment was not completed (${res.providerStatus || 'FAILED'}). You can try again with a new request.`;
+      setCheckoutResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'failed',
+              providerStatus: res.providerStatus,
+              message: reason,
+            }
+          : prev
+      );
+      setStatusCheckNote(null);
+      return 'final';
+    }
+
+    setCheckoutResult((prev) =>
+      prev
+        ? {
+            ...prev,
+            providerStatus: res.providerStatus || prev.providerStatus,
+          }
+        : prev
+    );
+    return 'pending';
+  };
+
+  // Automatically poll Selcom Pay (PalmPesa API v2) after USSD prompt is sent
+  useEffect(() => {
+    const shouldPoll =
+      Boolean(checkoutNotice) &&
+      checkoutResult?.provider === 'palmpesa' &&
+      Boolean(checkoutResult?.orderId) &&
+      checkoutResult?.status === 'pending';
+
+    if (!shouldPoll || !checkoutResult?.orderId || !checkoutNotice) {
+      if (autoPollRef.current !== null) {
+        window.clearTimeout(autoPollRef.current);
+        autoPollRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const orderId = checkoutResult.orderId;
+    const maxAutoAttempts = 40; // ~2.3 minutes at 3.5s interval (well under 120 req/min rate limit)
+
+    const tick = async () => {
+      if (cancelled) return;
+      if (autoPollAttemptsRef.current >= maxAutoAttempts) {
+        setStatusCheckNote(
+          'Still waiting for confirmation. If you already entered your PIN, tap "Refresh Status" below.'
+        );
+        return;
+      }
+      autoPollAttemptsRef.current += 1;
+      try {
+        const res = await checkPalmPesaPaymentStatus(orderId, userProfile.id);
+        if (cancelled) return;
+        const outcome = applyPalmPesaStatusPayload(res, checkoutNotice);
+        if (outcome === 'final') return;
+        setStatusCheckNote(
+          `Waiting for PIN confirmation on your phone (${res.providerStatus || 'PENDING'})...`
+        );
+      } catch {
+        // Keep polling gently on transient errors
+      }
+      if (!cancelled) {
+        autoPollRef.current = window.setTimeout(tick, 3500);
+      }
+    };
+
+    autoPollRef.current = window.setTimeout(tick, 3000);
+    return () => {
+      cancelled = true;
+      if (autoPollRef.current !== null) {
+        window.clearTimeout(autoPollRef.current);
+        autoPollRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkoutNotice, checkoutResult?.orderId, checkoutResult?.provider, checkoutResult?.status, userProfile.id]);
+
   const handleCheckPalmPesaStatus = async () => {
     if (!checkoutResult?.orderId || checkingPalmPesaStatus || !checkoutNotice) return;
     setCheckingPalmPesaStatus(true);
     setCheckoutError(null);
-    setStatusCheckNote('Checking payment status with PalmPesa...');
+    setStatusCheckNote('Checking payment status with Selcom Pay...');
 
     try {
-      const maxAttempts = 3;
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const res = await checkPalmPesaPaymentStatus(checkoutResult.orderId, userProfile.id);
-
-        if (res.status === 'completed' || res.providerStatus === 'COMPLETED') {
-          setCheckoutResult((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  status: 'completed',
-                  providerStatus: 'COMPLETED',
-                  message:
-                    'Payment verified by PalmPesa! Your plan and AI credits have been activated.',
-                }
-              : prev
-          );
-          setStatusCheckNote(null);
-          if (profileCreditedForRef !== res.reference && (res.fulfilledNow || res.fulfilled)) {
-            setProfileCreditedForRef(res.reference);
-            onUpdateProfile({
-              ...userProfile,
-              planTier: checkoutNotice.planTier,
-              monthlyCreditsLimit: checkoutNotice.monthlyCreditsLimit,
-              topUpCredits: (userProfile.topUpCredits ?? 0) + checkoutNotice.addTopUpCredits,
-              billingCycle,
-            });
-          }
-          return;
-        }
-
-        if (res.isFinal || res.status === 'failed') {
-          const reason =
-            res.failureReason ||
-            `PalmPesa reported status: ${res.providerStatus || 'FAILED'}. Please start a new payment if you want to retry.`;
-          setCheckoutResult((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  status: 'failed',
-                  providerStatus: res.providerStatus,
-                  message: reason,
-                }
-              : prev
-          );
-          setStatusCheckNote(null);
-          return;
-        }
-
-        setCheckoutResult((prev) =>
-          prev
-            ? {
-                ...prev,
-                providerStatus: res.providerStatus || prev.providerStatus,
-              }
-            : prev
-        );
+      const res = await checkPalmPesaPaymentStatus(checkoutResult.orderId, userProfile.id);
+      const outcome = applyPalmPesaStatusPayload(res, checkoutNotice);
+      if (outcome === 'pending') {
+        autoPollAttemptsRef.current = 0;
         setStatusCheckNote(
-          attempt < maxAttempts
-            ? `Status is ${res.providerStatus || 'PENDING'}. Checking again (${attempt}/${maxAttempts})...`
-            : `Still ${res.providerStatus || 'PENDING'}. Complete the USSD PIN prompt on your phone, then check again shortly.`
+          `Still ${res.providerStatus || 'PENDING'}. Complete the USSD PIN prompt on your phone — we will update automatically.`
         );
-
-        if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 2500));
-        }
       }
     } catch (err) {
       setStatusCheckNote(null);
@@ -1350,132 +1431,233 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                 )}
 
                 {checkoutResult ? (
-                  <div
-                    className={`rounded-xl border p-5 space-y-3 ${
-                      checkoutResult.status === 'completed'
-                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30'
-                        : checkoutResult.status === 'failed'
-                        ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30'
-                        : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30'
-                    }`}
-                  >
+                  checkoutResult.status === 'completed' ? (
+                    <div className="rounded-2xl border border-blue-200 bg-white overflow-hidden shadow-sm">
+                      <div className="bg-gradient-to-r from-[#0B57D0] to-[#1D4ED8] px-6 py-5 text-white flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-xl bg-white p-1.5 flex items-center justify-center shrink-0 shadow-xs">
+                            <BrandMarkSvg id="payment-receipt-logo" className="w-7 h-7" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-base font-bold tracking-tight truncate">
+                              Selvix AI Builder
+                            </div>
+                            <div className="text-xs text-blue-100">
+                              Payment Receipt
+                            </div>
+                          </div>
+                        </div>
+                        <span className="px-3 py-1 rounded-full bg-white/20 border border-white/30 text-[11px] font-bold uppercase tracking-wider shrink-0">
+                          Paid
+                        </span>
+                      </div>
+
+                      <div className="p-6 space-y-5 text-slate-900">
+                        <div className="text-center space-y-1.5">
+                          <div className="text-[11px] font-bold uppercase tracking-widest text-[#0B57D0]">
+                            Payment Received
+                          </div>
+                          <div className="text-3xl font-extrabold tracking-tight text-slate-900 tabular-nums">
+                            {checkoutResult.currencyPaid || activeCountryOption.currency}{' '}
+                            {(checkoutResult.amountPaid ?? computeCheckoutAmount(checkoutNotice.amountUsd, checkoutNotice.fixedTzs)).toLocaleString()}
+                          </div>
+                          <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+                            {checkoutResult.message}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-blue-100 overflow-hidden text-xs">
+                          <div className="flex items-center justify-between px-4 py-2.5 bg-blue-50/70 border-b border-blue-100">
+                            <span className="text-slate-600">Date &amp; Time</span>
+                            <span className="font-semibold text-slate-900 tabular-nums">
+                              {new Date(checkoutResult.paidAt || Date.now()).toLocaleString('en-GB', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: false,
+                              })}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between px-4 py-2.5 bg-white border-b border-blue-100">
+                            <span className="text-slate-600">Plan Activated</span>
+                            <span className="font-semibold text-slate-900">{checkoutNotice.planTier}</span>
+                          </div>
+                          <div className="flex items-center justify-between px-4 py-2.5 bg-blue-50/40 border-b border-blue-100">
+                            <span className="text-slate-600">Credits Added</span>
+                            <span className="font-semibold text-[#0B57D0]">
+                              +{(checkoutNotice.addTopUpCredits > 0 ? checkoutNotice.addTopUpCredits : checkoutNotice.monthlyCreditsLimit).toLocaleString()} AI credits
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between px-4 py-2.5 bg-white border-b border-blue-100">
+                            <span className="text-slate-600">Payment Method</span>
+                            <span className="font-semibold text-slate-900">
+                              Selcom Pay · Mobile Money
+                              {checkoutResult.providerChannel ? ` (${checkoutResult.providerChannel})` : ''}
+                            </span>
+                          </div>
+                          {checkoutResult.phoneNumber && (
+                            <div className="flex items-center justify-between px-4 py-2.5 bg-blue-50/40 border-b border-blue-100">
+                              <span className="text-slate-600">Phone Number</span>
+                              <span className="font-mono font-semibold text-slate-900">{checkoutResult.phoneNumber}</span>
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between px-4 py-2.5 bg-white border-b border-blue-100 gap-3">
+                            <span className="text-slate-600 shrink-0">Transaction ID</span>
+                            <span className="font-mono font-semibold text-slate-900 truncate">{checkoutResult.reference}</span>
+                          </div>
+                          {checkoutResult.orderId && (
+                            <div className="flex items-center justify-between px-4 py-2.5 bg-blue-50/40 border-b border-blue-100 gap-3">
+                              <span className="text-slate-600 shrink-0">Order ID</span>
+                              <span className="font-mono font-semibold text-slate-900 truncate">{checkoutResult.orderId}</span>
+                            </div>
+                          )}
+                          {checkoutResult.providerReference && (
+                            <div className="flex items-center justify-between px-4 py-2.5 bg-white gap-3">
+                              <span className="text-slate-600 shrink-0">Selcom Reference</span>
+                              <span className="font-mono font-semibold text-slate-900 truncate">{checkoutResult.providerReference}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-4 text-center space-y-1">
+                          <div className="text-xs font-bold text-[#1E3A8A]">
+                            Thank you for choosing Selvix AI Builder
+                          </div>
+                          <div className="text-[11px] text-blue-900/80 leading-relaxed">
+                            Asante kwa kuchagua huduma zetu.
+                            {checkoutResult.customerEmail
+                              ? ` A copy of this receipt has been emailed to ${checkoutResult.customerEmail}.`
+                              : ''}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
                     <div
-                      className={`flex items-center justify-between gap-2 text-sm font-bold ${
-                        checkoutResult.status === 'completed'
-                          ? 'text-emerald-800 dark:text-emerald-300'
-                          : checkoutResult.status === 'failed'
-                          ? 'text-red-800 dark:text-red-300'
-                          : 'text-amber-800 dark:text-amber-300'
+                      className={`rounded-2xl border p-6 space-y-4 ${
+                        checkoutResult.status === 'failed'
+                          ? 'border-red-200 bg-red-50/80 text-red-900'
+                          : 'border-blue-200 bg-white text-slate-900 shadow-xs'
                       }`}
                     >
-                      <div className="flex items-center gap-2">
-                        {checkoutResult.status === 'completed' ? (
-                          <CheckCircle2 className="w-5 h-5" />
-                        ) : checkoutResult.status === 'failed' ? (
-                          <AlertCircle className="w-5 h-5" />
-                        ) : (
-                          <Clock className="w-5 h-5" />
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          {checkoutResult.status === 'failed' ? (
+                            <div className="w-9 h-9 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                              <AlertCircle className="w-5 h-5" />
+                            </div>
+                          ) : (
+                            <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 text-[#0B57D0] flex items-center justify-center shrink-0">
+                              <Loader2 className="w-5 h-5 animate-spin" />
+                            </div>
+                          )}
+                          <div>
+                            <div className="text-sm font-bold">
+                              {checkoutResult.status === 'failed'
+                                ? 'Payment Not Completed'
+                                : 'Confirm Payment on Your Phone'}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {checkoutResult.status === 'failed'
+                                ? 'You can start a new payment attempt below.'
+                                : 'Selcom Pay · Mobile Money USSD prompt sent'}
+                            </div>
+                          </div>
+                        </div>
+                        {checkoutResult.providerStatus && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#0B57D0] text-[10px] font-mono font-bold uppercase shrink-0">
+                            {checkoutResult.providerStatus}
+                          </span>
                         )}
-                        <span>
-                          {checkoutResult.status === 'completed'
-                            ? 'Payment Verified & Activated'
-                            : checkoutResult.status === 'failed'
-                            ? 'Payment Not Completed'
-                            : 'Payment Pending Confirmation'}
-                        </span>
                       </div>
-                      {checkoutResult.providerStatus && (
-                        <span className="px-2 py-0.5 rounded-md border border-current/25 text-[10px] font-mono uppercase">
-                          {checkoutResult.providerStatus}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                      {checkoutResult.message}
-                    </p>
-                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-mono text-slate-600 dark:text-slate-400">
-                      <span>
-                        Transaction ID: <strong>{checkoutResult.reference}</strong>
-                      </span>
-                      {checkoutResult.orderId && (
-                        <span>
-                          PalmPesa Order ID: <strong>{checkoutResult.orderId}</strong>
-                        </span>
-                      )}
-                    </div>
-                    {statusCheckNote && (
-                      <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
-                        {checkingPalmPesaStatus && (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0B57D0]" />
-                        )}
-                        <span>{statusCheckNote}</span>
-                      </div>
-                    )}
 
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      {checkoutResult.provider === 'palmpesa' &&
-                        checkoutResult.orderId &&
-                        checkoutResult.status === 'pending' && (
+                      <p className="text-xs text-slate-700 leading-relaxed">
+                        {checkoutResult.message}
+                      </p>
+
+                      <div className="rounded-xl bg-blue-50/60 border border-blue-100 px-4 py-3 flex flex-wrap gap-x-6 gap-y-1.5 text-[11px] font-mono text-slate-700">
+                        <span>
+                          Transaction ID: <strong className="text-slate-900">{checkoutResult.reference}</strong>
+                        </span>
+                        {checkoutResult.orderId && (
+                          <span>
+                            Order ID: <strong className="text-slate-900">{checkoutResult.orderId}</strong>
+                          </span>
+                        )}
+                      </div>
+
+                      {statusCheckNote && (
+                        <div className="flex items-center gap-2 text-xs text-[#0B57D0] font-medium">
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          <span>{statusCheckNote}</span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        {checkoutResult.provider === 'palmpesa' &&
+                          checkoutResult.orderId &&
+                          checkoutResult.status === 'pending' && (
+                            <button
+                              type="button"
+                              disabled={checkingPalmPesaStatus}
+                              onClick={handleCheckPalmPesaStatus}
+                              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold"
+                            >
+                              {checkingPalmPesaStatus ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-4 h-4" />
+                              )}
+                              <span>
+                                {checkingPalmPesaStatus ? 'Checking...' : 'Refresh Status'}
+                              </span>
+                            </button>
+                          )}
+
+                        {checkoutResult.status === 'failed' && (
                           <button
                             type="button"
-                            disabled={checkingPalmPesaStatus}
-                            onClick={handleCheckPalmPesaStatus}
-                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold"
+                            onClick={() => {
+                              setCheckoutResult(null);
+                              setCheckoutError(null);
+                              setStatusCheckNote(null);
+                            }}
+                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-700 text-white text-xs font-semibold"
                           >
-                            {checkingPalmPesaStatus ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <RefreshCw className="w-4 h-4" />
-                            )}
-                            <span>
-                              {checkingPalmPesaStatus
-                                ? 'Checking Status...'
-                                : 'Check Payment Status'}
-                            </span>
+                            <span>Try New Payment</span>
                           </button>
                         )}
 
-                      {checkoutResult.status === 'failed' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCheckoutResult(null);
-                            setCheckoutError(null);
-                            setStatusCheckNote(null);
-                          }}
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold"
-                        >
-                          <span>Try New Payment</span>
-                        </button>
-                      )}
+                        {checkoutResult.checkoutUrl && (
+                          <a
+                            href={checkoutResult.checkoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-700 text-white text-xs font-semibold"
+                          >
+                            <CreditCard className="w-4 h-4" />
+                            <span>Open Secure Payment Checkout</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
 
-                      {checkoutResult.checkoutUrl && (
-                        <a
-                          href={checkoutResult.checkoutUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold"
-                        >
-                          <CreditCard className="w-4 h-4" />
-                          <span>Open Secure Payment Checkout</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
-
-                      {checkoutResult.whatsappUrl && (
-                        <a
-                          href={checkoutResult.whatsappUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
-                        >
-                          <MessageCircle className="w-4 h-4" />
-                          <span>Continue via WhatsApp</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
+                        {checkoutResult.whatsappUrl && (
+                          <a
+                            href={checkoutResult.whatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                            <span>Continue via WhatsApp</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )
                 ) : checkoutNotice.amountUsd > 0 ? (
                   loadingMethods ? (
                     <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">

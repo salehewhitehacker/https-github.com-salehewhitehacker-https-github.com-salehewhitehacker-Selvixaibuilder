@@ -48,6 +48,14 @@ import {
   Trash2,
   Upload,
   Users,
+  Bot,
+  LifeBuoy,
+  Lock,
+  Map as MapIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Ticket,
+  UserCog,
 } from 'lucide-react';
 import {
   Area,
@@ -123,6 +131,16 @@ import { BrandLogo } from '../components/BrandLogo.tsx';
 import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
 import { AdminStackLogosPanel } from '../components/admin/AdminStackLogosPanel.tsx';
 import { AdminInAppNotificationsPanel } from '../components/admin/AdminInAppNotificationsPanel.tsx';
+import { AdminExecutiveDashboard } from '../components/admin/AdminExecutiveDashboard.tsx';
+import { AdminUserIntelligencePanel } from '../components/admin/AdminUserIntelligencePanel.tsx';
+import { AdminGlobalMapPanel } from '../components/admin/AdminGlobalMapPanel.tsx';
+import { AdminAIOpsCostPanel } from '../components/admin/AdminAIOpsCostPanel.tsx';
+import { AdminSecurityCenterPanel } from '../components/admin/AdminSecurityCenterPanel.tsx';
+import { AdminSystemHealthBackupPanel } from '../components/admin/AdminSystemHealthBackupPanel.tsx';
+import { AdminSupportCenterPanel } from '../components/admin/AdminSupportCenterPanel.tsx';
+import { AdminAIAdminAssistantPanel } from '../components/admin/AdminAIAdminAssistantPanel.tsx';
+import { AdminCouponsPanel } from '../components/admin/AdminCouponsPanel.tsx';
+import { AdminWildcardSslGuidePanel } from '../components/admin/AdminWildcardSslGuidePanel.tsx';
 import { SelvixWatermarkBadge } from '../components/SelvixWatermarkBadge.tsx';
 import { setClientWatermarkTargetUrl } from '../services/domainRuntime.ts';
 import { parseLegalMarkdown, renderInlineLegalText } from './LegalPage.tsx';
@@ -202,14 +220,20 @@ import {
 } from '../services/adminApi.ts';
 
 type AdminTab =
+  | 'executive'
   | 'overview'
   | 'analytics'
+  | 'global-map'
   | 'treasury'
+  | 'coupons'
   | 'users'
+  | 'user-intel'
   | 'deployments'
   | 'domains'
+  | 'ssl-guide'
   | 'in-app-notifications'
   | 'notifications'
+  | 'support-center'
   | 'watermark'
   | 'referrals'
   | 'templates'
@@ -221,9 +245,13 @@ type AdminTab =
   | 'plans'
   | 'api-vault'
   | 'ai'
+  | 'ai-ops'
+  | 'ai-assistant'
   | 'integrations'
   | 'user-integrations'
   | 'legal'
+  | 'system-health'
+  | 'security-ops'
   | 'security';
 
 interface AdminDashboardPageProps {
@@ -415,7 +443,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 }) => {
   const defaultDomains = useMemo(() => getEnvDomainDefaults(), []);
   const [adminUser, setAdminUser] = useState<AdminSessionInfo>(initialUser);
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>('executive');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [navSearch, setNavSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -734,6 +764,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     brandColor: string;
     apiKeyLabel: string;
     apiKeyPlaceholder: string;
+    docsUrl: string;
+    termsUrl: string;
+    pricingUrl: string;
+    providerRulesUrl: string;
+    credentialsUrl: string;
+    createdByLabel: string;
+    createdByUrl: string;
+    limitationsText: string;
+    usesCredits: boolean;
+    supportsEnvironment: boolean;
     isRecommended: boolean;
     isFeatured: boolean;
     isActive: boolean;
@@ -749,6 +789,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     brandColor: '#0B57D0',
     apiKeyLabel: 'API Key',
     apiKeyPlaceholder: 'Paste your API key...',
+    docsUrl: '',
+    termsUrl: '',
+    pricingUrl: '',
+    providerRulesUrl: '',
+    credentialsUrl: '',
+    createdByLabel: '',
+    createdByUrl: '',
+    limitationsText: '',
+    usesCredits: false,
+    supportsEnvironment: false,
     isRecommended: true,
     isFeatured: false,
     isActive: true,
@@ -2015,6 +2065,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       brandColor: '#0B57D0',
       apiKeyLabel: 'API Key',
       apiKeyPlaceholder: 'Paste your API key...',
+      docsUrl: '',
+      termsUrl: '',
+      pricingUrl: '',
+      providerRulesUrl: '',
+      credentialsUrl: '',
+      createdByLabel: '',
+      createdByUrl: '',
+      limitationsText: '',
+      usesCredits: false,
+      supportsEnvironment: false,
       isRecommended: true,
       isFeatured: false,
       isActive: true,
@@ -2035,6 +2095,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       brandColor: item.brandColor || '#0B57D0',
       apiKeyLabel: item.apiKeyLabel || 'API Key',
       apiKeyPlaceholder: item.apiKeyPlaceholder || 'Paste your API key...',
+      docsUrl: item.docsUrl || '',
+      termsUrl: item.termsUrl || '',
+      pricingUrl: item.pricingUrl || '',
+      providerRulesUrl: item.providerRulesUrl || '',
+      credentialsUrl: item.credentialsUrl || '',
+      createdByLabel: item.createdByLabel || '',
+      createdByUrl: item.createdByUrl || '',
+      limitationsText: item.limitationsText || '',
+      usesCredits: Boolean(item.usesCredits),
+      supportsEnvironment: Boolean(item.supportsEnvironment),
       isRecommended: item.isRecommended,
       isFeatured: item.isFeatured,
       isActive: item.isActive,
@@ -2074,6 +2144,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         brandColor: wsIntForm.brandColor.trim() || '#0B57D0',
         apiKeyLabel: wsIntForm.apiKeyLabel.trim() || 'API Key',
         apiKeyPlaceholder: wsIntForm.apiKeyPlaceholder.trim() || 'Paste your API key...',
+        docsUrl: wsIntForm.docsUrl.trim(),
+        termsUrl: wsIntForm.termsUrl.trim(),
+        pricingUrl: wsIntForm.pricingUrl.trim(),
+        providerRulesUrl: wsIntForm.providerRulesUrl.trim(),
+        credentialsUrl: wsIntForm.credentialsUrl.trim(),
+        createdByLabel: wsIntForm.createdByLabel.trim(),
+        createdByUrl: wsIntForm.createdByUrl.trim(),
+        limitationsText: wsIntForm.limitationsText.trim(),
+        usesCredits: wsIntForm.usesCredits,
+        supportsEnvironment: wsIntForm.supportsEnvironment,
         isRecommended: wsIntForm.isRecommended,
         isFeatured: wsIntForm.isFeatured,
         isActive: wsIntForm.isActive,
@@ -2619,7 +2699,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   };
 
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'overview', label: 'Overview', icon: Activity },
+    { id: 'executive', label: 'Executive Center', icon: Activity },
+    { id: 'overview', label: 'Platform Overview', icon: BarChart3 },
+    { id: 'user-intel', label: 'User Intelligence', icon: UserCog },
+    { id: 'global-map', label: 'Global User Map', icon: MapIcon },
+    { id: 'ai-ops', label: 'AI Ops & Costs', icon: Cpu },
+    { id: 'ai-assistant', label: 'AI Admin Assistant', icon: Bot },
+    { id: 'support-center', label: 'Support Center', icon: LifeBuoy },
+    { id: 'security-ops', label: 'Security & RBAC', icon: ShieldAlert },
+    { id: 'system-health', label: 'Server & Backups', icon: Server },
+    { id: 'ssl-guide', label: 'Wildcard SSL (DNS-01)', icon: Lock },
+    { id: 'coupons', label: 'Coupons & Codes', icon: Ticket },
     { id: 'analytics', label: 'Platform Analytics', icon: BarChart3 },
     { id: 'treasury', label: 'Selvix Treasury', icon: Coins },
     { id: 'users', label: 'Users & Credits', icon: Users },
@@ -2644,22 +2734,40 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'security', label: 'Security & Audit Logs', icon: ShieldCheck },
   ];
 
+  const filteredNavItems = navSearch.trim()
+    ? navItems.filter((item) => item.label.toLowerCase().includes(navSearch.trim().toLowerCase()))
+    : navItems;
+  const activeNavLabel = navItems.find((i) => i.id === activeTab)?.label ?? 'Dashboard';
+
   const isSuperAdmin = adminUser.role === 'super_admin';
   const canEditCatalog = adminUser.role === 'super_admin' || adminUser.role === 'admin';
 
   return (
-    <div className="min-h-screen w-full flex flex-col bg-slate-50 dark:bg-[#05070D] text-slate-900 dark:text-slate-100">
-      {/* Top Bar Contract */}
-      <header className="h-14 px-4 sm:px-6 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] flex items-center justify-between gap-4 shrink-0">
+    <div className="min-h-screen w-full flex flex-col bg-slate-50 dark:bg-[#070E21] text-slate-900 dark:text-slate-100">
+      {/* Top Bar Contract — Enterprise Deep Navy */}
+      <header className="h-14 px-4 sm:px-6 border-b border-slate-200 dark:border-[#1D4ED8]/25 bg-white dark:bg-[#0B132B] flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            className="hidden lg:inline-flex p-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+            title="Toggle sidebar"
+            aria-label="Toggle sidebar"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
           <BrandLogo size={26} className="shrink-0" />
           <div className="flex items-center gap-2 min-w-0 text-xs sm:text-sm">
-            <span className="font-display font-bold tracking-tight whitespace-nowrap">
-              SELVIX ADMIN
+            <span className="font-display font-bold tracking-tight whitespace-nowrap text-slate-900 dark:text-white">
+              SELVIX <span className="text-[#F59E0B]">SUPER ADMIN</span>
             </span>
             <span className="text-slate-300 dark:text-slate-600">/</span>
-            <span className="text-slate-600 dark:text-slate-300 truncate">
-              {ROLE_LABELS[adminUser.role]} · {adminUser.email}
+            <span className="text-[#1D4ED8] dark:text-[#22D3EE] font-semibold truncate">
+              {activeNavLabel}
+            </span>
+            <span className="hidden md:inline text-slate-300 dark:text-slate-600">·</span>
+            <span className="hidden md:inline text-slate-500 dark:text-slate-400 truncate text-xs">
+              {ROLE_LABELS[adminUser.role]}
             </span>
           </div>
         </div>
@@ -2687,7 +2795,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           <button
             type="button"
             onClick={handleSignOut}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-orange-600 dark:hover:bg-orange-500 dark:hover:text-white text-xs font-semibold transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold transition-colors whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>
@@ -2697,23 +2805,36 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
         {/* Admin Sidebar Navigation */}
-        <aside className="lg:w-60 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] p-3 flex lg:flex-col gap-1 overflow-x-auto shrink-0">
-          {navItems.map((item) => {
+        <aside className={`${sidebarCollapsed ? 'lg:w-16' : 'lg:w-64'} border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-[#1D4ED8]/25 bg-white dark:bg-[#0B132B] p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-y-auto shrink-0 transition-all`}>
+          {!sidebarCollapsed && (
+            <div className="hidden lg:block relative mb-2">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={navSearch}
+                onChange={(e) => setNavSearch(e.target.value)}
+                placeholder="Search admin modules..."
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070E21] text-[11px] text-slate-800 dark:text-slate-100"
+              />
+            </div>
+          )}
+          {filteredNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
+                title={item.label}
                 onClick={() => setActiveTab(item.id)}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex items-center ${sidebarCollapsed ? 'lg:justify-center' : 'gap-2.5'} px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-[#0B57D0] text-white'
+                    ? 'bg-[#1D4ED8] text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#F59E0B]' : ''}`} />
+                <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
               </button>
             );
           })}
@@ -2745,6 +2866,67 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </div>
           ) : (
             <>
+              {/* 0. ENTERPRISE SUPER ADMIN MODULES */}
+              {activeTab === 'executive' && (
+                <AdminExecutiveDashboard
+                  token={token}
+                  onNavigateTab={(t) => setActiveTab(t as AdminTab)}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'user-intel' && (
+                <AdminUserIntelligencePanel
+                  token={token}
+                  canEdit={canEditCatalog}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'global-map' && (
+                <AdminGlobalMapPanel token={token} onNotify={notify} />
+              )}
+              {activeTab === 'ai-ops' && (
+                <AdminAIOpsCostPanel
+                  token={token}
+                  canEdit={canEditCatalog}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'ai-assistant' && (
+                <AdminAIAdminAssistantPanel token={token} />
+              )}
+              {activeTab === 'support-center' && (
+                <AdminSupportCenterPanel
+                  token={token}
+                  canEdit={true}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'security-ops' && (
+                <AdminSecurityCenterPanel
+                  token={token}
+                  isSuperAdmin={isSuperAdmin}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'system-health' && (
+                <AdminSystemHealthBackupPanel
+                  token={token}
+                  isSuperAdmin={isSuperAdmin}
+                  canEdit={canEditCatalog}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'coupons' && (
+                <AdminCouponsPanel
+                  token={token}
+                  canEdit={canEditCatalog}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === 'ssl-guide' && (
+                <AdminWildcardSslGuidePanel token={token} onNotify={notify} />
+              )}
+
               {/* 1. OVERVIEW TAB */}
               {activeTab === 'overview' && overview && (
                 <div className="max-w-6xl space-y-6">
@@ -5671,7 +5853,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       {[
                         {
                           key: 'palmpesa',
-                          title: 'PalmPesa (Tanzania)',
+                          title: 'Selcom Pay (Mobile Money · PalmPesa API v2)',
                           envVar: 'PALMPESA_API_TOKEN',
                           enabled: intForm.palmpesaEnabled,
                           onToggle: (v: boolean) => setIntForm((f) => ({ ...f, palmpesaEnabled: v })),
@@ -5681,7 +5863,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           value: intForm.palmpesaKey,
                           onChange: (v: string) => setIntForm((f) => ({ ...f, palmpesaKey: v })),
                           clearFlag: 'clearPalmpesaKey',
-                          placeholder: 'Paste PalmPesa API Bearer Token',
+                          placeholder: 'Paste PalmPesa API Token Key (Bearer)',
                         },
                         {
                           key: 'azampay',
@@ -5699,7 +5881,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         },
                         {
                           key: 'selcom',
-                          title: 'Selcom Pay (Tanzania)',
+                          title: 'Selcom Direct (Legacy — Off)',
                           envVar: 'SELCOM_API_KEY',
                           enabled: intForm.selcomEnabled,
                           onToggle: (v: boolean) => setIntForm((f) => ({ ...f, selcomEnabled: v })),
@@ -5709,7 +5891,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           value: intForm.selcomKey,
                           onChange: (v: string) => setIntForm((f) => ({ ...f, selcomKey: v })),
                           clearFlag: 'clearSelcomKey',
-                          placeholder: 'Paste Selcom Secret',
+                          placeholder: 'Paste Legacy Selcom Secret (optional)',
                         },
                         {
                           key: 'flutterwave',
@@ -6804,7 +6986,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, palmpesaKey: v })),
                               hasKey: Boolean(integrations?.hasPalmpesaKey),
                               maskedKey: integrations?.maskedPalmpesaKey || '',
-                              placeholder: 'Paste PalmPesa API Bearer Token',
+                              placeholder: 'PALMPESA_API_TOKEN (Required Token Key)',
                             },
                             {
                               id: 'azampay' as PaymentGatewayId,
@@ -7046,32 +7228,61 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
                     </div>
 
-                    {/* PalmPesa Optional Webhook Signing Secret */}
-                    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                      <div className="space-y-1 max-w-xl">
-                        <div className="text-xs font-bold text-slate-900 dark:text-white">
-                          PalmPesa Webhook Signing Secret (Optional · HMAC-SHA256)
+                    {/* Selcom Pay (PalmPesa API v2) Callback URL & Optional Webhook Signing Secret */}
+                    <div className="rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/60 dark:bg-[#060B16] p-4 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1 max-w-2xl">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white">
+                            Selcom Pay Callback URL (PalmPesa API v2 · Token Key Only Required)
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                            Only <span className="font-mono font-semibold">PALMPESA_API_TOKEN</span> is required to send automatic USSD prompts and verify payments. Register this public HTTPS webhook URL in your PalmPesa dashboard:
+                          </p>
+                          <div className="inline-flex items-center gap-2 pt-0.5">
+                            <code className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#0D1322] border border-blue-200 dark:border-white/15 text-[11px] font-mono text-[#0B57D0] dark:text-blue-400 break-all">
+                              {`https://${domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/payments/palmpesa/callback`}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cbUrl = `https://${domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/payments/palmpesa/callback`;
+                                navigator.clipboard?.writeText(cbUrl).catch(() => {});
+                                notify('ok', 'Callback URL copied');
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-blue-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] shrink-0"
+                            >
+                              Copy URL
+                            </button>
+                          </div>
                         </div>
-                        <p className="text-[11px] text-slate-500">
-                          When set, <span className="font-mono">POST /api/payments/palmpesa/callback</span> verifies raw-body{' '}
-                          <span className="font-mono">X-PalmPesa-Signature</span> headers. Current:{' '}
-                          <span className="font-mono">
-                            {integrations?.hasPalmpesaSigningSecret
-                              ? integrations.maskedPalmpesaSigningSecret
-                              : 'Not set'}
-                          </span>
-                        </p>
                       </div>
-                      <div className="flex items-center gap-2 min-w-[260px]">
-                        <input
-                          type="password"
-                          value={intForm.palmpesaSigningSecret}
-                          onChange={(e) =>
-                            setIntForm((f) => ({ ...f, palmpesaSigningSecret: e.target.value }))
-                          }
-                          placeholder="PALMPESA_SIGNING_SECRET"
-                          className="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                        />
+
+                      <div className="pt-2 border-t border-blue-200/70 dark:border-white/10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                        <div className="space-y-1 max-w-xl">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white">
+                            Optional Webhook Signing Secret (HMAC-SHA256)
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Leave blank if you only use the API Token Key. When set, verifies{' '}
+                            <span className="font-mono">X-PalmPesa-Signature</span> on incoming callbacks. Current:{' '}
+                            <span className="font-mono">
+                              {integrations?.hasPalmpesaSigningSecret
+                                ? integrations.maskedPalmpesaSigningSecret
+                                : 'Not set (optional)'}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 min-w-[260px]">
+                          <input
+                            type="password"
+                            value={intForm.palmpesaSigningSecret}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, palmpesaSigningSecret: e.target.value }))
+                            }
+                            placeholder="PALMPESA_SIGNING_SECRET (optional)"
+                            className="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -8961,6 +9172,134 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         </div>
                       )}
 
+                      <div className="pt-3 border-t border-slate-100 dark:border-white/10 space-y-3">
+                        <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                          Connector Links &amp; Attribution (Docs, Terms, Provider URLs)
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Docs URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.docsUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, docsUrl: e.target.value }))
+                              }
+                              placeholder="https://docs.example.com"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Terms URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.termsUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, termsUrl: e.target.value }))
+                              }
+                              placeholder="https://example.com/terms"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Pricing URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.pricingUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, pricingUrl: e.target.value }))
+                              }
+                              placeholder="https://example.com/pricing"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Provider Rules URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.providerRulesUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, providerRulesUrl: e.target.value }))
+                              }
+                              placeholder="https://example.com/rules"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Credentials Dashboard URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.credentialsUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, credentialsUrl: e.target.value }))
+                              }
+                              placeholder="https://developer.example.com/apps"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Created By Label
+                            </label>
+                            <input
+                              type="text"
+                              value={wsIntForm.createdByLabel}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, createdByLabel: e.target.value }))
+                              }
+                              placeholder="Selvix AI by Google"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-2 space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Created By Website URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.createdByUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, createdByUrl: e.target.value }))
+                              }
+                              placeholder="https://www.google.com"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-2 space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Limitations Notice
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={wsIntForm.limitationsText}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, limitationsText: e.target.value }))
+                              }
+                              placeholder="Rate limits and usage notes shown on connected connector page..."
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="flex flex-wrap items-center gap-5 pt-1">
                         <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
                           <input
@@ -8986,6 +9325,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             className="rounded border-slate-300 text-[#0B57D0]"
                           />
                           <span>Hero Spotlight</span>
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={wsIntForm.usesCredits}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setWsIntForm((p) => ({ ...p, usesCredits: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-[#0B57D0]"
+                          />
+                          <span>Uses Credits</span>
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={wsIntForm.supportsEnvironment}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setWsIntForm((p) => ({ ...p, supportsEnvironment: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-[#0B57D0]"
+                          />
+                          <span>Sandbox / Live Toggle</span>
                         </label>
 
                         <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">

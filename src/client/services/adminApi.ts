@@ -1018,6 +1018,16 @@ export async function saveAdminWorkspaceIntegrationApi(
     brandColor?: string;
     apiKeyLabel?: string;
     apiKeyPlaceholder?: string;
+    docsUrl?: string;
+    termsUrl?: string;
+    pricingUrl?: string;
+    providerRulesUrl?: string;
+    credentialsUrl?: string;
+    createdByLabel?: string;
+    createdByUrl?: string;
+    limitationsText?: string;
+    usesCredits?: boolean;
+    supportsEnvironment?: boolean;
     isRecommended?: boolean;
     isFeatured?: boolean;
     isActive?: boolean;

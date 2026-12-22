@@ -808,7 +808,7 @@ export async function sendDeploymentLiveEmail(params: {
   });
 }
 
-export async function sendPaymentReceiptEmail(params: {
+export interface PaymentReceiptEmailParams {
   toEmail: string;
   fullName: string;
   planTier: string;
@@ -816,47 +816,254 @@ export async function sendPaymentReceiptEmail(params: {
   amount: number;
   currency: string;
   reference: string;
-}): Promise<EmailSendResult> {
+  orderId?: string | null;
+  providerReference?: string | null;
+  providerChannel?: string | null;
+  phoneNumber?: string | null;
+  paidAt?: Date | string | null;
+  paymentMethodLabel?: string | null;
+}
+
+function formatReceiptDateTime(paidAt?: Date | string | null): { dateStr: string; timeStr: string } {
+  const rawDate = paidAt ? (paidAt instanceof Date ? paidAt : new Date(paidAt)) : new Date();
+  const safeDate = Number.isNaN(rawDate.getTime()) ? new Date() : rawDate;
+  const dateStr = new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Africa/Dar_es_Salaam',
+  }).format(safeDate);
+  const timeStr = `${new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone: 'Africa/Dar_es_Salaam',
+  }).format(safeDate)} EAT`;
+  return { dateStr, timeStr };
+}
+
+function formatChannelLabel(channel?: string | null): string {
+  const c = (channel ?? '').trim().toUpperCase();
+  if (!c) return '';
+  if (c.includes('MPESA')) return 'M-Pesa';
+  if (c.includes('TIGO') || c.includes('MIXX') || c.includes('YAS')) return 'Mixx by Yas';
+  if (c.includes('AIRTEL')) return 'Airtel Money';
+  if (c.includes('HALO')) return 'HaloPesa';
+  return channel!.trim();
+}
+
+export function renderPaymentReceiptEmailHtml(params: PaymentReceiptEmailParams & {
+  studioUrl: string;
+  supportEmail: string;
+  branding: EmailBrandingConfigDTO;
+}): string {
+  const safeStudioUrl = (sanitizeHttpUrl(params.studioUrl) || 'https://builder.selvixtech.online').replace(/\/+$/, '');
+  const logoImgUrl = `${safeStudioUrl}/favicon-96x96.png`;
+  const termsUrl = `${safeStudioUrl}/terms`;
+  const privacyUrl = `${safeStudioUrl}/privacy`;
+  const { dateStr, timeStr } = formatReceiptDateTime(params.paidAt);
+  const safeAmount = `${escapeHtml(params.currency.toUpperCase())} ${Number(params.amount || 0).toLocaleString('en-US')}`;
+  const methodBase = (params.paymentMethodLabel || 'Selcom Pay · Mobile Money').trim();
+  const channelFriendly = formatChannelLabel(params.providerChannel);
+  const methodDisplay = channelFriendly && !methodBase.toLowerCase().includes(channelFriendly.toLowerCase())
+    ? `${methodBase} (${channelFriendly})`
+    : methodBase;
+
+  const receiptRows: Array<{ label: string; value: string; mono?: boolean }> = [
+    { label: 'Date', value: dateStr },
+    { label: 'Time', value: timeStr },
+    { label: 'Customer', value: params.fullName || params.toEmail },
+    { label: 'Email', value: params.toEmail },
+    { label: 'Plan Activated', value: params.planTier },
+    { label: 'Credits Added', value: `+${Number(params.creditsAdded || 0).toLocaleString('en-US')} AI credits` },
+    { label: 'Payment Method', value: methodDisplay },
+    ...(params.phoneNumber ? [{ label: 'Phone Number', value: params.phoneNumber, mono: true }] : []),
+    { label: 'Transaction ID', value: params.reference, mono: true },
+    ...(params.orderId ? [{ label: 'Order ID', value: params.orderId, mono: true }] : []),
+    ...(params.providerReference ? [{ label: 'Selcom Reference', value: params.providerReference, mono: true }] : []),
+    { label: 'Payment Status', value: 'Paid' },
+  ];
+
+  const rowsHtml = receiptRows
+    .map((row, idx) => {
+      const bg = idx % 2 === 0 ? '#FFFFFF' : '#F8FBFF';
+      const valFont = row.mono
+        ? "font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px;"
+        : 'font-size:13px;';
+      const valueHtml =
+        row.label === 'Payment Status'
+          ? `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#DBEAFE;color:#0B57D0;font-size:12px;font-weight:700;letter-spacing:0.01em;">Paid</span>`
+          : `<span style="${valFont}font-weight:600;color:#0F172A;word-break:break-word;">${escapeHtml(row.value)}</span>`;
+      return `<tr>
+        <td style="padding:11px 16px;background:${bg};border-bottom:1px solid #E5EEF9;font-size:13px;color:#475569;width:42%;">${escapeHtml(row.label)}</td>
+        <td style="padding:11px 16px;background:${bg};border-bottom:1px solid #E5EEF9;text-align:right;">${valueHtml}</td>
+      </tr>`;
+    })
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Payment Receipt - Selvix AI Builder</title>
+</head>
+<body style="margin:0;padding:0;background:#EFF6FF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#EFF6FF;padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#FFFFFF;border-radius:20px;border:1px solid #DBEAFE;overflow:hidden;box-shadow:0 10px 30px rgba(11,87,208,0.08);">
+          <!-- Royal Blue Brand Header with Selvix AI Logo (no tick icon) -->
+          <tr>
+            <td style="background:#0B57D0;background-image:linear-gradient(135deg,#0B57D0 0%,#1D4ED8 100%);padding:26px 28px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td style="vertical-align:middle;">
+                    <table role="presentation" cellspacing="0" cellpadding="0">
+                      <tr>
+                        <td style="vertical-align:middle;padding-right:12px;">
+                          <img src="${escapeHtml(logoImgUrl)}" alt="Selvix AI Builder" width="38" height="38" style="display:block;width:38px;height:38px;border-radius:10px;background:#FFFFFF;border:2px solid rgba(255,255,255,0.4);" />
+                        </td>
+                        <td style="vertical-align:middle;">
+                          <div style="font-size:19px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;line-height:1.15;">Selvix AI Builder</div>
+                          <div style="font-size:12px;color:#DBEAFE;margin-top:2px;">Official Payment Receipt</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" style="vertical-align:middle;">
+                    <span style="display:inline-block;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,0.18);border:1px solid rgba(255,255,255,0.32);color:#FFFFFF;font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">Receipt</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Hero Amount Summary -->
+          <tr>
+            <td style="padding:28px 28px 18px;text-align:center;background:#FFFFFF;">
+              <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#0B57D0;margin-bottom:6px;">Payment Received</div>
+              <div style="font-size:36px;line-height:1.15;font-weight:800;letter-spacing:-0.03em;color:#0F172A;">${safeAmount}</div>
+              <p style="margin:12px auto 0;max-width:460px;font-size:14px;line-height:1.6;color:#475569;">
+                Hello <strong style="color:#0F172A;">${escapeHtml(params.fullName || 'Builder')}</strong>, your payment for <strong style="color:#0F172A;">${escapeHtml(params.planTier)}</strong> has been processed and your AI credits are ready to use.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Full Receipt Details Table -->
+          <tr>
+            <td style="padding:4px 28px 22px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #DBEAFE;border-radius:14px;overflow:hidden;border-collapse:separate;border-spacing:0;">
+                <tr>
+                  <td colspan="2" style="padding:12px 16px;background:#EFF6FF;border-bottom:1px solid #DBEAFE;font-size:12px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#1E40AF;">
+                    Receipt Summary
+                  </td>
+                </tr>
+                ${rowsHtml}
+                <tr>
+                  <td style="padding:14px 16px;background:#EFF6FF;font-size:14px;font-weight:700;color:#0F172A;">Total Paid</td>
+                  <td style="padding:14px 16px;background:#EFF6FF;text-align:right;font-size:16px;font-weight:800;color:#0B57D0;">${safeAmount}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- CTA Button -->
+          <tr>
+            <td style="padding:0 28px 24px;text-align:center;">
+              <a href="${escapeHtml(safeStudioUrl)}" style="display:inline-block;padding:13px 30px;border-radius:12px;background:#0B57D0;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;letter-spacing:0.01em;">Open Your Dashboard</a>
+            </td>
+          </tr>
+
+          <!-- Warm Thank You / Appreciation Box -->
+          <tr>
+            <td style="padding:0 28px 26px;">
+              <div style="padding:16px 20px;border-radius:14px;background:#F0F6FF;border:1px solid #BFDBFE;text-align:center;">
+                <div style="font-size:14px;font-weight:700;color:#1E3A8A;margin-bottom:4px;">Thank you for choosing Selvix AI Builder</div>
+                <div style="font-size:13px;line-height:1.55;color:#3B5998;">
+                  Asante kwa kuchagua huduma zetu. Congratulations on upgrading your workspace — we are excited to see what you launch next.
+                </div>
+              </div>
+            </td>
+          </tr>
+
+          <!-- Light Footer -->
+          <tr>
+            <td style="padding:20px 28px 26px;background:#F8FBFF;border-top:1px solid #E5EEF9;text-align:center;">
+              <p style="margin:0 0 10px;font-size:12px;line-height:1.6;color:#64748B;">
+                Keep this email as your official payment receipt. Questions? Contact us at
+                <a href="mailto:${escapeHtml(params.supportEmail)}" style="color:#0B57D0;font-weight:600;text-decoration:none;">${escapeHtml(params.supportEmail)}</a>.
+              </p>
+              <p style="margin:0 0 12px;font-size:12px;">
+                <a href="${escapeHtml(termsUrl)}" style="color:#475569;text-decoration:underline;margin:0 10px;">Terms</a>
+                <a href="${escapeHtml(privacyUrl)}" style="color:#475569;text-decoration:underline;margin:0 10px;">Privacy</a>
+              </p>
+              <p style="margin:0 0 12px;font-size:11px;line-height:1.55;color:#94A3B8;">
+                <strong style="color:#475569;">${escapeHtml(params.branding.companyName)}</strong><br />
+                ${escapeHtml(params.branding.companyAddress)}
+              </p>
+              <div style="font-size:24px;font-weight:800;letter-spacing:-0.03em;color:#0B57D0;">Selvix</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+export async function sendPaymentReceiptEmail(
+  params: PaymentReceiptEmailParams
+): Promise<EmailSendResult> {
   const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(params.toEmail);
-  const heading = 'Malipo Yamethibitishwa';
+  const { dateStr, timeStr } = formatReceiptDateTime(params.paidAt);
+  const amountText = `${params.currency.toUpperCase()} ${Number(params.amount || 0).toLocaleString('en-US')}`;
+  const methodBase = (params.paymentMethodLabel || 'Selcom Pay · Mobile Money').trim();
+  const channelFriendly = formatChannelLabel(params.providerChannel);
+  const methodDisplay = channelFriendly && !methodBase.toLowerCase().includes(channelFriendly.toLowerCase())
+    ? `${methodBase} (${channelFriendly})`
+    : methodBase;
 
-  const html = renderSelvixBrandedEmailHtml({
-    preheader: `Malipo yamethibitishwa - ${params.creditsAdded} AI credits zimeongezwa.`,
-    heading,
-    recipientEmail: params.toEmail,
+  const html = renderPaymentReceiptEmailHtml({
+    ...params,
     studioUrl,
     supportEmail: domainCfg.supportEmail,
     branding,
-    unsubscribeUrl,
-    bodyHtml: `
-      <p style="margin:0 0 14px;">Habari <strong>${escapeHtml(params.fullName || 'Builder')}</strong>,</p>
-      <p style="margin:0 0 16px;">Malipo yako yamethibitishwa kikamilifu. Akaunti yako imeongezewa salio na mpango wako umewashwa:</p>
-      <div style="margin:16px 0;padding:16px;border-radius:12px;background:#201F1C;border:1px solid #33312C;font-size:14px;color:#F5F5F4;">
-        <div><strong>Mpango:</strong> ${escapeHtml(params.planTier.toUpperCase())}</div>
-        <div style="margin-top:6px;"><strong>Salio Lililoongezwa:</strong> +${params.creditsAdded} AI credits</div>
-        <div style="margin-top:6px;"><strong>Kiasi:</strong> ${escapeHtml(params.currency)} ${params.amount.toLocaleString()}</div>
-        <div style="margin-top:6px;"><strong>Reference:</strong> ${escapeHtml(params.reference)}</div>
-      </div>
-      <div style="margin:22px 0;">
-        <a href="${escapeHtml(studioUrl)}" style="display:inline-block;padding:12px 24px;border-radius:11px;background:#2563EB;color:#FFFFFF;font-weight:700;font-size:14px;text-decoration:none;">Endelea Kujenga</a>
-      </div>
-    `,
   });
 
-  const text = renderSelvixBrandedEmailText({
-    heading,
-    bodyText: `Habari ${params.fullName || 'Builder'},\n\nMalipo yako (${params.currency} ${params.amount.toLocaleString()}) yamethibitishwa.\nMpango: ${params.planTier.toUpperCase()}\nSalio: +${params.creditsAdded} AI credits\nReference: ${params.reference}\n\nEndelea kujenga: ${studioUrl}`,
-    recipientEmail: params.toEmail,
-    studioUrl,
-    supportEmail: domainCfg.supportEmail,
-    branding,
-    unsubscribeUrl,
-  });
+  const textLines = [
+    `Selvix AI Builder - Official Payment Receipt`,
+    ``,
+    `Hello ${params.fullName || 'Builder'},`,
+    `Your payment has been received and your plan is now active.`,
+    ``,
+    `Date: ${dateStr}`,
+    `Time: ${timeStr}`,
+    `Plan Activated: ${params.planTier}`,
+    `Credits Added: +${Number(params.creditsAdded || 0).toLocaleString('en-US')} AI credits`,
+    `Amount Paid: ${amountText}`,
+    `Payment Method: ${methodDisplay}`,
+    ...(params.phoneNumber ? [`Phone Number: ${params.phoneNumber}`] : []),
+    `Transaction ID: ${params.reference}`,
+    ...(params.orderId ? [`Order ID: ${params.orderId}`] : []),
+    ...(params.providerReference ? [`Selcom Reference: ${params.providerReference}`] : []),
+    `Status: Paid`,
+    ``,
+    `Open your dashboard: ${studioUrl}`,
+    ``,
+    `Thank you for choosing Selvix AI Builder.`,
+    `Asante kwa kuchagua huduma zetu.`,
+    ``,
+    `${branding.companyName} | ${branding.companyAddress}`,
+    `Support: ${domainCfg.supportEmail}`,
+  ];
 
   return deliverEmail({
     toEmail: params.toEmail,
-    subject: `Risiti ya Malipo - Selvix AI Builder (${params.reference})`,
-    text,
+    subject: `Payment Receipt - Selvix AI Builder (${params.reference})`,
+    text: textLines.join('\n'),
     html,
     unsubscribeUrl,
     isTransactional: true,

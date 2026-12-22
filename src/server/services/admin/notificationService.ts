@@ -180,10 +180,10 @@ export async function saveNotificationImageAsset(params: {
   const parsed = parseBase64DataUrl(params.dataUrl, params.mimeType || 'image/png');
   const mimeType = parsed.mimeType === 'image/jpg' ? 'image/jpeg' : parsed.mimeType;
   if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) {
-    throw new Error('Aina ya picha haikubaliki. Tumia PNG, JPG, WebP, au GIF.');
+    throw new Error('Unsupported image format. Please use PNG, JPG, WebP, or GIF.');
   }
   if (parsed.buffer.length === 0 || parsed.buffer.length > MAX_IMAGE_BYTES) {
-    throw new Error('Ukubwa wa picha unapaswa kuwa chini ya 3 MB.');
+    throw new Error('Image size must be under 3 MB.');
   }
 
   const assetId = `img_${crypto.randomBytes(10).toString('hex')}`;
@@ -219,10 +219,10 @@ export async function saveNotificationRingtoneAsset(params: {
   const parsed = parseBase64DataUrl(params.dataUrl, params.mimeType || 'audio/mpeg');
   const normalizedMime = parsed.mimeType === 'audio/mp3' ? 'audio/mpeg' : parsed.mimeType;
   if (!ALLOWED_AUDIO_MIME_TYPES.has(normalizedMime)) {
-    throw new Error('Aina ya sauti haikubaliki. Tumia MP3, WAV, OGG, M4A, AAC, au WebM.');
+    throw new Error('Unsupported audio format. Please use MP3, WAV, OGG, M4A, AAC, or WebM.');
   }
   if (parsed.buffer.length === 0 || parsed.buffer.length > MAX_AUDIO_BYTES) {
-    throw new Error('Ukubwa wa ringtone unapaswa kuwa chini ya 2.5 MB.');
+    throw new Error('Ringtone size must be under 2.5 MB.');
   }
 
   const assetId = `snd_${crypto.randomBytes(10).toString('hex')}`;
@@ -369,7 +369,7 @@ export async function ensureWelcomeNotificationForUser(params: {
   const cleanUid = params.uid.trim();
   if (!cleanUid) return;
   const firstName = (params.fullName || '').trim().split(/\s+/)[0] || '';
-  const greeting = firstName ? `Karibu ${firstName} kwenye Selvix AI Builder!` : 'Karibu kwenye Selvix AI Builder!';
+  const greeting = firstName ? `Welcome to Selvix AI Builder, ${firstName}!` : 'Welcome to Selvix AI Builder!';
   const notifId = `welcome_${cleanUid}`;
 
   try {
@@ -380,9 +380,9 @@ export async function ensureWelcomeNotificationForUser(params: {
           id: notifId,
           title: greeting,
           message:
-            'Akaunti yako iko tayari! Eleza tu wazo lako la website au web application na Selvix AI itakuundia kwa haraka. Unaweza pia kufungua miradi yako, ku-preview live, na ku-publish kwenye subdomain yako ya kipekee (*.builder.selvixtech.online).',
+            'Your account is ready! Simply describe your website or web app idea and Selvix AI will build it for you in minutes. You can also manage your projects, preview live, and publish to your unique subdomain (*.builder.selvixtech.online).',
           imageUrl: null,
-          ctaLabel: 'Anza Kujenga',
+          ctaLabel: 'Start Building',
           ctaUrl: '/',
           kind: 'welcome',
           targetMode: 'selected',
@@ -410,8 +410,8 @@ export async function createAdminNotification(params: {
 }): Promise<AdminNotificationRecordDTO> {
   const title = params.title.trim().slice(0, 140);
   const message = params.message.trim().slice(0, 3000);
-  if (!title) throw new Error('Kichwa cha notification (Title) kinahitajika.');
-  if (!message) throw new Error('Ujumbe wa notification (Message) unahitajika.');
+  if (!title) throw new Error('Notification title is required.');
+  if (!message) throw new Error('Notification message is required.');
 
   const targetMode: 'all' | 'selected' = params.targetMode === 'selected' ? 'selected' : 'all';
   const cleanTargetUids = Array.from(
@@ -423,7 +423,7 @@ export async function createAdminNotification(params: {
   ).slice(0, 1000);
 
   if (targetMode === 'selected' && cleanTargetUids.length === 0) {
-    throw new Error('Chagua angalau mtumiaji mmoja (Select at least one recipient).');
+    throw new Error('Select at least one recipient.');
   }
 
   const imageUrl = sanitizeNotificationImageUrl(params.imageUrl);
@@ -432,7 +432,7 @@ export async function createAdminNotification(params: {
     ctaUrl && typeof params.ctaLabel === 'string' && params.ctaLabel.trim()
       ? params.ctaLabel.trim().slice(0, 48)
       : ctaUrl
-      ? 'Fungua Link'
+      ? 'Open Link'
       : null;
 
   const id = `ntf_${crypto.randomBytes(8).toString('hex')}`;

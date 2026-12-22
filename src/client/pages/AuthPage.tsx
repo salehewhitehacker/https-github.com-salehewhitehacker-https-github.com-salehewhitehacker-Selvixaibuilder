@@ -163,7 +163,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       } else if (data.type === 'SELVIX_GITHUB_AUTH_ERROR') {
         setBusyProvider(null);
         githubPopupRef.current = null;
-        setError(data.error || 'Imeshindwa kuingia kwa GitHub.');
+        setError(data.error || 'Failed to sign in with GitHub.');
       } else if (data.type === 'SELVIX_GOOGLE_AUTH_SUCCESS' && data.user && data.token) {
         setPublicSessionToken(data.token);
         setBusyProvider(null);
@@ -173,7 +173,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       } else if (data.type === 'SELVIX_GOOGLE_AUTH_ERROR') {
         setBusyProvider(null);
         googlePopupRef.current = null;
-        setError(data.error || 'Imeshindwa kuingia kwa Google.');
+        setError(data.error || 'Failed to sign in with Google.');
       }
     };
 
@@ -601,7 +601,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       setOtpCooldown(45);
       setResetSent(res.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Imeshindwa kutuma namba ya OTP.');
+      setError(err instanceof Error ? err.message : 'Failed to send OTP code.');
     } finally {
       setBusyProvider(null);
     }
@@ -615,7 +615,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     const cleanedEmail = email.trim().toLowerCase();
     const cleanedOtp = otpCode.replace(/\D/g, '');
     if (cleanedOtp.length !== 6) {
-      setError('Weka namba ya OTP yenye tarakimu 6 uliyopokea kwenye barua pepe yako.');
+      setError('Enter the 6-digit OTP code sent to your email.');
       return;
     }
     if (newPassword.length < 6) {
@@ -632,7 +632,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       });
       onAuthenticated(res.user, 'email');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Imeshindwa kuthibitisha OTP.');
+      setError(err instanceof Error ? err.message : 'Failed to verify OTP code.');
     } finally {
       setBusyProvider(null);
     }

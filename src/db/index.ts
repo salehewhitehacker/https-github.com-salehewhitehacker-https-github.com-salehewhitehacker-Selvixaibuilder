@@ -537,6 +537,153 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
           uploaded_by TEXT NOT NULL DEFAULT 'admin',
           created_at TIMESTAMP NOT NULL DEFAULT NOW()
         );
+
+        CREATE TABLE IF NOT EXISTS ai_usage_logs (
+          id SERIAL PRIMARY KEY,
+          provider TEXT NOT NULL,
+          model TEXT NOT NULL,
+          agent_role TEXT NOT NULL DEFAULT 'coder',
+          user_uid TEXT,
+          project_id TEXT,
+          request_type TEXT NOT NULL DEFAULT 'build',
+          status TEXT NOT NULL DEFAULT 'success',
+          latency_ms INTEGER NOT NULL DEFAULT 0,
+          input_tokens INTEGER NOT NULL DEFAULT 0,
+          output_tokens INTEGER NOT NULL DEFAULT 0,
+          total_tokens INTEGER NOT NULL DEFAULT 0,
+          estimated_cost_micro_usd INTEGER NOT NULL DEFAULT 0,
+          error_message TEXT,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_created_at ON ai_usage_logs (created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_provider ON ai_usage_logs (provider);
+        CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_user_uid ON ai_usage_logs (user_uid);
+
+        CREATE TABLE IF NOT EXISTS ai_budget_settings (
+          id TEXT PRIMARY KEY,
+          monthly_budget_usd INTEGER NOT NULL DEFAULT 200,
+          alert_threshold_pct INTEGER NOT NULL DEFAULT 80,
+          per_user_daily_limit INTEGER NOT NULL DEFAULT 100,
+          request_timeout_ms INTEGER NOT NULL DEFAULT 60000,
+          disabled_models_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          fallback_order_json JSONB NOT NULL DEFAULT '["gemini","openrouter","deepseek","groq"]'::jsonb,
+          provider_pricing_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+          updated_by TEXT,
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS security_events (
+          id SERIAL PRIMARY KEY,
+          user_uid TEXT,
+          email TEXT,
+          event_type TEXT NOT NULL,
+          severity TEXT NOT NULL DEFAULT 'low',
+          risk_score INTEGER NOT NULL DEFAULT 0,
+          ip_address TEXT,
+          country_code TEXT,
+          country_name TEXT,
+          region TEXT,
+          city TEXT,
+          device_category TEXT,
+          os TEXT,
+          browser TEXT,
+          user_agent TEXT,
+          status TEXT NOT NULL DEFAULT 'recorded',
+          details_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_security_events_created_at ON security_events (created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_security_events_user_uid ON security_events (user_uid);
+
+        CREATE TABLE IF NOT EXISTS support_tickets (
+          id TEXT PRIMARY KEY,
+          user_uid TEXT NOT NULL,
+          user_email TEXT NOT NULL,
+          user_name TEXT NOT NULL DEFAULT 'User',
+          category TEXT NOT NULL DEFAULT 'support',
+          priority TEXT NOT NULL DEFAULT 'medium',
+          status TEXT NOT NULL DEFAULT 'open',
+          subject TEXT NOT NULL,
+          description TEXT NOT NULL,
+          assigned_to TEXT,
+          rating INTEGER,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_support_tickets_created_at ON support_tickets (created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS support_ticket_messages (
+          id TEXT PRIMARY KEY,
+          ticket_id TEXT NOT NULL,
+          sender_uid TEXT NOT NULL,
+          sender_email TEXT NOT NULL,
+          sender_role TEXT NOT NULL DEFAULT 'user',
+          message TEXT NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_support_ticket_messages_ticket ON support_ticket_messages (ticket_id);
+
+        CREATE TABLE IF NOT EXISTS discount_coupons (
+          id SERIAL PRIMARY KEY,
+          code TEXT NOT NULL UNIQUE,
+          description TEXT NOT NULL DEFAULT '',
+          discount_type TEXT NOT NULL DEFAULT 'percent',
+          discount_value INTEGER NOT NULL DEFAULT 10,
+          max_uses INTEGER NOT NULL DEFAULT 100,
+          used_count INTEGER NOT NULL DEFAULT 0,
+          is_active BOOLEAN NOT NULL DEFAULT true,
+          expires_at TIMESTAMP,
+          created_by TEXT NOT NULL DEFAULT 'admin',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS platform_announcements (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          severity TEXT NOT NULL DEFAULT 'info',
+          is_active BOOLEAN NOT NULL DEFAULT true,
+          show_banner BOOLEAN NOT NULL DEFAULT false,
+          created_by TEXT NOT NULL DEFAULT 'admin',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS platform_feature_flags (
+          key TEXT PRIMARY KEY,
+          label TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          category TEXT NOT NULL DEFAULT 'platform',
+          enabled BOOLEAN NOT NULL DEFAULT true,
+          updated_by TEXT,
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS database_backup_logs (
+          id TEXT PRIMARY KEY,
+          backup_type TEXT NOT NULL DEFAULT 'metadata_snapshot',
+          status TEXT NOT NULL DEFAULT 'completed',
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          retention_days INTEGER NOT NULL DEFAULT 30,
+          notes TEXT NOT NULL DEFAULT '',
+          initiated_by TEXT NOT NULL DEFAULT 'system',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          completed_at TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS admin_alert_states (
+          alert_id TEXT PRIMARY KEY,
+          acknowledged_by TEXT NOT NULL,
+          acknowledged_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          resolved_at TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS enterprise_role_profiles (
+          user_uid TEXT PRIMARY KEY,
+          enterprise_role TEXT NOT NULL DEFAULT 'read_only_analyst',
+          assigned_by TEXT NOT NULL DEFAULT 'system',
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
       `).catch(() => {});
 
       const candidateSchemaPaths = [

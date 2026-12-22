@@ -325,28 +325,38 @@ function formatPalmPesaHttpError(httpStatus: number, json: unknown): {
 
   if (httpStatus === 401) {
     return {
-      error: msg || 'PalmPesa authentication failed. Please check PALMPESA_API_TOKEN configuration.',
+      error: msg || 'Selcom Pay authentication failed. Please check PALMPESA_API_TOKEN configuration.',
       retrySafeSameTransactionId: false,
       requiresNewTransactionId: false,
     };
   }
   if (httpStatus === 403) {
+    const code = typeof obj.code === 'string' ? obj.code.trim().toUpperCase() : '';
+    if (code === 'ACCOUNT_FROZEN') {
+      return {
+        error: msg || 'Merchant payment account is temporarily frozen. Please contact support.',
+        retrySafeSameTransactionId: false,
+        requiresNewTransactionId: false,
+      };
+    }
     return {
-      error: msg || 'PalmPesa rejected this request (forbidden). Check account permissions or token scope.',
+      error:
+        msg ||
+        'Payment provider rejected this request (403). Your PalmPesa developer account may still be awaiting approval.',
       retrySafeSameTransactionId: false,
       requiresNewTransactionId: false,
     };
   }
   if (httpStatus === 404) {
     return {
-      error: msg || 'PalmPesa payment record was not found.',
+      error: msg || 'Selcom Pay payment record was not found.',
       retrySafeSameTransactionId: false,
       requiresNewTransactionId: false,
     };
   }
   if (httpStatus === 409) {
     return {
-      error: msg || 'Duplicate transaction ID conflict with PalmPesa. Please retry with a new payment attempt.',
+      error: msg || 'Duplicate transaction ID conflict. Please retry with a new payment attempt.',
       retrySafeSameTransactionId: false,
       requiresNewTransactionId: true,
     };
@@ -358,7 +368,7 @@ function formatPalmPesaHttpError(httpStatus: number, json: unknown): {
           .find((item) => typeof item === 'string' && item.trim())
       : undefined;
     return {
-      error: firstFieldMsg || msg || 'Invalid PalmPesa payment details. Check phone number, email, and amount.',
+      error: firstFieldMsg || msg || 'Invalid payment details. Check phone number, email, and amount.',
       validationErrors: errors,
       retrySafeSameTransactionId: false,
       requiresNewTransactionId: true,
@@ -366,24 +376,44 @@ function formatPalmPesaHttpError(httpStatus: number, json: unknown): {
   }
   if (httpStatus === 429) {
     return {
-      error: msg || 'PalmPesa rate limit reached. Please wait a moment and try again.',
+      error: msg || 'Too many payment requests right now. Please wait a moment and try again.',
       retrySafeSameTransactionId: true,
       requiresNewTransactionId: false,
     };
   }
   if (httpStatus >= 500) {
     return {
-      error: msg || 'PalmPesa service is temporarily unavailable. Check status before retrying.',
+      error: msg || 'Selcom Pay service is temporarily unavailable. Check status before retrying.',
       retrySafeSameTransactionId: true,
       requiresNewTransactionId: false,
     };
   }
   return {
-    error: msg || `PalmPesa returned HTTP ${httpStatus}.`,
+    error: msg || `Payment provider returned HTTP ${httpStatus}.`,
     validationErrors: errors,
     retrySafeSameTransactionId: false,
     requiresNewTransactionId: false,
   };
+}
+
+/**
+ * Translates documented PalmPesa API v2 failure_reason codes into clear messages.
+ */
+export function formatPalmPesaFailureReason(reason?: string | null): string | null {
+  const code = (reason ?? '').trim().toUpperCase();
+  if (!code) return null;
+  switch (code) {
+    case 'SELCOM_REJECTED_ORDER':
+      return 'Selcom Pay could not create the payment order. Please verify your details and try again.';
+    case 'SELCOM_REJECTED_PUSH':
+      return 'The mobile money USSD prompt could not be delivered to your phone. Confirm your number is active and registered for mobile money.';
+    case 'PROVIDER_UNAVAILABLE':
+      return 'Mobile money network is temporarily unavailable. Please try again in a few moments.';
+    case 'PROVIDER_ERROR':
+      return 'The payment provider encountered an error while processing your request. Please try again.';
+    default:
+      return reason!.trim();
+  }
 }
 
 export async function initiatePalmPesaPayment(params: {

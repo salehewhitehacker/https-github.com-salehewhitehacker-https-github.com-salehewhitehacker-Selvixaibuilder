@@ -23,6 +23,7 @@ import {
   normalizeSupportedGeminiModel,
   shouldShowWatermarkForUser,
 } from '../admin/platformCatalogService.ts';
+import { recordAiUsageLog } from '../admin/enterpriseTelemetryService.ts';
 import { getEffectiveDomainConfig } from '../deployment/domainManagementService.ts';
 import { executeProjectInSandbox } from '../runtime/toolchainService.ts';
 import {
@@ -823,6 +824,19 @@ export async function runMultiAgentAIBuilder(
             completionTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
             totalTokens: response.usageMetadata?.totalTokenCount ?? 0,
           });
+          void recordAiUsageLog({
+            provider: 'gemini',
+            model: candidate.model,
+            agentRole: primaryExecAgent,
+            userUid: request.userId ?? null,
+            projectId: request.projectId ?? null,
+            requestType: request.mode === 'chat' ? 'chat' : 'build',
+            status: 'success',
+            latencyMs: Date.now() - callStart,
+            inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
+            outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+            totalTokens: response.usageMetadata?.totalTokenCount ?? 0,
+          });
           break;
         } else {
           const apiKey = getProviderKey(candidate.provider, cfg);
@@ -857,6 +871,19 @@ export async function runMultiAgentAIBuilder(
             completionTokens: extRes.completionTokens,
             totalTokens: extRes.totalTokens,
           });
+          void recordAiUsageLog({
+            provider: candidate.provider,
+            model: candidate.model,
+            agentRole: 'coder',
+            userUid: request.userId ?? null,
+            projectId: request.projectId ?? null,
+            requestType: request.mode === 'chat' ? 'chat' : 'build',
+            status: 'success',
+            latencyMs: Date.now() - callStart,
+            inputTokens: extRes.promptTokens,
+            outputTokens: extRes.completionTokens,
+            totalTokens: extRes.totalTokens,
+          });
           break;
         }
       } catch (err) {
@@ -864,6 +891,17 @@ export async function runMultiAgentAIBuilder(
         lastCoderError = err;
         parsed = null;
         metrics.recordRetry(1);
+        void recordAiUsageLog({
+          provider: candidate.provider,
+          model: candidate.model,
+          agentRole: 'coder',
+          userUid: request.userId ?? null,
+          projectId: request.projectId ?? null,
+          requestType: request.mode === 'chat' ? 'chat' : 'build',
+          status: 'failed',
+          latencyMs: Date.now() - callStart,
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
@@ -1068,6 +1106,19 @@ export async function runMultiAgentAIBuilder(
             durationMs: fixDur,
             promptTokens: fixRes.usageMetadata?.promptTokenCount ?? 0,
             completionTokens: fixRes.usageMetadata?.candidatesTokenCount ?? 0,
+            totalTokens: fixRes.usageMetadata?.totalTokenCount ?? 0,
+          });
+          void recordAiUsageLog({
+            provider: 'gemini',
+            model: debuggerModel,
+            agentRole: 'debugger',
+            userUid: request.userId ?? null,
+            projectId: request.projectId ?? null,
+            requestType: 'repair',
+            status: 'success',
+            latencyMs: fixDur,
+            inputTokens: fixRes.usageMetadata?.promptTokenCount ?? 0,
+            outputTokens: fixRes.usageMetadata?.candidatesTokenCount ?? 0,
             totalTokens: fixRes.usageMetadata?.totalTokenCount ?? 0,
           });
 

@@ -43,7 +43,15 @@ export async function recordAuditLog(
     | 'email_branding'
     | 'email_campaign'
     | 'notification_settings'
-    | 'in_app_notification',
+    | 'in_app_notification'
+    | 'ai_budget'
+    | 'support_ticket'
+    | 'coupon'
+    | 'announcement'
+    | 'feature_flag'
+    | 'backup'
+    | 'security_event'
+    | 'rbac',
   targetId: string,
   details: Record<string, unknown>,
   ipAddress?: string | null

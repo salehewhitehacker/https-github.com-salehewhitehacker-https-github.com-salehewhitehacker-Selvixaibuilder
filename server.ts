@@ -7,6 +7,8 @@ import { checkDatabaseHealth } from './src/db/index.ts';
 import { isFirebaseAdminConfigured } from './src/lib/firebase-admin.ts';
 import { adminAuthRouter, publicAuthRouter } from './src/server/routes/adminAuthRoutes.ts';
 import { adminRouter } from './src/server/routes/adminRoutes.ts';
+import { enterpriseAdminRouter } from './src/server/routes/enterpriseAdminRoutes.ts';
+import { supportRouter } from './src/server/routes/supportRoutes.ts';
 import { aiRouter } from './src/server/routes/aiRoutes.ts';
 import { analyticsRouter } from './src/server/routes/analyticsRoutes.ts';
 import {
@@ -63,6 +65,7 @@ async function startServer() {
   app.use('/api/uploads', multimodalJsonParser, uploadRouter);
   app.use('/api/ai', multimodalJsonParser, aiRouter);
   app.use('/api/admin/auth', express.json({ limit: '2mb' }), adminAuthRouter);
+  app.use('/api/admin/enterprise', express.json({ limit: '2mb' }), enterpriseAdminRouter);
   app.use('/api/admin', express.json({ limit: '10mb' }), adminRouter);
 
   // Raw-body HMAC verification route for PalmPesa webhooks MUST run before express.json()
@@ -112,6 +115,7 @@ async function startServer() {
   app.use('/api/projects', express.json({ limit: '12mb' }), projectSharingRouter);
   app.use('/api/media', mediaRouter);
   app.use('/api/notifications', express.json({ limit: '1mb' }), notificationsRouter);
+  app.use('/api/support', express.json({ limit: '1mb' }), supportRouter);
   app.use('/api/payments', paymentRouter);
   app.use('/api/referrals', referralRouter);
   app.use('/app', publicAppRouter);
