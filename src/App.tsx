@@ -1742,6 +1742,11 @@ export default function App() {
             templatesAvailable={templatesAvailableForUser}
             dashboardBackground={dashboardBackground}
             onOpenAppearance={() => setAppearanceOpen(true)}
+            onOpenNotifications={() => {
+              setNotificationsOpen(true);
+              void refreshUserNotifications(false);
+            }}
+            unreadNotificationsCount={unreadNotificationsCount}
             onStartFromPrompt={handleStartFromPrompt}
             onOpenProject={handleOpenProject}
             onUseTemplate={handleUseTemplate}
