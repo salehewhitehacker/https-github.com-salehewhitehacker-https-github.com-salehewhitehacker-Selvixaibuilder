@@ -136,7 +136,7 @@ aiRouter.post('/generate/stream', aiRateLimiter, validateAIBuildRequest, async (
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
-  req.on('close', () => {
+  res.on('close', () => {
     if (!res.writableEnded) {
       abortController.abort(new ExecutionCancelledError('Client closed execution stream.'));
     }
