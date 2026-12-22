@@ -2878,6 +2878,9 @@ adminRouter.patch(
         result.userEmailResolved.includes('@') &&
         !result.userEmailResolved.startsWith('guest@')
       ) {
+        const providerLabel = result.txRow.provider.startsWith('palmpesa')
+          ? 'Selcom Pay · Mobile Money'
+          : result.txRow.provider.toUpperCase();
         void sendPaymentReceiptEmail({
           toEmail: result.userEmailResolved,
           fullName: result.userFullName,
@@ -2886,6 +2889,14 @@ adminRouter.patch(
           amount: result.txRow.amount,
           currency: result.txRow.currency,
           reference: result.txRow.reference,
+          orderId: result.txRow.externalOrderId,
+          providerReference: result.txRow.providerReference,
+          providerChannel: result.txRow.providerChannel,
+          phoneNumber: result.txRow.phoneNumber,
+          paidAt: result.txRow.fulfilledAt
+            ? result.txRow.fulfilledAt.toISOString()
+            : new Date().toISOString(),
+          paymentMethodLabel: providerLabel,
         }).catch(() => {});
       }
 

@@ -5853,7 +5853,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       {[
                         {
                           key: 'palmpesa',
-                          title: 'PalmPesa (Tanzania)',
+                          title: 'Selcom Pay (Mobile Money · PalmPesa API v2)',
                           envVar: 'PALMPESA_API_TOKEN',
                           enabled: intForm.palmpesaEnabled,
                           onToggle: (v: boolean) => setIntForm((f) => ({ ...f, palmpesaEnabled: v })),
@@ -5863,7 +5863,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           value: intForm.palmpesaKey,
                           onChange: (v: string) => setIntForm((f) => ({ ...f, palmpesaKey: v })),
                           clearFlag: 'clearPalmpesaKey',
-                          placeholder: 'Paste PalmPesa API Bearer Token',
+                          placeholder: 'Paste PalmPesa API Token Key (Bearer)',
                         },
                         {
                           key: 'azampay',
@@ -5881,7 +5881,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         },
                         {
                           key: 'selcom',
-                          title: 'Selcom Pay (Tanzania)',
+                          title: 'Selcom Direct (Legacy — Off)',
                           envVar: 'SELCOM_API_KEY',
                           enabled: intForm.selcomEnabled,
                           onToggle: (v: boolean) => setIntForm((f) => ({ ...f, selcomEnabled: v })),
@@ -5891,7 +5891,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           value: intForm.selcomKey,
                           onChange: (v: string) => setIntForm((f) => ({ ...f, selcomKey: v })),
                           clearFlag: 'clearSelcomKey',
-                          placeholder: 'Paste Selcom Secret',
+                          placeholder: 'Paste Legacy Selcom Secret (optional)',
                         },
                         {
                           key: 'flutterwave',
@@ -6986,7 +6986,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, palmpesaKey: v })),
                               hasKey: Boolean(integrations?.hasPalmpesaKey),
                               maskedKey: integrations?.maskedPalmpesaKey || '',
-                              placeholder: 'Paste PalmPesa API Bearer Token',
+                              placeholder: 'PALMPESA_API_TOKEN (Required Token Key)',
                             },
                             {
                               id: 'azampay' as PaymentGatewayId,
@@ -7228,32 +7228,61 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
                     </div>
 
-                    {/* PalmPesa Optional Webhook Signing Secret */}
-                    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                      <div className="space-y-1 max-w-xl">
-                        <div className="text-xs font-bold text-slate-900 dark:text-white">
-                          PalmPesa Webhook Signing Secret (Optional · HMAC-SHA256)
+                    {/* Selcom Pay (PalmPesa API v2) Callback URL & Optional Webhook Signing Secret */}
+                    <div className="rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/60 dark:bg-[#060B16] p-4 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1 max-w-2xl">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white">
+                            Selcom Pay Callback URL (PalmPesa API v2 · Token Key Only Required)
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                            Only <span className="font-mono font-semibold">PALMPESA_API_TOKEN</span> is required to send automatic USSD prompts and verify payments. Register this public HTTPS webhook URL in your PalmPesa dashboard:
+                          </p>
+                          <div className="inline-flex items-center gap-2 pt-0.5">
+                            <code className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#0D1322] border border-blue-200 dark:border-white/15 text-[11px] font-mono text-[#0B57D0] dark:text-blue-400 break-all">
+                              {`https://${domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/payments/palmpesa/callback`}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cbUrl = `https://${domainForm.studioDomain || integrations?.primaryDomain || 'builder.selvixtech.online'}/api/payments/palmpesa/callback`;
+                                navigator.clipboard?.writeText(cbUrl).catch(() => {});
+                                notify('ok', 'Callback URL copied');
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-blue-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] shrink-0"
+                            >
+                              Copy URL
+                            </button>
+                          </div>
                         </div>
-                        <p className="text-[11px] text-slate-500">
-                          When set, <span className="font-mono">POST /api/payments/palmpesa/callback</span> verifies raw-body{' '}
-                          <span className="font-mono">X-PalmPesa-Signature</span> headers. Current:{' '}
-                          <span className="font-mono">
-                            {integrations?.hasPalmpesaSigningSecret
-                              ? integrations.maskedPalmpesaSigningSecret
-                              : 'Not set'}
-                          </span>
-                        </p>
                       </div>
-                      <div className="flex items-center gap-2 min-w-[260px]">
-                        <input
-                          type="password"
-                          value={intForm.palmpesaSigningSecret}
-                          onChange={(e) =>
-                            setIntForm((f) => ({ ...f, palmpesaSigningSecret: e.target.value }))
-                          }
-                          placeholder="PALMPESA_SIGNING_SECRET"
-                          className="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
-                        />
+
+                      <div className="pt-2 border-t border-blue-200/70 dark:border-white/10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                        <div className="space-y-1 max-w-xl">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white">
+                            Optional Webhook Signing Secret (HMAC-SHA256)
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Leave blank if you only use the API Token Key. When set, verifies{' '}
+                            <span className="font-mono">X-PalmPesa-Signature</span> on incoming callbacks. Current:{' '}
+                            <span className="font-mono">
+                              {integrations?.hasPalmpesaSigningSecret
+                                ? integrations.maskedPalmpesaSigningSecret
+                                : 'Not set (optional)'}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 min-w-[260px]">
+                          <input
+                            type="password"
+                            value={intForm.palmpesaSigningSecret}
+                            onChange={(e) =>
+                              setIntForm((f) => ({ ...f, palmpesaSigningSecret: e.target.value }))
+                            }
+                            placeholder="PALMPESA_SIGNING_SECRET (optional)"
+                            className="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+                          />
+                        </div>
                       </div>
                     </div>
 

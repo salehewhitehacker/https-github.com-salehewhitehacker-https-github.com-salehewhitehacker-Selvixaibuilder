@@ -381,7 +381,7 @@ export async function checkPalmPesaPaymentStatus(
   const res = await fetch(`/api/payments/palmpesa/status/${encodeURIComponent(orderId)}${qs}`);
   const data = await res.json().catch(() => ({}));
   if (!res.ok && !data.providerStatus) {
-    throw new Error(data.error || 'Failed to check PalmPesa payment status.');
+    throw new Error(data.error || 'Failed to check Selcom Pay payment status.');
   }
   return data;
 }

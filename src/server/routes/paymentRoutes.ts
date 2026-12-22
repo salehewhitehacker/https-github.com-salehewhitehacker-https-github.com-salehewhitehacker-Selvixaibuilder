@@ -18,6 +18,7 @@ import {
   applyPalmPesaStateUpdate,
   classifyPalmPesaStatus,
   fetchPalmPesaPaymentStatus,
+  formatPalmPesaFailureReason,
   initiatePalmPesaPayment,
   normalizePalmPesaPhone,
   validatePalmPesaTransactionId,
@@ -385,17 +386,17 @@ paymentRouter.post('/checkout', async (req, res) => {
 
     if (matchedGateway.id === 'palmpesa') {
       if (paymentMethod !== 'mobile_money') {
-        res.status(400).json({ error: 'PalmPesa supports Tanzania Mobile Money payments.' });
+        res.status(400).json({ error: 'Selcom Pay supports Tanzania Mobile Money payments only.' });
         return;
       }
       if (!tokens.palmpesaKey) {
         res.status(503).json({
-          error: 'PalmPesa is not configured on the server yet. Please contact the administrator.',
+          error: 'Selcom Pay is not configured on the server yet. Please contact the administrator.',
         });
         return;
       }
       if (currency !== 'TZS') {
-        res.status(400).json({ error: 'PalmPesa only accepts TZS payments for Tanzania.' });
+        res.status(400).json({ error: 'Selcom Pay only accepts TZS payments for Tanzania.' });
         return;
       }
       if (
@@ -404,7 +405,7 @@ paymentRouter.post('/checkout', async (req, res) => {
         amount > PALMPESA_MAX_TZS_AMOUNT
       ) {
         res.status(400).json({
-          error: `PalmPesa amount must be an integer between TZS ${PALMPESA_MIN_TZS_AMOUNT.toLocaleString()} and TZS ${PALMPESA_MAX_TZS_AMOUNT.toLocaleString()}.`,
+          error: `Amount must be an integer between TZS ${PALMPESA_MIN_TZS_AMOUNT.toLocaleString()} and TZS ${PALMPESA_MAX_TZS_AMOUNT.toLocaleString()}.`,
         });
         return;
       }
@@ -412,13 +413,13 @@ paymentRouter.post('/checkout', async (req, res) => {
       const normalizedPhone = normalizePalmPesaPhone(phoneNumber);
       if (!normalizedPhone) {
         res.status(400).json({
-          error: 'Enter a valid Tanzanian mobile-money number (e.g. 0712345678, 0655123456, or +255712345678).',
+          error: 'Enter a valid Tanzanian mobile money number (e.g. 0712345678, 0655123456, or +255712345678).',
         });
         return;
       }
 
       if (!validatePalmPesaTransactionId(reference)) {
-        res.status(500).json({ error: 'Unable to generate a valid PalmPesa transaction ID.' });
+        res.status(500).json({ error: 'Unable to generate a valid transaction ID.' });
         return;
       }
 
@@ -436,7 +437,7 @@ paymentRouter.post('/checkout', async (req, res) => {
         res.status(400).json({
           error:
             callbackCheck.reason ||
-            'A public HTTPS callback URL is required for PalmPesa payments.',
+            'A public HTTPS callback URL is required for Selcom Pay mobile money payments.',
         });
         return;
       }
@@ -460,7 +461,7 @@ paymentRouter.post('/checkout', async (req, res) => {
       );
       if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail) || resolvedEmail.startsWith('guest@')) {
         res.status(400).json({
-          error: 'Please enter a valid customer email address for PalmPesa payment receipts.',
+          error: 'Please enter a valid email address so we can send your payment receipt.',
         });
         return;
       }
@@ -540,8 +541,8 @@ paymentRouter.post('/checkout', async (req, res) => {
           providerStatus: nextProviderStatus,
           reference,
           requiresNewTransactionId: initRes.requiresNewTransactionId,
-          error: initRes.error || 'PalmPesa could not initiate mobile money payment.',
-          message: initRes.error || 'PalmPesa could not initiate mobile money payment.',
+          error: initRes.error || 'Selcom Pay could not initiate mobile money payment.',
+          message: initRes.error || 'Selcom Pay could not initiate mobile money payment.',
         });
         return;
       }
@@ -580,7 +581,7 @@ paymentRouter.post('/checkout', async (req, res) => {
           createdAt: updatedTx.createdAt.toISOString(),
         },
         message:
-          'USSD payment prompt sent to your phone. Enter your mobile-money PIN, then click "Check Payment Status" if it has not updated automatically.',
+          'USSD payment prompt sent to your phone. Enter your mobile money PIN — this page will confirm automatically and email your receipt as soon as payment completes.',
       });
       return;
     }
@@ -740,6 +741,12 @@ paymentRouter.get('/palmpesa/status/:orderId', async (req, res) => {
         amount: updated.transaction.amount,
         currency: updated.transaction.currency,
         reference: updated.transaction.reference,
+        orderId: updated.transaction.externalOrderId,
+        providerReference: updated.transaction.providerReference,
+        providerChannel: updated.transaction.providerChannel,
+        phoneNumber: updated.transaction.phoneNumber,
+        paidAt: updated.transaction.fulfilledAt || updated.transaction.updatedAt || new Date().toISOString(),
+        paymentMethodLabel: 'Selcom Pay · Mobile Money',
       }).catch(() => {});
     }
 
@@ -755,7 +762,7 @@ paymentRouter.get('/palmpesa/status/:orderId', async (req, res) => {
       fulfilledNow: updated.fulfilledNow,
       orderId,
       reference: finalTx?.reference || savedRow.reference,
-      failureReason: finalTx?.failureReason || null,
+      failureReason: formatPalmPesaFailureReason(finalTx?.failureReason),
       transaction: finalTx,
     });
   } catch (err) {
@@ -868,6 +875,11 @@ export async function palmPesaCallbackHandler(req: Request, res: Response): Prom
       statusUrl,
     });
 
+    const processedAt =
+      typeof nestedData.processed_at === 'string' && nestedData.processed_at.trim()
+        ? nestedData.processed_at.trim()
+        : undefined;
+
     if (
       result.fulfilledNow &&
       result.userEmailResolved &&
@@ -883,6 +895,12 @@ export async function palmPesaCallbackHandler(req: Request, res: Response): Prom
         amount: result.transaction.amount,
         currency: result.transaction.currency,
         reference: result.transaction.reference,
+        orderId: result.transaction.externalOrderId,
+        providerReference: result.transaction.providerReference,
+        providerChannel: result.transaction.providerChannel,
+        phoneNumber: result.transaction.phoneNumber,
+        paidAt: processedAt || result.transaction.fulfilledAt || new Date().toISOString(),
+        paymentMethodLabel: 'Selcom Pay · Mobile Money',
       }).catch(() => {});
     }
 

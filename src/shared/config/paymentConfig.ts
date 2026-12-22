@@ -10,8 +10,8 @@ export const GATEWAY_METADATA: Record<
 > = {
   palmpesa: {
     id: 'palmpesa',
-    label: 'PalmPesa',
-    description: 'Tanzania Mobile Money (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa) instant USSD push',
+    label: 'Selcom Pay',
+    description: 'Tanzania Mobile Money (M-Pesa, Mixx by Yas, Airtel Money, HaloPesa) automatic USSD push',
   },
   azampay: {
     id: 'azampay',
@@ -20,8 +20,8 @@ export const GATEWAY_METADATA: Record<
   },
   selcom: {
     id: 'selcom',
-    label: 'Selcom Pay',
-    description: 'Tanzania Mobile Money, Selcom Pesa & Visa/Mastercard',
+    label: 'Selcom Direct (Legacy)',
+    description: 'Legacy direct Selcom API (optional — keep off while Selcom Pay Mobile Money is active)',
   },
   flutterwave: {
     id: 'flutterwave',
@@ -42,7 +42,7 @@ export const GATEWAY_METADATA: Record<
 
 export const DEFAULT_GATEWAY_RULES: Record<PaymentGatewayId, GatewayCapabilityConfig> = {
   palmpesa: {
-    enabled: false,
+    enabled: true,
     supportedCountries: ['TZ'],
     supportsMobileMoney: true,
     supportsCard: false,
