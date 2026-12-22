@@ -247,7 +247,7 @@ export function normalizeGatewayRules(
         : Boolean(row?.paypalEnabled);
 
     out[id] = {
-      enabled: typeof entry.enabled === 'boolean' ? entry.enabled && rowEnabled : rowEnabled,
+      enabled: rowEnabled,
       supportedCountries: parseSupportedCountriesList(
         entry.supportedCountries,
         def.supportedCountries
@@ -799,7 +799,8 @@ export async function getSafeIntegrationsSummary(
       : envTrimmed
       ? 'env'
       : 'none';
-    return { effective, source };
+    const unreadable = Boolean(encrypted && !dbVal);
+    return { effective, source, unreadable };
   };
 
   const palmpesa = resolve(row?.palmpesaKeyEncrypted, process.env.PALMPESA_API_TOKEN);
@@ -899,6 +900,20 @@ export async function getSafeIntegrationsSummary(
       supabase: supabase.source,
       cpanel: cpanel.source,
       resend: resend.source,
+    },
+    unreadableKeys: {
+      palmpesa: palmpesa.unreadable,
+      palmpesaSigningSecret: palmpesaSigning.unreadable,
+      azampay: azam.unreadable,
+      selcom: selcom.unreadable,
+      flutterwave: flw.unreadable,
+      stripe: stripe.unreadable,
+      paypal: paypal.unreadable,
+      supabase: supabase.unreadable,
+      cpanel: cpanel.unreadable,
+      resend: resend.unreadable,
+      google: Boolean(row?.netlifyTokenEncrypted && !googleOauth.configured),
+      github: Boolean(row?.githubOauthEncrypted && !githubOauth.configured),
     },
     updatedBy: hosting.updatedAt && (!row?.updatedAt || new Date(hosting.updatedAt) > row.updatedAt)
       ? hosting.updatedBy

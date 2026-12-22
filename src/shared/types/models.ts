@@ -940,6 +940,7 @@ export interface IntegrationConfigSummary {
   primaryDomain: string;
   wildcardDomain: string;
   keySources?: Record<string, 'database' | 'env' | 'none'>;
+  unreadableKeys?: Record<string, boolean>;
   updatedBy?: string | null;
   updatedAt?: string | null;
 }

@@ -5859,8 +5859,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'Selcom Pay (Mobile Money · PalmPesa API v2)',
                           envVar: 'PALMPESA_API_TOKEN',
                           enabled: intForm.palmpesaEnabled,
-                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, palmpesaEnabled: v })),
+                          onToggle: (v: boolean) =>
+                            setIntForm((f) => ({
+                              ...f,
+                              palmpesaEnabled: v,
+                              gatewayRules: {
+                                ...f.gatewayRules,
+                                palmpesa: { ...f.gatewayRules.palmpesa, enabled: v },
+                              },
+                            })),
                           hasKey: Boolean(integrations?.hasPalmpesaKey),
+                          unreadable: Boolean(integrations?.unreadableKeys?.palmpesa),
                           masked: integrations?.maskedPalmpesaKey || 'Not set',
                           source: integrations?.keySources?.palmpesa,
                           value: intForm.palmpesaKey,
@@ -5873,8 +5882,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'AzamPay (Tanzania)',
                           envVar: 'AZAMPAY_API_KEY',
                           enabled: intForm.azampayEnabled,
-                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, azampayEnabled: v })),
+                          onToggle: (v: boolean) =>
+                            setIntForm((f) => ({
+                              ...f,
+                              azampayEnabled: v,
+                              gatewayRules: {
+                                ...f.gatewayRules,
+                                azampay: { ...f.gatewayRules.azampay, enabled: v },
+                              },
+                            })),
                           hasKey: Boolean(integrations?.hasAzampayKey),
+                          unreadable: Boolean(integrations?.unreadableKeys?.azampay),
                           masked: integrations?.maskedAzampayKey || 'Not set',
                           source: integrations?.keySources?.azampay,
                           value: intForm.azampayKey,
@@ -5887,8 +5905,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'Selcom Direct (Legacy — Off)',
                           envVar: 'SELCOM_API_KEY',
                           enabled: intForm.selcomEnabled,
-                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, selcomEnabled: v })),
+                          onToggle: (v: boolean) =>
+                            setIntForm((f) => ({
+                              ...f,
+                              selcomEnabled: v,
+                              gatewayRules: {
+                                ...f.gatewayRules,
+                                selcom: { ...f.gatewayRules.selcom, enabled: v },
+                              },
+                            })),
                           hasKey: Boolean(integrations?.hasSelcomKey),
+                          unreadable: Boolean(integrations?.unreadableKeys?.selcom),
                           masked: integrations?.maskedSelcomKey || 'Not set',
                           source: integrations?.keySources?.selcom,
                           value: intForm.selcomKey,
@@ -5901,8 +5928,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'Flutterwave (East Africa)',
                           envVar: 'FLUTTERWAVE_SECRET_KEY',
                           enabled: intForm.flutterwaveEnabled,
-                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, flutterwaveEnabled: v })),
+                          onToggle: (v: boolean) =>
+                            setIntForm((f) => ({
+                              ...f,
+                              flutterwaveEnabled: v,
+                              gatewayRules: {
+                                ...f.gatewayRules,
+                                flutterwave: { ...f.gatewayRules.flutterwave, enabled: v },
+                              },
+                            })),
                           hasKey: Boolean(integrations?.hasFlutterwaveKey),
+                          unreadable: Boolean(integrations?.unreadableKeys?.flutterwave),
                           masked: integrations?.maskedFlutterwaveKey || 'Not set',
                           source: integrations?.keySources?.flutterwave,
                           value: intForm.flutterwaveKey,
@@ -5916,8 +5952,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'Stripe (Visa / Mastercard)',
                           envVar: 'STRIPE_SECRET_KEY',
                           enabled: intForm.stripeEnabled,
-                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, stripeEnabled: v })),
+                          onToggle: (v: boolean) =>
+                            setIntForm((f) => ({
+                              ...f,
+                              stripeEnabled: v,
+                              gatewayRules: {
+                                ...f.gatewayRules,
+                                stripe: { ...f.gatewayRules.stripe, enabled: v },
+                              },
+                            })),
                           hasKey: Boolean(integrations?.hasStripeKey),
+                          unreadable: Boolean(integrations?.unreadableKeys?.stripe),
                           masked: integrations?.maskedStripeKey || 'Not set',
                           source: integrations?.keySources?.stripe,
                           value: intForm.stripeKey,
@@ -5931,8 +5976,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'PayPal (International)',
                           envVar: 'PAYPAL_CLIENT_SECRET',
                           enabled: intForm.paypalEnabled,
-                          onToggle: (v: boolean) => setIntForm((f) => ({ ...f, paypalEnabled: v })),
+                          onToggle: (v: boolean) =>
+                            setIntForm((f) => ({
+                              ...f,
+                              paypalEnabled: v,
+                              gatewayRules: {
+                                ...f.gatewayRules,
+                                paypal: { ...f.gatewayRules.paypal, enabled: v },
+                              },
+                            })),
                           hasKey: Boolean(integrations?.hasPaypalKey),
+                          unreadable: Boolean(integrations?.unreadableKeys?.paypal),
                           masked: integrations?.maskedPaypalKey || 'Not set',
                           source: integrations?.keySources?.paypal,
                           value: intForm.paypalKey,
@@ -5945,10 +5999,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         const gwRule = intForm.gatewayRules[gwId];
                         const testState = gw.testId ? providerTestResults[`int:${gw.testId}`] : undefined;
                         const isTesting = gw.testId ? testingProviderKey === `int:${gw.testId}` : false;
+                        const needsResave = gw.unreadable && !gw.hasKey;
                         return (
                           <div
                             key={gw.key}
-                            className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5"
+                            className={`p-4 rounded-xl border bg-slate-50 dark:bg-[#060B16] space-y-2.5 ${
+                              needsResave
+                                ? 'border-amber-400 dark:border-amber-500/60'
+                                : 'border-slate-200 dark:border-white/10'
+                            }`}
                           >
                             <label className="flex items-center justify-between text-xs font-bold">
                               <span>{gw.title}</span>
@@ -5960,12 +6019,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 className="accent-orange-500"
                               />
                             </label>
-                            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                            <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
                               <span>{gw.envVar}</span>
-                              <span className={gw.hasKey ? 'text-emerald-600 dark:text-emerald-400' : ''}>
-                                {gw.source === 'database' ? 'DB Encrypted' : gw.source === 'env' ? '.env' : 'Not set'}
+                              <span
+                                className={
+                                  gw.hasKey
+                                    ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                                    : needsResave
+                                    ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                                    : ''
+                                }
+                              >
+                                {gw.source === 'database'
+                                  ? 'DB Encrypted'
+                                  : gw.source === 'env'
+                                  ? '.env'
+                                  : needsResave
+                                  ? 'Key unreadable — re-save'
+                                  : 'Not set'}
                               </span>
                             </div>
+                            {needsResave && (
+                              <div className="rounded-lg border border-amber-300/80 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-800 dark:text-amber-200 leading-snug">
+                                Saved encrypted token could not be decrypted with the current server key. Paste the token again and click Save (or set {gw.envVar} in <span className="font-mono">.env</span>).
+                              </div>
+                            )}
                             <input
                               type="password"
                               disabled={!isSuperAdmin}
@@ -6032,7 +6110,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   <span>Test</span>
                                 </button>
                               )}
-                              {isSuperAdmin && gw.hasKey && gw.source === 'database' && (
+                              {isSuperAdmin && ((gw.hasKey && gw.source === 'database') || gw.unreadable) && (
                                 <button
                                   type="button"
                                   onClick={() => handleClearIntegrationSecret(gw.clearFlag, gw.title)}
@@ -6983,61 +7061,133 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           [
                             {
                               id: 'palmpesa' as PaymentGatewayId,
+                              envVar: 'PALMPESA_API_TOKEN',
                               enabled: intForm.palmpesaEnabled,
-                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, palmpesaEnabled: v })),
+                              onToggle: (v: boolean) =>
+                                setIntForm((f) => ({
+                                  ...f,
+                                  palmpesaEnabled: v,
+                                  gatewayRules: {
+                                    ...f.gatewayRules,
+                                    palmpesa: { ...f.gatewayRules.palmpesa, enabled: v },
+                                  },
+                                })),
                               keyVal: intForm.palmpesaKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, palmpesaKey: v })),
                               hasKey: Boolean(integrations?.hasPalmpesaKey),
+                              unreadable: Boolean(integrations?.unreadableKeys?.palmpesa),
+                              source: integrations?.keySources?.palmpesa,
+                              clearFlag: 'clearPalmpesaKey',
                               maskedKey: integrations?.maskedPalmpesaKey || '',
                               placeholder: 'PALMPESA_API_TOKEN (Required Token Key)',
                             },
                             {
                               id: 'azampay' as PaymentGatewayId,
+                              envVar: 'AZAMPAY_API_KEY',
                               enabled: intForm.azampayEnabled,
-                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, azampayEnabled: v })),
+                              onToggle: (v: boolean) =>
+                                setIntForm((f) => ({
+                                  ...f,
+                                  azampayEnabled: v,
+                                  gatewayRules: {
+                                    ...f.gatewayRules,
+                                    azampay: { ...f.gatewayRules.azampay, enabled: v },
+                                  },
+                                })),
                               keyVal: intForm.azampayKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, azampayKey: v })),
                               hasKey: Boolean(integrations?.hasAzampayKey),
+                              unreadable: Boolean(integrations?.unreadableKeys?.azampay),
+                              source: integrations?.keySources?.azampay,
+                              clearFlag: 'clearAzampayKey',
                               maskedKey: integrations?.maskedAzampayKey || '',
                               placeholder: 'Paste AzamPay API Key / Token',
                             },
                             {
                               id: 'selcom' as PaymentGatewayId,
+                              envVar: 'SELCOM_API_KEY',
                               enabled: intForm.selcomEnabled,
-                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, selcomEnabled: v })),
+                              onToggle: (v: boolean) =>
+                                setIntForm((f) => ({
+                                  ...f,
+                                  selcomEnabled: v,
+                                  gatewayRules: {
+                                    ...f.gatewayRules,
+                                    selcom: { ...f.gatewayRules.selcom, enabled: v },
+                                  },
+                                })),
                               keyVal: intForm.selcomKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, selcomKey: v })),
                               hasKey: Boolean(integrations?.hasSelcomKey),
+                              unreadable: Boolean(integrations?.unreadableKeys?.selcom),
+                              source: integrations?.keySources?.selcom,
+                              clearFlag: 'clearSelcomKey',
                               maskedKey: integrations?.maskedSelcomKey || '',
                               placeholder: 'Paste Selcom API Secret',
                             },
                             {
                               id: 'flutterwave' as PaymentGatewayId,
+                              envVar: 'FLUTTERWAVE_SECRET_KEY',
                               enabled: intForm.flutterwaveEnabled,
-                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, flutterwaveEnabled: v })),
+                              onToggle: (v: boolean) =>
+                                setIntForm((f) => ({
+                                  ...f,
+                                  flutterwaveEnabled: v,
+                                  gatewayRules: {
+                                    ...f.gatewayRules,
+                                    flutterwave: { ...f.gatewayRules.flutterwave, enabled: v },
+                                  },
+                                })),
                               keyVal: intForm.flutterwaveKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, flutterwaveKey: v })),
                               hasKey: Boolean(integrations?.hasFlutterwaveKey),
+                              unreadable: Boolean(integrations?.unreadableKeys?.flutterwave),
+                              source: integrations?.keySources?.flutterwave,
+                              clearFlag: 'clearFlutterwaveKey',
                               maskedKey: integrations?.maskedFlutterwaveKey || '',
                               placeholder: 'FLWSECK-...',
                             },
                             {
                               id: 'stripe' as PaymentGatewayId,
+                              envVar: 'STRIPE_SECRET_KEY',
                               enabled: intForm.stripeEnabled,
-                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, stripeEnabled: v })),
+                              onToggle: (v: boolean) =>
+                                setIntForm((f) => ({
+                                  ...f,
+                                  stripeEnabled: v,
+                                  gatewayRules: {
+                                    ...f.gatewayRules,
+                                    stripe: { ...f.gatewayRules.stripe, enabled: v },
+                                  },
+                                })),
                               keyVal: intForm.stripeKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, stripeKey: v })),
                               hasKey: Boolean(integrations?.hasStripeKey),
+                              unreadable: Boolean(integrations?.unreadableKeys?.stripe),
+                              source: integrations?.keySources?.stripe,
+                              clearFlag: 'clearStripeKey',
                               maskedKey: integrations?.maskedStripeKey || '',
                               placeholder: 'sk_live_...',
                             },
                             {
                               id: 'paypal' as PaymentGatewayId,
+                              envVar: 'PAYPAL_CLIENT_SECRET',
                               enabled: intForm.paypalEnabled,
-                              onToggle: (v: boolean) => setIntForm((f) => ({ ...f, paypalEnabled: v })),
+                              onToggle: (v: boolean) =>
+                                setIntForm((f) => ({
+                                  ...f,
+                                  paypalEnabled: v,
+                                  gatewayRules: {
+                                    ...f.gatewayRules,
+                                    paypal: { ...f.gatewayRules.paypal, enabled: v },
+                                  },
+                                })),
                               keyVal: intForm.paypalKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, paypalKey: v })),
                               hasKey: Boolean(integrations?.hasPaypalKey),
+                              unreadable: Boolean(integrations?.unreadableKeys?.paypal),
+                              source: integrations?.keySources?.paypal,
+                              clearFlag: 'clearPaypalKey',
                               maskedKey: integrations?.maskedPaypalKey || '',
                               placeholder: 'Paste PayPal Client Secret',
                             },
@@ -7045,23 +7195,55 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         ).map((gw) => {
                           const meta = GATEWAY_METADATA[gw.id];
                           const rule = intForm.gatewayRules[gw.id];
+                          const needsResave = gw.unreadable && !gw.hasKey;
                           return (
                             <div
                               key={gw.id}
-                              className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5"
+                              className={`p-4 rounded-xl border bg-slate-50 dark:bg-[#060B16] space-y-2.5 ${
+                                needsResave
+                                  ? 'border-amber-400 dark:border-amber-500/60'
+                                  : 'border-slate-200 dark:border-white/10'
+                              }`}
                             >
                               <label className="flex items-center justify-between text-xs font-bold">
                                 <span>{meta.label}</span>
                                 <input
                                   type="checkbox"
+                                  disabled={!isSuperAdmin}
                                   checked={gw.enabled}
                                   onChange={(e) => gw.onToggle(e.target.checked)}
                                   className="accent-orange-500"
                                 />
                               </label>
+                              <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                                <span>{gw.envVar}</span>
+                                <span
+                                  className={
+                                    gw.hasKey
+                                      ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                                      : needsResave
+                                      ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                                      : ''
+                                  }
+                                >
+                                  {gw.source === 'database'
+                                    ? 'DB Encrypted'
+                                    : gw.source === 'env'
+                                    ? '.env'
+                                    : needsResave
+                                    ? 'Key unreadable — re-save'
+                                    : 'Not set'}
+                                </span>
+                              </div>
+                              {needsResave && (
+                                <div className="rounded-lg border border-amber-300/80 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-800 dark:text-amber-200 leading-snug">
+                                  Saved encrypted token could not be decrypted with the current server key. Paste the token again and click Save (or set {gw.envVar} in <span className="font-mono">.env</span>).
+                                </div>
+                              )}
                               <p className="text-[10px] text-slate-400">{meta.description}</p>
                               <input
                                 type="password"
+                                disabled={!isSuperAdmin}
                                 value={gw.keyVal}
                                 onChange={(e) => gw.onKeyChange(e.target.value)}
                                 placeholder={gw.hasKey ? `Saved: ${gw.maskedKey}` : gw.placeholder}
@@ -7073,6 +7255,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 </label>
                                 <input
                                   type="text"
+                                  disabled={!isSuperAdmin}
                                   value={rule.supportedCountries.join(', ')}
                                   onChange={(e) =>
                                     updateGatewayRule(gw.id, {
@@ -7088,6 +7271,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                                     <input
                                       type="checkbox"
+                                      disabled={!isSuperAdmin}
                                       checked={rule.supportsMobileMoney}
                                       onChange={(e) =>
                                         updateGatewayRule(gw.id, {
@@ -7101,6 +7285,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                                     <input
                                       type="checkbox"
+                                      disabled={!isSuperAdmin}
                                       checked={rule.supportsCard}
                                       onChange={(e) =>
                                         updateGatewayRule(gw.id, { supportsCard: e.target.checked })
@@ -7111,6 +7296,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   </label>
                                 </div>
                               </div>
+                              {isSuperAdmin && ((gw.hasKey && gw.source === 'database') || gw.unreadable) && (
+                                <div className="pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleClearIntegrationSecret(gw.clearFlag, meta.label)}
+                                    className="px-2 py-1 rounded border border-red-200 dark:border-red-900/50 text-red-600 text-[10px] font-semibold"
+                                  >
+                                    Clear saved key
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -7271,6 +7467,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <span className="font-mono">
                               {integrations?.hasPalmpesaSigningSecret
                                 ? integrations.maskedPalmpesaSigningSecret
+                                : integrations?.unreadableKeys?.palmpesaSigningSecret
+                                ? 'Saved secret unreadable (optional — re-enter or clear)'
                                 : 'Not set (optional)'}
                             </span>
                           </p>
