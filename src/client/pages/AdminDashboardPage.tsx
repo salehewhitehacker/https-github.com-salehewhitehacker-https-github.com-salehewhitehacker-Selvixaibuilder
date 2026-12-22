@@ -2892,7 +2892,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 />
               )}
               {activeTab === 'ai-assistant' && (
-                <AdminAIAdminAssistantPanel token={token} />
+                <AdminAIAdminAssistantPanel
+                  token={token}
+                  onOpenAiSettings={() => setActiveTab('ai')}
+                />
               )}
               {activeTab === 'support-center' && (
                 <AdminSupportCenterPanel

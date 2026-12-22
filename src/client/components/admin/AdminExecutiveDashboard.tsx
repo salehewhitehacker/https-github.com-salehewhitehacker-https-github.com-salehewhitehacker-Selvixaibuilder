@@ -274,8 +274,8 @@ export const AdminExecutiveDashboard: React.FC<AdminExecutiveDashboardProps> = (
             </h2>
             <span className="text-[11px] text-slate-500 dark:text-slate-400 capitalize">{timeframe}</span>
           </div>
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-56 w-full min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <AreaChart data={series}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.18)" />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#94A3B8' }} />
@@ -297,8 +297,8 @@ export const AdminExecutiveDashboard: React.FC<AdminExecutiveDashboardProps> = (
             </h2>
             <span className="text-[11px] text-slate-500 dark:text-slate-400">Recorded calls</span>
           </div>
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-56 w-full min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <BarChart data={series}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.18)" />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#94A3B8' }} />

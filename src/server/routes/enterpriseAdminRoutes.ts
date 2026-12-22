@@ -17,7 +17,11 @@ import {
   requireAdminAuth,
   requireAdminRole,
 } from '../middleware/adminAuth.ts';
-import { answerAdminAssistantQuestion } from '../services/admin/aiAdminAssistantService.ts';
+import {
+  answerAdminAssistantQuestion,
+  type AssistantHistoryMessage,
+  getAdminAssistantStatus,
+} from '../services/admin/aiAdminAssistantService.ts';
 import { recordAuditLog } from '../services/admin/auditService.ts';
 import {
   checkPublicDnsTxtRecord,
@@ -640,7 +644,17 @@ enterpriseAdminRouter.patch(
   }
 );
 
-// 12. AI Admin Assistant (strictly backed by real PostgreSQL data)
+// 12. AI Admin Assistant (uses the platform's configured AI APIs grounded in real PostgreSQL data)
+enterpriseAdminRouter.get('/assistant/status', async (_req: AdminRequest, res) => {
+  try {
+    const status = await getAdminAssistantStatus();
+    res.json({ ok: true, ...status });
+  } catch (err) {
+    console.error('[AI Admin Assistant Status Error]', err);
+    res.status(500).json({ error: 'Unable to check AI provider status.' });
+  }
+});
+
 enterpriseAdminRouter.post('/assistant/ask', async (req: AdminRequest, res) => {
   try {
     const user = req.adminUser!;
@@ -649,7 +663,8 @@ enterpriseAdminRouter.post('/assistant/ask', async (req: AdminRequest, res) => {
       res.status(400).json({ error: 'Please enter a question for the AI Admin Assistant.' });
       return;
     }
-    const reply = await answerAdminAssistantQuestion(user.uid, user.role, question);
+    const rawHistory = Array.isArray(req.body?.history) ? (req.body.history as AssistantHistoryMessage[]) : undefined;
+    const reply = await answerAdminAssistantQuestion(user.uid, user.role, question, rawHistory);
     res.json({ ok: true, ...reply });
   } catch (err) {
     console.error('[AI Admin Assistant Error]', err);

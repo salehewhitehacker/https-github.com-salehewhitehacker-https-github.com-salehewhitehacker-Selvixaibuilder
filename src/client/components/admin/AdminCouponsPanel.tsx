@@ -11,6 +11,7 @@ interface AdminCouponsPanelProps {
 export const AdminCouponsPanel: React.FC<AdminCouponsPanelProps> = ({ token, canEdit, onNotify }) => {
   const [coupons, setCoupons] = useState<Awaited<ReturnType<typeof fetchCouponsApi>>['coupons']>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [code, setCode] = useState('');
   const [description, setDescription] = useState('');
   const [discountType, setDiscountType] = useState('percent');
@@ -19,11 +20,14 @@ export const AdminCouponsPanel: React.FC<AdminCouponsPanelProps> = ({ token, can
 
   const load = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await fetchCouponsApi(token);
       setCoupons(res.coupons);
     } catch (err) {
-      onNotify('err', err instanceof Error ? err.message : 'Failed to load coupons.');
+      const msg = err instanceof Error ? err.message : 'Failed to load coupons.';
+      setError(msg);
+      onNotify('err', msg);
     } finally {
       setLoading(false);
     }
@@ -43,6 +47,17 @@ export const AdminCouponsPanel: React.FC<AdminCouponsPanelProps> = ({ token, can
       void load();
     } catch (err) {
       onNotify('err', err instanceof Error ? err.message : 'Failed to create coupon.');
+    }
+  };
+
+  const handleToggle = async (id: number, isActive: boolean) => {
+    if (!canEdit) return;
+    try {
+      await toggleCouponApi(token, id, isActive);
+      onNotify('ok', `Coupon ${isActive ? 'activated' : 'paused'}.`);
+      void load();
+    } catch (err) {
+      onNotify('err', err instanceof Error ? err.message : 'Failed to update coupon.');
     }
   };
 
@@ -108,6 +123,17 @@ export const AdminCouponsPanel: React.FC<AdminCouponsPanelProps> = ({ token, can
           <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-400">
             <Loader2 className="w-4 h-4 animate-spin" /> Loading coupons...
           </div>
+        ) : error ? (
+          <div className="p-5 flex items-center justify-between gap-4 text-xs text-red-600 dark:text-red-300 bg-red-50/70 dark:bg-red-950/20">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-400/40 font-semibold hover:bg-red-500/25 shrink-0"
+            >
+              Retry
+            </button>
+          </div>
         ) : coupons.length === 0 ? (
           <div className="py-10 text-center text-xs text-slate-500">No discount codes created yet.</div>
         ) : (
@@ -124,7 +150,7 @@ export const AdminCouponsPanel: React.FC<AdminCouponsPanelProps> = ({ token, can
                 <button
                   type="button"
                   disabled={!canEdit}
-                  onClick={() => void toggleCouponApi(token, c.id, !c.isActive).then(load)}
+                  onClick={() => void handleToggle(c.id, !c.isActive)}
                   className={`px-3 py-1 rounded-md text-[11px] font-bold ${
                     c.isActive ? 'bg-emerald-500/20 text-emerald-500' : 'bg-slate-200 dark:bg-white/10 text-slate-500'
                   }`}

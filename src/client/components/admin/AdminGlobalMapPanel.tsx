@@ -42,20 +42,25 @@ function project(lon: number, lat: number): { x: number; y: number } {
 export const AdminGlobalMapPanel: React.FC<AdminGlobalMapPanelProps> = ({ token, onNotify }) => {
   const [data, setData] = useState<Awaited<ReturnType<typeof fetchGlobalMapData>> | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [selectedCountry, setSelectedCountry] = useState<string>('ALL');
 
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setData(await fetchGlobalMapData(token));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load global analytics.';
+      setError(msg);
+      onNotify('err', msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const run = async () => {
-      setLoading(true);
-      try {
-        setData(await fetchGlobalMapData(token));
-      } catch (err) {
-        onNotify('err', err instanceof Error ? err.message : 'Failed to load global analytics.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    void run();
+    void load();
   }, [token]);
 
   if (loading && !data) {
@@ -63,6 +68,20 @@ export const AdminGlobalMapPanel: React.FC<AdminGlobalMapPanelProps> = ({ token,
       <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
         <Loader2 className="w-4 h-4 animate-spin text-[#22D3EE]" />
         <span>Loading Global Distribution...</span>
+      </div>
+    );
+  }
+  if (error && !data) {
+    return (
+      <div className="rounded-xl border border-red-500/30 bg-red-50/70 dark:bg-red-950/20 p-5 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-4">
+        <span>{error}</span>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-400/40 font-semibold hover:bg-red-500/25 shrink-0"
+        >
+          Retry
+        </button>
       </div>
     );
   }

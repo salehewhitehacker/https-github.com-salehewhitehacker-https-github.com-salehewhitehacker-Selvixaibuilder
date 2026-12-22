@@ -31,6 +31,7 @@ export const AdminSystemHealthBackupPanel: React.FC<AdminSystemHealthBackupPanel
 }) => {
   const [data, setData] = useState<Awaited<ReturnType<typeof fetchSystemHealthData>> | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [backupNote, setBackupNote] = useState('');
   const [backupConfirm, setBackupConfirm] = useState(false);
   const [annTitle, setAnnTitle] = useState('');
@@ -40,10 +41,13 @@ export const AdminSystemHealthBackupPanel: React.FC<AdminSystemHealthBackupPanel
 
   const load = async () => {
     setLoading(true);
+    setError('');
     try {
       setData(await fetchSystemHealthData(token));
     } catch (err) {
-      onNotify('err', err instanceof Error ? err.message : 'Failed to load system health.');
+      const msg = err instanceof Error ? err.message : 'Failed to load system health.';
+      setError(msg);
+      onNotify('err', msg);
     } finally {
       setLoading(false);
     }
@@ -114,11 +118,36 @@ export const AdminSystemHealthBackupPanel: React.FC<AdminSystemHealthBackupPanel
     }
   };
 
+  const handleDeleteAnnouncement = async (id: string) => {
+    if (!canEdit) return;
+    try {
+      await deleteAnnouncementApi(token, id);
+      onNotify('ok', 'Announcement deleted.');
+      void load();
+    } catch (err) {
+      onNotify('err', err instanceof Error ? err.message : 'Failed to delete announcement.');
+    }
+  };
+
   if (loading && !data) {
     return (
       <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
         <Loader2 className="w-4 h-4 animate-spin text-[#22D3EE]" />
         <span>Loading Server &amp; Infrastructure Health...</span>
+      </div>
+    );
+  }
+  if (error && !data) {
+    return (
+      <div className="rounded-xl border border-red-500/30 bg-red-50/70 dark:bg-red-950/20 p-5 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-4">
+        <span>{error}</span>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-400/40 font-semibold hover:bg-red-500/25 shrink-0"
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -261,7 +290,7 @@ export const AdminSystemHealthBackupPanel: React.FC<AdminSystemHealthBackupPanel
                 {canEdit && (
                   <button
                     type="button"
-                    onClick={() => void deleteAnnouncementApi(token, a.id).then(load)}
+                    onClick={() => void handleDeleteAnnouncement(a.id)}
                     className="p-1 text-red-400 hover:bg-red-500/10 rounded"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
