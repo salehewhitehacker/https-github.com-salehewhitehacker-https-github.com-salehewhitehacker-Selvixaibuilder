@@ -5,14 +5,38 @@ const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 // Process-scoped fallback key when no explicit ADMIN_ENCRYPTION_KEY or SQL_PASSWORD is set
 const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32);
 
+function deriveKeyFromSeed(seed: string): Buffer {
+  return crypto.createHash('sha256').update(`selvix-aes-v1:${seed}`).digest();
+}
+
+function getCandidateCipherKeys(): Buffer[] {
+  const seeds = [
+    process.env.ADMIN_ENCRYPTION_KEY?.trim(),
+    process.env.SQL_PASSWORD?.trim(),
+    process.env.GEMINI_API_KEY?.trim(),
+    process.env.DATABASE_URL?.trim(),
+  ].filter((s): s is string => Boolean(s));
+
+  const seen = new Set<string>();
+  const keys: Buffer[] = [];
+  for (const seed of seeds) {
+    if (seen.has(seed)) continue;
+    seen.add(seed);
+    keys.push(deriveKeyFromSeed(seed));
+  }
+  keys.push(EPHEMERAL_FALLBACK_KEY);
+  return keys;
+}
+
 function getCipherKey(): Buffer {
   const seed =
     process.env.ADMIN_ENCRYPTION_KEY?.trim() ||
     process.env.SQL_PASSWORD?.trim() ||
-    process.env.GEMINI_API_KEY?.trim();
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.DATABASE_URL?.trim();
 
   if (!seed) return EPHEMERAL_FALLBACK_KEY;
-  return crypto.createHash('sha256').update(`selvix-aes-v1:${seed}`).digest();
+  return deriveKeyFromSeed(seed);
 }
 
 export function hashPassword(plain: string): string {
@@ -61,24 +85,31 @@ export function encryptSecret(plain: string): string {
 }
 
 export function decryptSecret(cipherText: string): string | null {
+  const parts = cipherText.split(':');
+  if (parts.length !== 3) return null;
+  const [ivHex, tagHex, dataHex] = parts;
+  let iv: Buffer;
+  let tag: Buffer;
+  let data: Buffer;
   try {
-    const parts = cipherText.split(':');
-    if (parts.length !== 3) return null;
-    const [ivHex, tagHex, dataHex] = parts;
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      getCipherKey(),
-      Buffer.from(ivHex, 'hex')
-    );
-    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(dataHex, 'hex')),
-      decipher.final(),
-    ]);
-    return decrypted.toString('utf8');
+    iv = Buffer.from(ivHex, 'hex');
+    tag = Buffer.from(tagHex, 'hex');
+    data = Buffer.from(dataHex, 'hex');
   } catch {
     return null;
   }
+
+  for (const key of getCandidateCipherKeys()) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      const decrypted = Buffer.concat([decipher.update(data), decipher.final()]);
+      return decrypted.toString('utf8');
+    } catch {
+      // Try next configured candidate key
+    }
+  }
+  return null;
 }
 
 export function maskApiKey(rawKey?: string | null): string {
