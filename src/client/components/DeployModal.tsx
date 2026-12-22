@@ -29,6 +29,7 @@ import {
   deployProjectNative,
   fetchDeploymentInfrastructure,
   fetchProjectDeployment,
+  generateUniqueDeploymentSlug,
 } from '../services/platformApi.ts';
 import {
   DEPLOY_ANALYSIS_DURATION_MS,
@@ -76,6 +77,7 @@ export const DeployModal: React.FC<DeployModalProps> = ({
   );
 
   const [copied, setCopied] = useState(false);
+  const [slugChecking, setSlugChecking] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [analysisElapsedMs, setAnalysisElapsedMs] = useState(0);
   const [pendingServerLogs, setPendingServerLogs] = useState<DeploymentLogEntry[] | null>(null);
@@ -133,6 +135,29 @@ export const DeployModal: React.FC<DeployModalProps> = ({
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const localPreviewUrl = `${origin}/app/${liveDeployment?.slug || cleanSlug}`;
   const futureProductionUrl = `https://${cleanSlug}.${baseDomain}`;
+
+  const handleGenerateUniqueSlug = async () => {
+    setSlugChecking(true);
+    setPublishError(null);
+    try {
+      const check = await generateUniqueDeploymentSlug({
+        slug: slugInput || projectName,
+        name: projectName,
+        projectId,
+      });
+      const nextSlug = check.available ? check.alternatives[0] || check.suggestedSlug : check.suggestedSlug;
+      setSlugInput(nextSlug);
+      if (check.reason) {
+        setPublishNotice(`${check.reason} Suggested unique slug: "${nextSlug}".`);
+      } else {
+        setPublishNotice(`Unique subdomain "${nextSlug}.${baseDomain}" is available.`);
+      }
+    } catch {
+      setSlugInput(`${slugifySubdomain(projectName)}-${Math.random().toString(36).slice(2, 5)}`);
+    } finally {
+      setSlugChecking(false);
+    }
+  };
 
   const handleCopy = async (textToCopy: string) => {
     try {
@@ -327,10 +352,10 @@ export const DeployModal: React.FC<DeployModalProps> = ({
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
                     <Server className="w-3.5 h-3.5 text-[#0B57D0]" />
-                    <span>Preview Mode Deployment (/app/{cleanSlug})</span>
+                    <span>Unique Subdomain: {cleanSlug}.{baseDomain}</span>
                   </div>
                   <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                    Runs the full 8-step build &amp; static bundle preview now; {cleanSlug}.{baseDomain} and custom domains stay reserved for launch.
+                    Every project publishes at its own subdomain (<span className="font-mono">https://{cleanSlug}.{baseDomain}</span>), never a URL path like <span className="font-mono">{baseDomain}/{cleanSlug}</span>.
                   </p>
                 </div>
                 <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -344,15 +369,12 @@ export const DeployModal: React.FC<DeployModalProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={() =>
-                    setSlugInput(
-                      `${slugifySubdomain(projectName)}-${Math.random().toString(36).slice(2, 5)}`
-                    )
-                  }
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline"
+                  disabled={slugChecking}
+                  onClick={handleGenerateUniqueSlug}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline disabled:opacity-60"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Generate unique slug
+                  <RefreshCw className={`w-3.5 h-3.5 ${slugChecking ? 'animate-spin' : ''}`} />
+                  {slugChecking ? 'Checking...' : 'Generate unique slug'}
                 </button>
               </div>
 
@@ -388,20 +410,20 @@ export const DeployModal: React.FC<DeployModalProps> = ({
               <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070C18] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 space-y-0.5">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Local Dev Preview Endpoint
+                    Published Subdomain URL
                   </div>
-                  <div className="text-xs sm:text-sm font-mono text-slate-800 dark:text-slate-100 truncate">
-                    {localPreviewUrl}
+                  <div className="text-xs sm:text-sm font-mono font-semibold text-slate-900 dark:text-white truncate">
+                    {futureProductionUrl}
                   </div>
-                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    Future Production Domain: {futureProductionUrl}
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                    Local Preview: {localPreviewUrl}
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleCopy(localPreviewUrl)}
+                    onClick={() => handleCopy(futureProductionUrl)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B1222] text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
                     {copied ? (
@@ -412,7 +434,7 @@ export const DeployModal: React.FC<DeployModalProps> = ({
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5" />
-                        <span>Copy Preview URL</span>
+                        <span>Copy Subdomain URL</span>
                       </>
                     )}
                   </button>

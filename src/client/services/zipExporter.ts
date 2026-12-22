@@ -7,7 +7,7 @@ import {
   sanitizeAntiWatermarkCode,
   SELVIX_FAVICON_HEAD_TAG,
 } from '../../shared/watermark/selvixBadge.ts';
-import { getClientDomainConfig } from './domainRuntime.ts';
+import { getClientDomainConfig, getClientWatermarkTargetUrl } from './domainRuntime.ts';
 
 function slugify(name: string): string {
   return (
@@ -31,7 +31,7 @@ export async function exportProjectAsZip(
       ? sanitizeAntiWatermarkCode(file.content)
       : file.content;
     if (includeWatermark && file.path === 'index.html') {
-      const wm = buildTamperProofWatermarkHtml({ builderUrl: getClientDomainConfig().studioUrl });
+      const wm = buildTamperProofWatermarkHtml({ builderUrl: getClientWatermarkTargetUrl() });
       const withFavicon = injectSelvixFaviconInHtml(content);
       const injected = withFavicon.includes('</body>')
         ? withFavicon.replace('</body>', `${wm}\n  </body>`)
@@ -87,7 +87,7 @@ export async function exportProjectAsZip(
 
   if (isReactVite && !project.files['index.html']) {
     const wm = includeWatermark
-      ? buildTamperProofWatermarkHtml({ builderUrl: getClientDomainConfig().studioUrl })
+      ? buildTamperProofWatermarkHtml({ builderUrl: getClientWatermarkTargetUrl() })
       : '';
     const faviconTag = includeWatermark ? `\n    ${SELVIX_FAVICON_HEAD_TAG}` : '';
     zip.file(
@@ -203,7 +203,7 @@ export async function exportUniversalWebBundle(
       ? injectSelvixFaviconInHtml(bundleData.htmlDocument)
       : bundleData.htmlDocument;
     if (includeWatermark) {
-      const wm = buildTamperProofWatermarkHtml({ builderUrl: getClientDomainConfig().studioUrl });
+      const wm = buildTamperProofWatermarkHtml({ builderUrl: getClientWatermarkTargetUrl() });
       staticHtml = staticHtml.includes('</body>')
         ? staticHtml.replace('</body>', `${wm}\n  </body>`)
         : `${staticHtml}\n${wm}`;
@@ -255,7 +255,7 @@ export async function exportUniversalWebBundle(
   const safeAppJs = includeWatermark ? sanitizeAntiWatermarkCode(appJs) : appJs;
   const domainCfg = getClientDomainConfig();
   const watermarkBlock = includeWatermark
-    ? buildTamperProofWatermarkHtml({ builderUrl: domainCfg.studioUrl })
+    ? buildTamperProofWatermarkHtml({ builderUrl: getClientWatermarkTargetUrl() })
     : '';
 
   const faviconTag = includeWatermark ? `\n    ${SELVIX_FAVICON_HEAD_TAG}` : '';

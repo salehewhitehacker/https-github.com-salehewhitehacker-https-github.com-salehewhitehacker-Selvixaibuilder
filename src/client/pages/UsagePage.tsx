@@ -71,7 +71,7 @@ export const UsagePage: React.FC<UsagePageProps> = ({
               {totalTokens.toLocaleString()}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-              Model: gemini-4-hydrogen
+              Engine: SELVIX AI
             </div>
           </div>
 
@@ -98,7 +98,7 @@ export const UsagePage: React.FC<UsagePageProps> = ({
                 : 'Not Configured'}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-              Server-side Gemini SDK
+              SELVIX AI Orchestration Engine
             </div>
           </div>
         </div>
@@ -131,7 +131,7 @@ export const UsagePage: React.FC<UsagePageProps> = ({
                     <th className="py-3 px-4 font-semibold">Timestamp</th>
                     <th className="py-3 px-4 font-semibold">Project</th>
                     <th className="py-3 px-4 font-semibold">Mode</th>
-                    <th className="py-3 px-4 font-semibold">Model</th>
+                    <th className="py-3 px-4 font-semibold">Engine</th>
                     <th className="py-3 px-4 font-semibold">Status</th>
                     <th className="py-3 px-4 font-semibold text-right">Tokens</th>
                     <th className="py-3 px-4 font-semibold text-right">Credits</th>
@@ -150,7 +150,7 @@ export const UsagePage: React.FC<UsagePageProps> = ({
                         {rec.mode}
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-300">
-                        {rec.model}
+                        SELVIX AI
                       </td>
                       <td className="py-3 px-4 font-semibold">
                         <span

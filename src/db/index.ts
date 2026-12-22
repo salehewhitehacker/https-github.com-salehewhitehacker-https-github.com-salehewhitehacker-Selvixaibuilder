@@ -2,13 +2,15 @@ import fs from 'fs';
 import path from 'path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
-import { Pool, type PoolClient } from 'pg';
+import { Pool, type PoolClient, type PoolConfig } from 'pg';
 import * as schema from './schema.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
   var _dbSchemaVerified: boolean | undefined;
   var _dbSchemaPromise: Promise<void> | undefined;
+  var _dbSchemaRetryAfter: number | undefined;
+  var _usingBuiltInCloudSqlFallback: boolean | undefined;
 }
 
 const trackedPoolClients = new WeakSet<PoolClient>();
@@ -26,8 +28,76 @@ const TRANSIENT_PG_ERROR_CODES = new Set([
   'EPIPE',
 ]);
 
+function isIpv6ConnectionRefusedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; message?: unknown; cause?: unknown };
+  const code = typeof record.code === 'string' ? record.code : '';
+  const msg = typeof record.message === 'string' ? record.message : '';
+  if (
+    (code === 'ECONNREFUSED' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH') &&
+    /:[0-9a-f]{0,4}:/i.test(msg)
+  ) {
+    return true;
+  }
+  return record.cause ? isIpv6ConnectionRefusedError(record.cause) : false;
+}
+
+function isAuthFailedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; message?: unknown; cause?: unknown };
+  const code = typeof record.code === 'string' ? record.code : '';
+  const msg = typeof record.message === 'string' ? record.message.toLowerCase() : '';
+  if (code === '28P01' || code === '28000' || msg.includes('password authentication failed')) {
+    return true;
+  }
+  return record.cause ? isAuthFailedError(record.cause) : false;
+}
+
+let lastDbOutageLogAt = 0;
+
+export function isDatabaseUnavailableError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if (isAuthFailedError(err) || isIpv6ConnectionRefusedError(err)) return true;
+  const record = err as { code?: unknown; message?: unknown; cause?: unknown };
+  const code = typeof record.code === 'string' ? record.code : '';
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'ENETUNREACH' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'ENOTFOUND' ||
+    code === 'ETIMEDOUT' ||
+    code === '57P03'
+  ) {
+    return true;
+  }
+  const msg = typeof record.message === 'string' ? record.message.toLowerCase() : '';
+  if (msg.includes('postgresql is not configured')) {
+    return true;
+  }
+  return record.cause ? isDatabaseUnavailableError(record.cause) : false;
+}
+
+export function formatPostgresConnectionError(err: unknown): string {
+  const rawMessage = err instanceof Error ? err.message : 'Unable to connect to PostgreSQL.';
+  if (isAuthFailedError(err)) {
+    return `${rawMessage} — Verify the PostgreSQL password in DATABASE_URL (URL-encode special characters like @ # : % / ? &; for Supabase pooler use username postgres.<project-ref>), or remove DATABASE_URL to use the built-in Cloud SQL variables.`;
+  }
+  if (isIpv6ConnectionRefusedError(err)) {
+    return `${rawMessage} — Direct IPv6 PostgreSQL host is unreachable from this network. Use the IPv4 Session Pooler URL (e.g. aws-0-<region>.pooler.supabase.com:5432 with user postgres.<project-ref> and ?sslmode=require).`;
+  }
+  return rawMessage;
+}
+
+export function logDatabaseUnavailableOnce(context: string, err: unknown): void {
+  const now = Date.now();
+  if (now - lastDbOutageLogAt < 60_000) return;
+  lastDbOutageLogAt = now;
+  console.warn(`[${context}] ${formatPostgresConnectionError(err)}`);
+}
+
 function isTransientConnectionError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
+  if (isAuthFailedError(err) || isIpv6ConnectionRefusedError(err)) return false;
   const record = err as { code?: unknown; message?: unknown; cause?: unknown };
   if (typeof record.code === 'string' && TRANSIENT_PG_ERROR_CODES.has(record.code)) {
     return true;
@@ -81,6 +151,8 @@ interface ParsedPgPoolConfig {
 
 function parsePostgresConnectionUrl(rawInput: string): ParsedPgPoolConfig | null {
   let cleaned = rawInput.trim();
+  // Strip accidental "DATABASE_URL=" prefix from pasted env entries
+  cleaned = cleaned.replace(/^DATABASE_URL\s*=\s*/i, '').trim();
   if (
     (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
     (cleaned.startsWith("'") && cleaned.endsWith("'"))
@@ -161,6 +233,65 @@ function isPrivateOrLocalDbHost(host?: string): boolean {
   return false;
 }
 
+function buildBuiltInCloudSqlPoolConfig() {
+  const sqlHost = process.env.SQL_HOST?.trim();
+  const sqlSslEnv = process.env.SQL_SSL?.trim().toLowerCase();
+  const enableHostSsl =
+    sqlSslEnv === 'require' || (sqlSslEnv === 'true' && !isPrivateOrLocalDbHost(sqlHost));
+  return {
+    host: sqlHost,
+    user: process.env.SQL_USER,
+    password: process.env.SQL_PASSWORD,
+    database: process.env.SQL_DB_NAME,
+    ...(enableHostSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+  };
+}
+
+function hasBuiltInCloudSqlFallback(): boolean {
+  const sqlHost = process.env.SQL_HOST?.trim() || '';
+  return Boolean(
+    sqlHost.startsWith('/app/cloudsql/') &&
+      process.env.SQL_USER?.trim() &&
+      process.env.SQL_DB_NAME?.trim()
+  );
+}
+
+function isUsingCustomDatabaseUrl(): boolean {
+  const rawDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
+  return Boolean(rawDatabaseUrl && parsePostgresConnectionUrl(rawDatabaseUrl));
+}
+
+function instantiatePgPool(poolConfig: PoolConfig): Pool {
+  const instance = new Pool({
+    ...poolConfig,
+    max: 10,
+    min: 0,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 15000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
+    maxLifetimeSeconds: 1800,
+  });
+
+  instance.on('connect', (client) => {
+    attachClientErrorGuard(client);
+  });
+
+  instance.on('acquire', (client) => {
+    attachClientErrorGuard(client);
+  });
+
+  instance.on('error', (err) => {
+    if (isTransientConnectionError(err)) {
+      console.warn('[PostgreSQL Pool] Idle connection recycled:', err.message);
+      return;
+    }
+    console.error('Unexpected error on idle SQL pool client:', err.message);
+  });
+
+  return instance;
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
     const rawDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
@@ -172,56 +303,43 @@ export const createPool = () => {
       );
     }
 
-    const sqlHost = process.env.SQL_HOST?.trim();
-    const sqlSslEnv = process.env.SQL_SSL?.trim().toLowerCase();
-    const enableHostSsl =
-      sqlSslEnv === 'require' || (sqlSslEnv === 'true' && !isPrivateOrLocalDbHost(sqlHost));
+    const useFallback = Boolean(global._usingBuiltInCloudSqlFallback) && hasBuiltInCloudSqlFallback();
+    const poolConfig =
+      !useFallback && parsedUrlConfig ? parsedUrlConfig : buildBuiltInCloudSqlPoolConfig();
 
-    const poolConfig = parsedUrlConfig
-      ? parsedUrlConfig
-      : {
-          host: sqlHost,
-          user: process.env.SQL_USER,
-          password: process.env.SQL_PASSWORD,
-          database: process.env.SQL_DB_NAME,
-          ...(enableHostSsl ? { ssl: { rejectUnauthorized: false } } : {}),
-        };
-
-    global._postgresPool = new Pool({
-      ...poolConfig,
-      max: 10,
-      min: 0,
-      idleTimeoutMillis: 10000,
-      connectionTimeoutMillis: 15000,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 10000,
-      maxLifetimeSeconds: 1800,
-    });
-
-    global._postgresPool.on('connect', (client) => {
-      attachClientErrorGuard(client);
-    });
-
-    global._postgresPool.on('acquire', (client) => {
-      attachClientErrorGuard(client);
-    });
-
-    global._postgresPool.on('error', (err) => {
-      if (isTransientConnectionError(err)) {
-        console.warn('[PostgreSQL Pool] Idle connection recycled:', err.message);
-        return;
-      }
-      console.error('Unexpected error on idle SQL pool client:', err.message);
-    });
+    global._postgresPool = instantiatePgPool(poolConfig);
   }
   return global._postgresPool;
 };
 
-const pool = createPool();
-export const db = drizzle(pool, { schema });
+let activePool = createPool();
+export let db = drizzle(activePool, { schema });
 
 export type DbInstance = typeof db;
 export type DbTransaction = Parameters<Parameters<DbInstance['transaction']>[0]>[0];
+
+function tryFallbackToBuiltInCloudSql(err: unknown): boolean {
+  if (global._usingBuiltInCloudSqlFallback) return false;
+  if (!isUsingCustomDatabaseUrl()) return false;
+  if (!hasBuiltInCloudSqlFallback()) return false;
+  if (!isDatabaseUnavailableError(err)) return false;
+
+  global._usingBuiltInCloudSqlFallback = true;
+  const oldPool = activePool;
+  const nextPool = instantiatePgPool(buildBuiltInCloudSqlPoolConfig());
+  global._postgresPool = nextPool;
+  activePool = nextPool;
+  db = drizzle(nextPool, { schema });
+  global._dbSchemaVerified = false;
+  global._dbSchemaRetryAfter = undefined;
+  global._dbSchemaPromise = undefined;
+
+  console.info(
+    '[PostgreSQL] Connected via built-in Cloud SQL for this AI Studio preview (configured DATABASE_URL host was unreachable from this network; production deployments still use DATABASE_URL).'
+  );
+  oldPool.end().catch(() => {});
+  return true;
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -254,17 +372,34 @@ export async function checkDatabaseHealth(): Promise<{
 
   try {
     await Promise.race([
-      pool.query('SELECT 1'),
+      activePool.query('SELECT 1'),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('Database health check timed out.')), 5000)
       ),
     ]);
     return { configured: true, connected: true };
   } catch (err) {
+    if (tryFallbackToBuiltInCloudSql(err)) {
+      try {
+        await Promise.race([
+          activePool.query('SELECT 1'),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Database health check timed out.')), 5000)
+          ),
+        ]);
+        return { configured: true, connected: true };
+      } catch (fallbackErr) {
+        return {
+          configured: true,
+          connected: false,
+          error: formatPostgresConnectionError(fallbackErr),
+        };
+      }
+    }
     return {
       configured: true,
       connected: false,
-      error: err instanceof Error ? err.message : 'Unable to connect to PostgreSQL.',
+      error: formatPostgresConnectionError(err),
     };
   }
 }
@@ -272,13 +407,16 @@ export async function checkDatabaseHealth(): Promise<{
 async function ensureDatabaseSchemaOnce(): Promise<void> {
   if (global._dbSchemaVerified) return;
   if (!isDatabaseConfigured()) return;
+  if (global._dbSchemaRetryAfter && Date.now() < global._dbSchemaRetryAfter) {
+    return;
+  }
   if (global._dbSchemaPromise) {
     return global._dbSchemaPromise;
   }
 
   global._dbSchemaPromise = (async () => {
     try {
-      const checkRes = await pool.query<{ tbl_cnt: number; col_cnt: number }>(
+      const checkRes = await activePool.query<{ tbl_cnt: number; col_cnt: number }>(
         `SELECT
            (SELECT count(*)::int FROM information_schema.tables
             WHERE table_schema = 'public'
@@ -299,18 +437,28 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
                 (table_name = 'user_projects' AND column_name = 'files_json') OR
                 (table_name = 'user_projects' AND column_name = 'messages_json') OR
                 (table_name = 'user_projects' AND column_name = 'versions_json') OR
-                (table_name = 'selvix_user_roles' AND column_name = 'id')
+                (table_name = 'selvix_user_roles' AND column_name = 'id') OR
+                (table_name = 'platform_integrations' AND column_name = 'palmpesa_enabled') OR
+                (table_name = 'platform_integrations' AND column_name = 'palmpesa_signing_secret_encrypted') OR
+                (table_name = 'ai_system_settings' AND column_name = 'watermark_target_url') OR
+                (table_name = 'payment_transactions' AND column_name = 'external_order_id') OR
+                (table_name = 'payment_transactions' AND column_name = 'processed_event_ids_json') OR
+                (table_name = 'payment_transactions' AND column_name = 'fulfilled_at') OR
+                (table_name = 'in_app_notifications' AND column_name = 'id') OR
+                (table_name = 'user_notification_states' AND column_name = 'id') OR
+                (table_name = 'notification_settings' AND column_name = 'sound_enabled') OR
+                (table_name = 'notification_media_assets' AND column_name = 'base64_data')
               )) AS col_cnt`
       );
       const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
       const colCount = checkRes.rows[0]?.col_cnt ?? 0;
-      if (tblCount >= 9 && colCount >= 4) {
+      if (tblCount >= 9 && colCount >= 14) {
         global._dbSchemaVerified = true;
         return;
       }
 
-      // Ensure chat/history columns exist even on incremental updates
-      await pool.query(`
+      // Ensure chat/history & additive PalmPesa payment columns exist even on incremental updates
+      await activePool.query(`
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS link_access TEXT NOT NULL DEFAULT 'view';
@@ -322,6 +470,73 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS preview_image TEXT;
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT false;
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
+
+        ALTER TABLE IF EXISTS ai_system_settings ADD COLUMN IF NOT EXISTS watermark_target_url TEXT;
+
+        ALTER TABLE IF EXISTS platform_integrations ADD COLUMN IF NOT EXISTS palmpesa_enabled BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS platform_integrations ADD COLUMN IF NOT EXISTS palmpesa_key_encrypted TEXT;
+        ALTER TABLE IF EXISTS platform_integrations ADD COLUMN IF NOT EXISTS palmpesa_signing_secret_encrypted TEXT;
+
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS customer_name TEXT;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS external_order_id TEXT;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS provider_reference TEXT;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS provider_channel TEXT;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS provider_status TEXT;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS failure_reason TEXT;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS last_event_id TEXT;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS processed_event_ids_json JSONB;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS status_url TEXT;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS fulfilled_at TIMESTAMP;
+        ALTER TABLE IF EXISTS payment_transactions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP;
+
+        CREATE INDEX IF NOT EXISTS idx_payment_transactions_external_order_id ON payment_transactions (external_order_id);
+
+        CREATE TABLE IF NOT EXISTS in_app_notifications (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          message TEXT NOT NULL,
+          image_url TEXT,
+          cta_label TEXT,
+          cta_url TEXT,
+          kind TEXT NOT NULL DEFAULT 'announcement',
+          target_mode TEXT NOT NULL DEFAULT 'all',
+          target_uids_json JSONB,
+          created_by TEXT NOT NULL DEFAULT 'system',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_in_app_notifications_created_at ON in_app_notifications (created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS user_notification_states (
+          id TEXT PRIMARY KEY,
+          notification_id TEXT NOT NULL,
+          user_uid TEXT NOT NULL,
+          read_at TIMESTAMP,
+          deleted_at TIMESTAMP,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_user_notification_states_user_uid ON user_notification_states (user_uid);
+        CREATE INDEX IF NOT EXISTS idx_user_notification_states_notif_id ON user_notification_states (notification_id);
+
+        CREATE TABLE IF NOT EXISTS notification_settings (
+          id TEXT PRIMARY KEY,
+          sound_enabled BOOLEAN NOT NULL DEFAULT true,
+          ringtone_asset_id TEXT,
+          ringtone_name TEXT,
+          ringtone_mime_type TEXT,
+          updated_by TEXT,
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS notification_media_assets (
+          id TEXT PRIMARY KEY,
+          asset_kind TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          original_name TEXT NOT NULL DEFAULT '',
+          base64_data TEXT NOT NULL,
+          byte_size INTEGER NOT NULL DEFAULT 0,
+          uploaded_by TEXT NOT NULL DEFAULT 'admin',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
       `).catch(() => {});
 
       const candidateSchemaPaths = [
@@ -337,21 +552,29 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
       }
       const schemaSql = fs.readFileSync(schemaPath, 'utf8');
       if (schemaSql.trim()) {
-        await pool.query(schemaSql);
+        await activePool.query(schemaSql);
         global._dbSchemaVerified = true;
         console.log('[PostgreSQL] Applied supabase/schema.sql to database.');
       }
     } catch (err) {
+      if (tryFallbackToBuiltInCloudSql(err)) {
+        return;
+      }
       const code =
         err && typeof err === 'object' && 'code' in err
           ? String((err as { code?: unknown }).code || '')
           : '';
-      const msg = err instanceof Error ? err.message : 'Unable to verify database schema.';
-      if (code === '42501' || msg.toLowerCase().includes('permission denied')) {
+      const rawMsg = err instanceof Error ? err.message : 'Unable to verify database schema.';
+      if (code === '42501' || rawMsg.toLowerCase().includes('permission denied')) {
         // Non-owner app roles cannot run DDL on schema public; avoid retrying on every request.
         global._dbSchemaVerified = true;
+      } else if (isAuthFailedError(err) || isIpv6ConnectionRefusedError(err)) {
+        // Pause repeated failing schema checks for 60s to prevent log spam while allowing recovery.
+        global._dbSchemaRetryAfter = Date.now() + 60_000;
+        logDatabaseUnavailableOnce('PostgreSQL Schema Check', err);
+        return;
       }
-      console.warn('[PostgreSQL Schema Check]', msg);
+      console.warn('[PostgreSQL Schema Check]', formatPostgresConnectionError(err));
     } finally {
       global._dbSchemaPromise = undefined;
     }
@@ -392,6 +615,10 @@ export async function withRlsContext<T>(
       });
     } catch (err) {
       lastError = err;
+      if (attempt < maxRetries && tryFallbackToBuiltInCloudSql(err)) {
+        await ensureDatabaseSchemaOnce();
+        continue;
+      }
       if (attempt < maxRetries && isTransientConnectionError(err)) {
         await sleep(350 * (attempt + 1));
         continue;

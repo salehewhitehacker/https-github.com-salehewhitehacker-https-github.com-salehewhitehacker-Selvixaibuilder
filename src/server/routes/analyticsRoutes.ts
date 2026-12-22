@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { isDatabaseUnavailableError, logDatabaseUnavailableOnce } from '../../db/index.ts';
 import type { AnalyticsDateRange } from '../../shared/types/models.ts';
 import {
   getWorkspaceAnalytics,
@@ -119,6 +120,11 @@ analyticsRouter.post('/track', async (req, res) => {
 
     res.json({ ok: true });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Analytics Track', err);
+      res.status(202).json({ ok: false, skipped: true });
+      return;
+    }
     console.error('[Analytics Track Error]', err);
     res.status(500).json({ error: 'Failed to record analytics event.' });
   }
@@ -153,6 +159,11 @@ analyticsRouter.get('/overview', async (req, res) => {
 
     res.json({ overview });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Analytics Overview', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Analytics Overview Error]', err);
     res.status(500).json({ error: 'Failed to load analytics overview.' });
   }

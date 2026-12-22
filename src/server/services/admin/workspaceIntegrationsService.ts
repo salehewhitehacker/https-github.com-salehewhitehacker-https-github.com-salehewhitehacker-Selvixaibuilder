@@ -153,6 +153,32 @@ export async function ensureWorkspaceIntegrationsSeeded(): Promise<void> {
             })
             .onConflictDoNothing({ target: workspaceIntegrationsCatalog.id });
         }
+      } else {
+        // Additive update for newly introduced integrations (never overwrites existing rows or user data)
+        const additiveIds = new Set(['snippe']);
+        for (const item of DEFAULT_WORKSPACE_INTEGRATIONS) {
+          if (!additiveIds.has(item.id)) continue;
+          await tx
+            .insert(workspaceIntegrationsCatalog)
+            .values({
+              id: item.id,
+              name: item.name,
+              category: item.category,
+              authType: item.authType,
+              googleService: item.googleService,
+              description: item.description,
+              logoUrl: item.logoUrl,
+              brandColor: item.brandColor,
+              apiKeyLabel: item.apiKeyLabel,
+              apiKeyPlaceholder: item.apiKeyPlaceholder,
+              isRecommended: item.isRecommended,
+              isFeatured: item.isFeatured,
+              isActive: item.isActive,
+              sortOrder: item.sortOrder,
+              updatedBy: 'system',
+            })
+            .onConflictDoNothing({ target: workspaceIntegrationsCatalog.id });
+        }
       }
     });
     integrationsCatalogSeeded = true;

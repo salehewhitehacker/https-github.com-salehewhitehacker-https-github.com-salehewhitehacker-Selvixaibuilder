@@ -19,9 +19,12 @@ import type {
   ProjectValidationSummary,
   ProjectVisibility,
   PublicPaymentMethodsDTO,
+  CustomDomainVerificationDTO,
+  ProductionUrlVerificationDTO,
   PublishedDeploymentDTO,
   ReferralSettingsDTO,
   ReferralSummaryDTO,
+  SlugAvailabilityDTO,
   UserIntegrationConnectionDTO,
   WatermarkEntitlementDTO,
   WorkspaceIntegrationCatalogItemDTO,
@@ -222,6 +225,99 @@ export async function fetchPublishedDeployments(
   return data.deployments ?? [];
 }
 
+export async function checkDeploymentSlugAvailability(params: {
+  slug: string;
+  projectId?: string;
+  name?: string;
+}): Promise<SlugAvailabilityDTO> {
+  const qs = new URLSearchParams({ slug: params.slug });
+  if (params.projectId) qs.set('projectId', params.projectId);
+  if (params.name) qs.set('name', params.name);
+  const res = await fetch(`/api/deployments/slug/check?${qs.toString()}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to check subdomain availability.');
+  return data as SlugAvailabilityDTO;
+}
+
+export async function generateUniqueDeploymentSlug(params: {
+  slug?: string;
+  name?: string;
+  projectId?: string;
+}): Promise<SlugAvailabilityDTO> {
+  const res = await fetch('/api/deployments/slug/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to generate unique subdomain.');
+  return data as SlugAvailabilityDTO;
+}
+
+export async function unpublishProjectDeploymentNative(params: {
+  projectId: string;
+  ownerUid: string;
+}): Promise<{ ok: boolean; deployment: PublishedDeploymentDTO | null }> {
+  const res = await fetch(`/api/deployments/${encodeURIComponent(params.projectId)}/unpublish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ownerUid: params.ownerUid }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to unpublish deployment.');
+  return data;
+}
+
+export async function verifyProductionDeploymentUrl(params: {
+  projectId: string;
+  slug: string;
+  customDomain?: string | null;
+}): Promise<ProductionUrlVerificationDTO> {
+  const res = await fetch(`/api/deployments/${encodeURIComponent(params.projectId)}/verify-url`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug: params.slug, customDomain: params.customDomain || null }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to verify production URL.');
+  return data.verification as ProductionUrlVerificationDTO;
+}
+
+export async function verifyCustomDomainNative(params: {
+  projectId: string;
+  ownerUid: string;
+  customDomain: string;
+}): Promise<CustomDomainVerificationDTO> {
+  const res = await fetch(
+    `/api/deployments/${encodeURIComponent(params.projectId)}/custom-domain/verify`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownerUid: params.ownerUid,
+        customDomain: params.customDomain,
+      }),
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to verify custom domain.');
+  return data as CustomDomainVerificationDTO;
+}
+
+export async function removeCustomDomainNative(params: {
+  projectId: string;
+  ownerUid: string;
+}): Promise<{ ok: boolean }> {
+  const qs = new URLSearchParams({ ownerUid: params.ownerUid });
+  const res = await fetch(
+    `/api/deployments/${encodeURIComponent(params.projectId)}/custom-domain?${qs.toString()}`,
+    { method: 'DELETE' }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to remove custom domain.');
+  return data;
+}
+
 export async function fetchPaymentMethods(countryCode?: string): Promise<PublicPaymentMethodsDTO> {
   const qs = countryCode ? `?country=${encodeURIComponent(countryCode)}` : '';
   const res = await fetch(`/api/payments/methods${qs}`);
@@ -233,6 +329,7 @@ export async function fetchPaymentMethods(countryCode?: string): Promise<PublicP
 export async function submitPaymentCheckout(payload: {
   userUid: string;
   userEmail: string;
+  customerName?: string;
   countryCode: string;
   paymentMethod: 'mobile_money' | 'card' | 'whatsapp';
   provider: string;
@@ -245,10 +342,13 @@ export async function submitPaymentCheckout(payload: {
 }): Promise<{
   ok: boolean;
   status: 'pending' | 'completed' | 'failed';
+  provider?: string;
+  providerStatus?: string;
+  orderId?: string;
   reference: string;
   checkoutUrl?: string;
   whatsappUrl?: string;
-  transaction: PaymentTransactionDTO;
+  transaction?: PaymentTransactionDTO;
   message: string;
 }> {
   const res = await fetch('/api/payments/checkout', {
@@ -258,6 +358,31 @@ export async function submitPaymentCheckout(payload: {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Checkout failed.');
+  return data;
+}
+
+export async function checkPalmPesaPaymentStatus(
+  orderId: string,
+  userUid?: string
+): Promise<{
+  ok: boolean;
+  status: 'pending' | 'completed' | 'failed';
+  providerStatus: string;
+  isFinal: boolean;
+  fulfilled: boolean;
+  fulfilledNow: boolean;
+  orderId: string;
+  reference: string;
+  failureReason?: string | null;
+  transaction?: PaymentTransactionDTO;
+  error?: string;
+}> {
+  const qs = userUid ? `?userUid=${encodeURIComponent(userUid)}` : '';
+  const res = await fetch(`/api/payments/palmpesa/status/${encodeURIComponent(orderId)}${qs}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && !data.providerStatus) {
+    throw new Error(data.error || 'Failed to check PalmPesa payment status.');
+  }
   return data;
 }
 

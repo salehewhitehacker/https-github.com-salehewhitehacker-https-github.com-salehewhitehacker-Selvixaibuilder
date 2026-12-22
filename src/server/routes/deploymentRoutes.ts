@@ -1,30 +1,52 @@
 import { Router } from 'express';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { withRlsContext } from '../../db/index.ts';
+import {
+  isDatabaseUnavailableError,
+  logDatabaseUnavailableOnce,
+  withRlsContext,
+} from '../../db/index.ts';
 import { deploymentRuns, publishedDeployments, users } from '../../db/schema.ts';
-import type { DeploymentEnvironment, DeploymentFramework } from '../../shared/types/models.ts';
+import type {
+  DeploymentEnvironment,
+  DeploymentFramework,
+  ProjectBuildConfigDTO,
+} from '../../shared/types/models.ts';
 import {
   hashVisitorId,
   inferDeviceType,
   inferTrafficSource,
   recordAnalyticsEvent,
 } from '../services/admin/analyticsService.ts';
-import { shouldShowWatermarkForUser } from '../services/admin/platformCatalogService.ts';
+import {
+  getEffectiveWatermarkTargetUrl,
+  shouldShowWatermarkForUser,
+} from '../services/admin/platformCatalogService.ts';
+import type { NextFunction, Request, Response } from 'express';
 import {
   buildProductionHtmlShell,
+  checkSlugAvailabilityForProject,
   deleteProjectDeployment,
+  detectProjectFramework,
   executeSelvixDeployment,
   getProjectDeploymentDashboardData,
+  removeCustomDomainForProject,
   rollbackDeploymentRun,
+  sanitizeProjectFiles,
   toPublishedDto,
+  unpublishProjectDeployment,
   updateProjectBuildConfig,
+  validateProjectStructure,
+  verifyCustomDomainForProject,
+  verifyProductionUrlReachability,
 } from '../services/deployment/selvixDeployEngine.ts';
 import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
 import {
+  extractProjectSubdomain,
   generateDockerSandboxSpec,
   generateNginxServerBlock,
   getDeploymentInfrastructureStatus,
   normalizeDeploySlug,
+  validateIncomingHostname,
 } from '../services/deployment/vpsInfrastructure.ts';
 import { sendDeploymentLiveEmail } from '../services/emailService.ts';
 
@@ -64,6 +86,70 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+async function buildOfflineWorkspaceFallback(params: {
+  projectId: string;
+  fallbackName?: string;
+  fallbackSlug?: string;
+  files?: Array<{ path: string; content: string }>;
+}) {
+  const infrastructure = await getDeploymentInfrastructureStatus();
+  const sanitized = params.files ? sanitizeProjectFiles(params.files) : [];
+  const detectedFramework = detectProjectFramework(sanitized);
+  const isStaticHtml = detectedFramework === 'html-css-js';
+  const slug = normalizeDeploySlug(params.fallbackSlug || params.fallbackName || params.projectId);
+  const config: ProjectBuildConfigDTO = {
+    projectId: params.projectId,
+    slug,
+    framework: 'auto',
+    detectedFramework,
+    buildCommand: isStaticHtml ? 'static-pack' : 'vite build',
+    installCommand: isStaticHtml ? 'none' : 'npm ci',
+    outputDirectory: isStaticHtml ? '.' : 'dist',
+    rootDirectory: '.',
+    nodeVersion: '22',
+    customDomain: null,
+    customDomainVerified: false,
+    autoSslEnabled: true,
+    environmentMode: 'local_dev',
+    runtimeType: 'static',
+    hostingPlan: 'starter',
+    cpuLimit: infrastructure.limits.maxCpuCores,
+    memoryLimitMb: infrastructure.limits.maxMemoryMb,
+    timeoutSec: infrastructure.limits.maxBuildTimeoutSec,
+    dbProvisioned: false,
+    envVarKeys: [],
+    updatedAt: new Date().toISOString(),
+  };
+  const validationPreview =
+    sanitized.length > 0 ? validateProjectStructure(sanitized, detectedFramework) : null;
+  const dockerSpec = generateDockerSandboxSpec({
+    slug: config.slug,
+    cpuCores: config.cpuLimit,
+    memoryMb: config.memoryLimitMb,
+    timeoutSec: config.timeoutSec,
+    buildCommand: config.buildCommand,
+  });
+  const nginxConfig = generateNginxServerBlock({
+    slug: config.slug,
+    baseDomain: infrastructure.hostingBaseDomain,
+    customDomain: config.customDomain,
+  });
+
+  return {
+    infrastructure,
+    config,
+    deployment: null,
+    history: [],
+    validationPreview,
+    databaseUnavailable: true,
+    blueprints: {
+      dockerfile: dockerSpec.dockerfile,
+      dockerRunCommand: dockerSpec.dockerRunCommand,
+      nginxConfig,
+    },
+  };
 }
 
 /**
@@ -129,6 +215,16 @@ deploymentRouter.get('/workspace/:projectId', async (req, res) => {
       res.status(403).json({ error: 'Unauthorized access to project deployment workspace.' });
       return;
     }
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Deployment Workspace Get', err);
+      const fallback = await buildOfflineWorkspaceFallback({
+        projectId: req.params.projectId.trim().slice(0, 120),
+        fallbackName: typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 120) : undefined,
+        fallbackSlug: typeof req.query.slug === 'string' ? req.query.slug.trim().slice(0, 100) : undefined,
+      });
+      res.json(fallback);
+      return;
+    }
     console.error('[Deployment Workspace Get Error]', err);
     res.status(500).json({ error: 'Failed to load deployment workspace.' });
   }
@@ -184,6 +280,22 @@ deploymentRouter.post('/workspace/:projectId/inspect', async (req, res) => {
   } catch (err) {
     if (err instanceof Error && err.message === 'FORBIDDEN') {
       res.status(403).json({ error: 'Unauthorized access to project deployment workspace.' });
+      return;
+    }
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Deployment Inspect', err);
+      const body = (req.body ?? {}) as {
+        name?: string;
+        slug?: string;
+        files?: Array<{ path: string; content: string }>;
+      };
+      const fallback = await buildOfflineWorkspaceFallback({
+        projectId: req.params.projectId.trim().slice(0, 120),
+        fallbackName: body.name,
+        fallbackSlug: body.slug,
+        files: Array.isArray(body.files) ? body.files : [],
+      });
+      res.json(fallback);
       return;
     }
     console.error('[Deployment Inspect Error]', err);
@@ -244,6 +356,11 @@ deploymentRouter.patch('/config/:projectId', async (req, res) => {
   } catch (err) {
     if (err instanceof Error && err.message === 'FORBIDDEN') {
       res.status(403).json({ error: 'Unauthorized to edit deployment configuration.' });
+      return;
+    }
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Deployment Config Update', err);
+      res.status(503).json({ error: 'Database is temporarily unavailable. Please try again shortly.' });
       return;
     }
     console.error('[Deployment Config Update Error]', err);
@@ -326,6 +443,11 @@ deploymentRouter.post('/publish', async (req, res) => {
       res.status(403).json({ error: 'Unauthorized to deploy this project.' });
       return;
     }
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Selvix Deploy', err);
+      res.status(503).json({ error: 'Database is temporarily unavailable. Please try again shortly.' });
+      return;
+    }
     console.error('[Selvix Deploy Error]', err);
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to run Selvix deployment pipeline.',
@@ -393,6 +515,11 @@ deploymentRouter.post('/redeploy', async (req, res) => {
       res.status(403).json({ error: 'Unauthorized to redeploy this project.' });
       return;
     }
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Selvix Redeploy', err);
+      res.status(503).json({ error: 'Database is temporarily unavailable. Please try again shortly.' });
+      return;
+    }
     console.error('[Selvix Redeploy Error]', err);
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to redeploy application.',
@@ -434,6 +561,11 @@ deploymentRouter.post('/rollback', async (req, res) => {
     }
     if (err instanceof Error && err.message === 'FORBIDDEN') {
       res.status(403).json({ error: 'Unauthorized to roll back this deployment.' });
+      return;
+    }
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Selvix Rollback', err);
+      res.status(503).json({ error: 'Database is temporarily unavailable. Please try again shortly.' });
       return;
     }
     console.error('[Selvix Rollback Error]', err);
@@ -480,6 +612,11 @@ deploymentRouter.delete('/:projectId', async (req, res) => {
       res.status(403).json({ error: 'Unauthorized to delete this deployment.' });
       return;
     }
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Selvix Delete Deployment', err);
+      res.status(503).json({ error: 'Database is temporarily unavailable. Please try again shortly.' });
+      return;
+    }
     console.error('[Selvix Delete Deployment Error]', err);
     res.status(500).json({ error: 'Failed to delete deployment.' });
   }
@@ -504,6 +641,11 @@ deploymentRouter.get('/by-project/:projectId', async (req, res) => {
     });
     res.json({ deployment });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Deployment Lookup', err);
+      res.status(503).json({ deployment: null, error: 'Database is temporarily unavailable.' });
+      return;
+    }
     console.error('[Deployment Lookup Error]', err);
     res.status(500).json({ error: 'Failed to lookup project deployment.' });
   }
@@ -542,6 +684,11 @@ deploymentRouter.get('/list', async (req, res) => {
 
     res.json({ deployments });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Deployments List', err);
+      res.status(503).json({ deployments: [], error: 'Database is temporarily unavailable.' });
+      return;
+    }
     console.error('[Deployments List Error]', err);
     res.status(500).json({ error: 'Failed to load published deployments.' });
   }
@@ -589,7 +736,7 @@ publicAppRouter.get('/:slug', async (req, res) => {
       }
     );
 
-    if (!deployment) {
+    if (!deployment || deployment.status === 'unpublished') {
       res.status(404).type('html').send(`<!doctype html>
 <html lang="en">
   <head>
@@ -601,8 +748,8 @@ publicAppRouter.get('/:slug', async (req, res) => {
   <body class="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6 font-sans">
     <div class="max-w-md w-full rounded-2xl border border-white/10 bg-[#0D1322] p-8 text-center space-y-4">
       <div class="text-xs font-mono uppercase tracking-widest text-orange-400">404 · SELVIX HOSTING</div>
-      <h1 class="text-2xl font-bold">Deployment Not Found</h1>
-      <p class="text-sm text-slate-400">No deployment exists at <span class="font-mono text-white">/app/${escapeHtml(slug)}</span> (future domain: <span class="font-mono text-orange-300">${escapeHtml(slug)}.${escapeHtml(baseDomain)}</span>).</p>
+      <h1 class="text-2xl font-bold">${deployment?.status === 'unpublished' ? 'Site Unpublished' : 'Deployment Not Found'}</h1>
+      <p class="text-sm text-slate-400">${deployment?.status === 'unpublished' ? 'This project has been unpublished by its owner.' : `No active project is published for <span class="font-mono text-orange-300">https://${escapeHtml(slug)}.${escapeHtml(baseDomain)}</span>. Publish your project from Selvix AI Builder to activate this unique subdomain.`}</p>
       <a href="/" class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#155EEF] hover:bg-blue-600 text-sm font-semibold">Open Selvix AI Builder</a>
     </div>
   </body>
@@ -662,6 +809,8 @@ publicAppRouter.get('/:slug', async (req, res) => {
         ? deployment.sourceFilesJson.find((f) => f.path.toLowerCase() === 'index.html')?.content
         : undefined;
 
+    const watermarkTargetUrl = await getEffectiveWatermarkTargetUrl(domainCfg.studioUrl);
+
     res.type('html').send(
       buildProductionHtmlShell({
         title: deployment.title,
@@ -672,7 +821,7 @@ publicAppRouter.get('/:slug', async (req, res) => {
         bundledCss: runOverride?.bundledCss ?? deployment.bundledCss,
         showWatermark,
         framework: activeFramework,
-        studioUrl: domainCfg.studioUrl,
+        studioUrl: watermarkTargetUrl,
         rawHtmlOverride: rawHtmlFile,
       })
     );
@@ -681,3 +830,284 @@ publicAppRouter.get('/:slug', async (req, res) => {
     res.status(500).send('Unable to load deployed application.');
   }
 });
+
+// Check subdomain availability & generate unique alternatives
+deploymentRouter.get('/slug/check', async (req, res) => {
+  try {
+    const slug = typeof req.query.slug === 'string' ? req.query.slug : '';
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    const fallbackName = typeof req.query.name === 'string' ? req.query.name : undefined;
+    const result = await checkSlugAvailabilityForProject({ slug, projectId, fallbackName });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to check subdomain availability.',
+    });
+  }
+});
+
+deploymentRouter.post('/slug/generate', async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as { slug?: string; name?: string; projectId?: string };
+    const result = await checkSlugAvailabilityForProject({
+      slug: body.slug || body.name || 'selvix-app',
+      fallbackName: body.name,
+      projectId: body.projectId,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to generate unique subdomain.',
+    });
+  }
+});
+
+// Unpublish active deployment without erasing build history
+deploymentRouter.post('/:projectId/unpublish', async (req, res) => {
+  try {
+    const projectId = String(req.params.projectId || '').trim();
+    const ownerUid = typeof req.body?.ownerUid === 'string' ? req.body.ownerUid.trim() : '';
+    if (!projectId || !ownerUid) {
+      res.status(400).json({ error: 'projectId and ownerUid are required.' });
+      return;
+    }
+    const result = await unpublishProjectDeployment({ projectId, ownerUid });
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to unpublish deployment.';
+    res.status(msg === 'FORBIDDEN' ? 403 : 400).json({ error: msg });
+  }
+});
+
+// Real HTTP/HTTPS + DNS + SSL reachability check (never fabricates "Published")
+deploymentRouter.post('/:projectId/verify-url', async (req, res) => {
+  try {
+    const slug = typeof req.body?.slug === 'string' ? req.body.slug.trim() : '';
+    const customDomain =
+      typeof req.body?.customDomain === 'string' ? req.body.customDomain.trim() : null;
+    if (!slug && !customDomain) {
+      res.status(400).json({ error: 'A deployment slug or custom domain is required.' });
+      return;
+    }
+    const verification = await verifyProductionUrlReachability({ slug, customDomain });
+    res.json({ verification });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to verify production URL.',
+    });
+  }
+});
+
+// Verify custom domain ownership (TXT + DNS) and prevent cross-project conflicts
+deploymentRouter.post('/:projectId/custom-domain/verify', async (req, res) => {
+  try {
+    const projectId = String(req.params.projectId || '').trim();
+    const ownerUid = typeof req.body?.ownerUid === 'string' ? req.body.ownerUid.trim() : '';
+    const customDomain =
+      typeof req.body?.customDomain === 'string' ? req.body.customDomain.trim() : '';
+    if (!projectId || !ownerUid || !customDomain) {
+      res.status(400).json({ error: 'projectId, ownerUid, and customDomain are required.' });
+      return;
+    }
+    const result = await verifyCustomDomainForProject({ projectId, ownerUid, customDomain });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Failed to verify custom domain.',
+    });
+  }
+});
+
+deploymentRouter.delete('/:projectId/custom-domain', async (req, res) => {
+  try {
+    const projectId = String(req.params.projectId || '').trim();
+    const ownerUid = typeof req.query.ownerUid === 'string' ? req.query.ownerUid.trim() : '';
+    if (!projectId || !ownerUid) {
+      res.status(400).json({ error: 'projectId and ownerUid are required.' });
+      return;
+    }
+    const result = await removeCustomDomainForProject({ projectId, ownerUid });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to remove custom domain.',
+    });
+  }
+});
+
+function isStudioOrPreviewHost(hostname: string, studioDomain: string, baseDomain: string): boolean {
+  if (!hostname) return true;
+  if (
+    hostname === studioDomain ||
+    hostname === baseDomain ||
+    hostname === `www.${baseDomain}` ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '0.0.0.0' ||
+    hostname.endsWith('.run.app') ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Hostname-based production routing middleware.
+ * Routes https://<slug>.builder.selvixtech.online (and verified custom domains) directly
+ * to the published project WITHOUT redirecting to /app/<slug>, while leaving
+ * the studio host, /api/*, OAuth callbacks, and local previews untouched.
+ */
+export function createHostnameRoutingMiddleware() {
+  let cachedDomainCfg: { cfg: Awaited<ReturnType<typeof getEffectiveDomainConfig>>; expiresAt: number } | null = null;
+
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const rawHost =
+        (typeof req.headers['x-forwarded-host'] === 'string'
+          ? req.headers['x-forwarded-host']
+          : req.get('host')) || '';
+      const hostname = validateIncomingHostname(rawHost);
+      if (!hostname) {
+        next();
+        return;
+      }
+
+      // Fast-path zero-DB bypass for local dev, AI Studio preview hosts, IP literals, and health checks
+      if (
+        req.path === '/api/health' ||
+        hostname === 'localhost' ||
+        hostname === '127.0.0.1' ||
+        hostname === '0.0.0.0' ||
+        hostname.endsWith('.run.app') ||
+        hostname.endsWith('.localhost') ||
+        hostname.endsWith('.local') ||
+        /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)
+      ) {
+        next();
+        return;
+      }
+
+      if (!cachedDomainCfg || Date.now() >= cachedDomainCfg.expiresAt) {
+        const freshCfg = await getEffectiveDomainConfig();
+        cachedDomainCfg = { cfg: freshCfg, expiresAt: Date.now() + 30_000 };
+      }
+      const domainCfg = cachedDomainCfg.cfg;
+
+      if (isStudioOrPreviewHost(hostname, domainCfg.studioDomain, domainCfg.publishDomain)) {
+        next();
+        return;
+      }
+
+      // Block tenant subdomains from hitting platform API / admin / auth endpoints
+      if (/^\/(api|admin|auth)(\/|$)/i.test(req.path)) {
+        res.status(403).json({ error: 'Platform API routes are not accessible on project subdomains.' });
+        return;
+      }
+
+      const subdomainSlug = extractProjectSubdomain(hostname, domainCfg.publishDomain);
+      const deployment = await withRlsContext('public', 'system_analytics', async (tx) => {
+        if (subdomainSlug) {
+          const rows = await tx
+            .select()
+            .from(publishedDeployments)
+            .where(eq(publishedDeployments.slug, subdomainSlug))
+            .limit(1);
+          return rows[0] ?? null;
+        }
+
+        // Otherwise check custom domain mapping
+        const rows = await tx
+          .select()
+          .from(publishedDeployments)
+          .where(eq(publishedDeployments.customDomain, hostname))
+          .limit(1);
+        return rows[0] ?? null;
+      });
+
+      if (!deployment || deployment.status === 'unpublished') {
+        res.status(404).type('html').send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Site Not Found — Selvix Hosting</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6 font-sans">
+    <div class="max-w-md w-full rounded-2xl border border-white/10 bg-[#0D1322] p-8 text-center space-y-4">
+      <div class="text-xs font-mono uppercase tracking-widest text-orange-400">404 · SELVIX HOSTING</div>
+      <h1 class="text-2xl font-bold">${deployment?.status === 'unpublished' ? 'Project Unpublished' : 'Project Not Found'}</h1>
+      <p class="text-sm text-slate-400">No active published site is mapped to <span class="font-mono text-white">${escapeHtml(hostname)}</span>.</p>
+      <a href="${escapeHtml(domainCfg.studioUrl)}" class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#155EEF] hover:bg-blue-600 text-sm font-semibold">Open Selvix AI Builder</a>
+    </div>
+  </body>
+</html>`);
+        return;
+      }
+
+      if (deployment.status === 'suspended') {
+        res.status(403).type('html').send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Site Suspended — Selvix Hosting</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6 font-sans">
+    <div class="max-w-md w-full rounded-2xl border border-red-500/30 bg-[#0D1322] p-8 text-center space-y-4">
+      <div class="text-xs font-mono uppercase tracking-widest text-red-400">403 · SELVIX MODERATION</div>
+      <h1 class="text-2xl font-bold">Site Suspended</h1>
+      <p class="text-sm text-slate-400"><span class="font-mono text-white">${escapeHtml(hostname)}</span> has been suspended.</p>
+    </div>
+  </body>
+</html>`);
+        return;
+      }
+
+      // Increment visit counter asynchronously so responses remain fast
+      void withRlsContext('public', 'system_analytics', async (tx) => {
+        await tx
+          .update(publishedDeployments)
+          .set({ visitsCount: sql`${publishedDeployments.visitsCount} + 1` })
+          .where(eq(publishedDeployments.slug, deployment.slug));
+      }).catch(() => {});
+
+      const showWatermark = await shouldShowWatermarkForUser(
+        deployment.ownerUid,
+        deployment.projectId
+      );
+
+      const activeFramework = deployment.framework ?? 'react-vite';
+      const rawHtmlFile =
+        activeFramework === 'html-css-js' && Array.isArray(deployment.sourceFilesJson)
+          ? deployment.sourceFilesJson.find((f) => f.path.toLowerCase() === 'index.html')?.content
+          : undefined;
+
+      const watermarkTargetUrl = await getEffectiveWatermarkTargetUrl(domainCfg.studioUrl);
+
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      res.setHeader('X-Selvix-Deployment', deployment.slug);
+      res.type('html').send(
+        buildProductionHtmlShell({
+          title: deployment.title,
+          slug: deployment.slug,
+          projectId: deployment.projectId,
+          ownerUid: deployment.ownerUid,
+          bundledCode: deployment.bundledCode,
+          bundledCss: deployment.bundledCss,
+          showWatermark,
+          framework: activeFramework,
+          studioUrl: watermarkTargetUrl,
+          rawHtmlOverride: rawHtmlFile,
+        })
+      );
+    } catch {
+      res.status(503).send('Published site routing is temporarily unavailable. Please try again shortly.');
+    }
+  };
+}

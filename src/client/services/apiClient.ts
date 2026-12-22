@@ -38,6 +38,16 @@ export async function checkServerHealth(): Promise<HealthResponse> {
   return res.json();
 }
 
+export async function fetchAvailableAIProviders(): Promise<
+  import('../../shared/types/models.ts').AvailableAIProvidersResponseDTO
+> {
+  const res = await fetch('/api/ai/providers');
+  if (!res.ok) {
+    throw new Error('Unable to load configured AI providers.');
+  }
+  return res.json();
+}
+
 export function uploadAndScanAttachments(
   params: {
     userId: string;
@@ -112,6 +122,81 @@ export async function generateProjectWithAI(
   }
 
   return data as AIBuildResponse;
+}
+
+export async function generateProjectWithAIStream(
+  payload: AIBuildRequest,
+  onEvent: (event: import('../../shared/types/models.ts').AIExecutionStreamEvent) => void,
+  signal?: AbortSignal
+): Promise<AIBuildResponse> {
+  const res = await fetch('/api/ai/generate/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(
+      typeof data.error === 'string' && data.error
+        ? data.error
+        : `AI stream failed with status ${res.status}.`
+    );
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalResult: AIBuildResponse | null = null;
+  let streamError: string | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const blocks = buffer.split('\n\n');
+    buffer = blocks.pop() ?? '';
+
+    for (const block of blocks) {
+      const lines = block.split('\n');
+      let eventName = 'message';
+      let dataLine = '';
+      for (const line of lines) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+      }
+      if (!dataLine) continue;
+      try {
+        const parsed = JSON.parse(dataLine);
+        if (eventName === 'step') {
+          onEvent(parsed);
+        } else if (eventName === 'result') {
+          finalResult = parsed as AIBuildResponse;
+        } else if (eventName === 'error') {
+          streamError = typeof parsed?.error === 'string' ? parsed.error : 'AI build failed.';
+        }
+      } catch {
+        // Ignore partial or malformed keepalive chunks
+      }
+    }
+  }
+
+  if (streamError) throw new Error(streamError);
+  if (!finalResult) throw new Error('AI execution stream ended before returning a result.');
+  return finalResult;
+}
+
+export async function cancelAIBuildRun(runId: string): Promise<boolean> {
+  if (!runId) return false;
+  const res = await fetch('/api/ai/cancel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ runId }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return Boolean(res.ok && data?.cancelled);
 }
 
 export async function bundleProjectForPreview(

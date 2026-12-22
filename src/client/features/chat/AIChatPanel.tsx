@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Code2,
   Copy,
   Cpu,
   Crosshair,
@@ -16,7 +17,7 @@ import {
   FileCode2,
   FileText,
   History,
-  Loader2,
+  ListChecks,
   Maximize2,
   MessageSquare,
   MoreHorizontal,
@@ -25,7 +26,8 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  Square,
+  ShieldAlert,
+  Sparkles,
   ThumbsDown,
   ThumbsUp,
   Undo2,
@@ -35,6 +37,9 @@ import {
 } from 'lucide-react';
 import { getStackCatalogEntry } from '../../../shared/runtime/stackCatalog.ts';
 import type {
+  AIExecutionMode,
+  AIExecutionStreamEvent,
+  AIImplementationPlan,
   CollaboratorRole,
   ConversationMessage,
   DatabaseTargetId,
@@ -57,6 +62,10 @@ import {
   type LightboxImageItem,
 } from '../../components/ImageLightboxModal.tsx';
 import { useAttachments } from '../../hooks/useAttachments.ts';
+import { ExecutionProgressCard } from './ExecutionProgressCard.tsx';
+import { ImplementationPlanCard } from './ImplementationPlanCard.tsx';
+
+export type ChatComposerMode = 'build' | 'chat' | 'plan';
 
 interface AIChatPanelProps {
   projectId: string;
@@ -67,6 +76,10 @@ interface AIChatPanelProps {
   messages: ConversationMessage[];
   versions?: ProjectVersion[];
   isGenerating: boolean;
+  liveEvents?: AIExecutionStreamEvent[];
+  liveStartedAtMs?: number | null;
+  liveExecutionMode?: AIExecutionMode;
+  liveSelectedAgents?: string[];
   errorMessage: string | null;
   aiConfigured: boolean | null;
   historyOpen?: boolean;
@@ -80,9 +93,11 @@ interface AIChatPanelProps {
   onOpenStackSelector?: () => void;
   onSendPrompt: (
     prompt: string,
-    mode: 'build' | 'plan',
-    attachments?: PromptAttachment[]
+    mode: ChatComposerMode,
+    attachments?: PromptAttachment[],
+    approvedPlanText?: string
   ) => void;
+  onUpdatePlanSpec?: (messageId: string, planSpec: AIImplementationPlan) => void;
   onStopGeneration: () => void;
   onSelectFile: (path: string) => void;
   onRestoreVersion?: (versionId: string) => void;
@@ -94,11 +109,30 @@ interface AIChatPanelProps {
   onClearError: () => void;
 }
 
-const THINKING_PHASES = [
-  'Architect is analyzing requirements, stack & data model...',
-  'Coder is writing modular production files & tests...',
-  'Sandbox Validator is running compiler & syntax verification...',
-  'Finalizing workspace update...',
+const MODE_OPTIONS: Array<{
+  id: ChatComposerMode;
+  label: string;
+  hint: string;
+  placeholder: string;
+}> = [
+  {
+    id: 'build',
+    label: 'Build',
+    hint: 'Edits project files directly',
+    placeholder: 'Describe what to build or update...',
+  },
+  {
+    id: 'chat',
+    label: 'Chat',
+    hint: 'Ask & analyze — no file edits',
+    placeholder: 'Ask about your code, errors, or architecture...',
+  },
+  {
+    id: 'plan',
+    label: 'Plan',
+    hint: 'Review blueprint before building',
+    placeholder: 'Describe a feature to plan before coding...',
+  },
 ];
 
 function formatRelativeTime(isoDate: string): string {
@@ -214,6 +248,10 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   messages,
   versions = [],
   isGenerating,
+  liveEvents = [],
+  liveStartedAtMs = null,
+  liveExecutionMode,
+  liveSelectedAgents = [],
   errorMessage,
   aiConfigured,
   historyOpen: controlledHistoryOpen,
@@ -226,6 +264,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   targetDatabase = 'auto',
   onOpenStackSelector,
   onSendPrompt,
+  onUpdatePlanSpec,
   onStopGeneration,
   onSelectFile,
   onRestoreVersion,
@@ -238,15 +277,13 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
 }) => {
   const { getStackLogo } = useStackStudioLogos();
   const [input, setInput] = useState('');
-  const [mode, setMode] = useState<'build' | 'plan'>('build');
-  const [expandedPlans, setExpandedPlans] = useState<Record<string, boolean>>({});
+  const [mode, setMode] = useState<ChatComposerMode>('build');
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [openRevertCardIds, setOpenRevertCardIds] = useState<Record<string, boolean>>({});
   const [dismissedRevertIds, setDismissedRevertIds] = useState<Record<string, boolean>>({});
   const [revertedMsgId, setRevertedMsgId] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [openMoreMenuId, setOpenMoreMenuId] = useState<string | null>(null);
-  const [thinkingStep, setThinkingStep] = useState(0);
   const [internalHistoryOpen, setInternalHistoryOpen] = useState(false);
   const [internalHistoryTab, setInternalHistoryTab] = useState<'timeline' | 'projects'>('timeline');
   const [historySearch, setHistorySearch] = useState('');
@@ -419,18 +456,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
 
   useEffect(() => {
     scrollToBottom('smooth');
-  }, [messages.length, isGenerating, projectId]);
-
-  useEffect(() => {
-    if (!isGenerating) {
-      setThinkingStep(0);
-      return;
-    }
-    const timer = setInterval(() => {
-      setThinkingStep((prev) => (prev + 1) % THINKING_PHASES.length);
-    }, 1600);
-    return () => clearInterval(timer);
-  }, [isGenerating]);
+  }, [messages.length, isGenerating, liveEvents.length, projectId]);
 
   const handleFeedScroll = () => {
     const el = feedRef.current;
@@ -484,9 +510,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
     }
   };
 
-  const togglePlan = (id: string) => {
-    setExpandedPlans((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
-  };
+  const activeModeMeta = MODE_OPTIONS.find((m) => m.id === mode) ?? MODE_OPTIONS[0];
 
   const resolveVersionForMessage = (msg: ConversationMessage): ProjectVersion | undefined => {
     if (msg.versionId) {
@@ -524,53 +548,62 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
 
   return (
     <div className="relative flex flex-col h-full bg-white dark:bg-[#070B14] border-r border-slate-200 dark:border-white/10">
-      {/* Header */}
-      <div className="h-11 px-3 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xs font-bold tracking-tight text-slate-900 dark:text-white truncate">
-            Selvix Chat
-          </span>
-          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            <span aria-hidden="true">· </span>
-            {aiConfigured === false ? 'Key needed' : 'Multi-Agent'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
+      {/* Clean White Header with AI Chat / History tabs & New Conversation */}
+      <div className="h-11 px-2.5 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] flex items-center justify-between gap-1.5 shrink-0">
+        <div className="flex items-center gap-0.5 bg-slate-100/90 dark:bg-white/[0.06] p-0.5 rounded-lg">
           <button
             type="button"
-            onClick={() => setHistoryOpen((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-              historyOpen
-                ? 'bg-[#0B57D0] text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.07]'
+            onClick={() => setHistoryOpen(false)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+              !historyOpen
+                ? 'bg-white dark:bg-[#131C31] text-slate-900 dark:text-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
-            title="Switch between saved project chats"
           >
-            <History className="w-3.5 h-3.5" />
+            <MessageSquare className="w-3 h-3" />
+            <span>AI Chat</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+              historyOpen
+                ? 'bg-white dark:bg-[#131C31] text-slate-900 dark:text-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+            title="View prompt history, snapshots, and all saved projects"
+          >
+            <History className="w-3 h-3" />
             <span>History</span>
-            <span
-              className={`tabular-nums text-[10px] px-1 rounded ${
-                historyOpen
-                  ? 'bg-white/20 text-white'
-                  : 'bg-slate-200/80 dark:bg-white/10 text-slate-600 dark:text-slate-300'
-              }`}
-            >
+            <span className="tabular-nums text-[10px] opacity-65">
               {projects.length}
             </span>
           </button>
+        </div>
 
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] pr-1">
+            <Sparkles className="w-3 h-3" />
+            <span>SELVIX AI</span>
+          </span>
+          {aiConfigured === false && (
+            <span className="text-[10px] font-medium text-orange-600 dark:text-orange-400">
+              Offline
+            </span>
+          )}
           <button
             type="button"
             onClick={() => {
               setHistoryOpen(false);
               onNewChatProject();
             }}
-            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.07] transition-colors"
-            title="Start new project chat"
-            aria-label="Start new project chat"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.04] hover:bg-slate-50 dark:hover:bg-white/[0.08] text-[11px] font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+            title="Start a new conversation (previous chat stays saved in History)"
+            aria-label="Start new conversation"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3 h-3" />
+            <span className="hidden sm:inline">New</span>
           </button>
         </div>
       </div>
@@ -933,7 +966,6 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
 
         {messages.map((msg, idx) => {
             const isUser = msg.role === 'user';
-            const planOpen = expandedPlans[msg.id] ?? true;
             const toolsOpen = expandedTools[msg.id] ?? false;
             const isLatestAssistant =
               !isUser &&
@@ -959,8 +991,8 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   ref={(el) => {
                     messageRefs.current[msg.id] = el;
                   }}
-                  className={`ml-8 rounded-2xl rounded-tr-sm bg-[#0B57D0] text-white px-3.5 py-2.5 space-y-2 shadow-sm transition-all ${
-                    highlightedMsgId === msg.id ? 'ring-2 ring-orange-400 ring-offset-2 dark:ring-offset-[#070B14]' : ''
+                  className={`ml-6 rounded-2xl rounded-tr-md bg-[#F4F6F8] dark:bg-white/[0.06] border border-slate-200/85 dark:border-white/10 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 space-y-2 transition-all ${
+                    highlightedMsgId === msg.id ? 'ring-2 ring-orange-400/70 ring-offset-2 dark:ring-offset-[#070B14]' : ''
                   }`}
                 >
                   {msg.attachments && msg.attachments.length > 0 && (
@@ -979,7 +1011,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                                   index: Math.max(0, vIdx),
                                 });
                               }}
-                              className="group relative w-16 h-16 rounded-lg overflow-hidden border border-white/25 hover:border-white transition-all focus:outline-none"
+                              className="group relative w-16 h-16 rounded-lg overflow-hidden border border-slate-200 dark:border-white/15 hover:border-[#0B57D0] transition-all focus:outline-none"
                               title="Click to preview, zoom, or annotate image"
                             >
                               <img
@@ -997,12 +1029,12 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                         return (
                           <div
                             key={att.id}
-                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/15 border border-white/20 text-[11px] font-medium max-w-full"
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-white/10 border border-slate-200 dark:border-white/15 text-[11px] font-medium text-slate-700 dark:text-slate-200 max-w-full"
                           >
                             {att.category === 'code' ? (
-                              <FileCode2 className="w-3 h-3 shrink-0" />
+                              <FileCode2 className="w-3 h-3 shrink-0 text-[#0B57D0]" />
                             ) : (
-                              <FileText className="w-3 h-3 shrink-0" />
+                              <FileText className="w-3 h-3 shrink-0 text-slate-500" />
                             )}
                             <span className="truncate max-w-[140px]">{att.name}</span>
                           </div>
@@ -1013,8 +1045,16 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   <p className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap select-text">
                     {msg.content}
                   </p>
-                  <div className="flex items-center justify-between gap-2 text-[10px] text-blue-100/80 pt-0.5">
-                    <span className="uppercase tracking-wider font-mono">
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400 pt-0.5">
+                    <span
+                      className={`uppercase tracking-wider font-mono font-semibold ${
+                        msg.mode === 'plan'
+                          ? 'text-orange-600 dark:text-orange-400'
+                          : msg.mode === 'chat'
+                          ? 'text-[#0B57D0] dark:text-[#60A5FA]'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
                       {msg.mode || 'build'}
                     </span>
                     <span className="tabular-nums">
@@ -1060,42 +1100,35 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
-                  <span className="font-semibold text-slate-600 dark:text-slate-300">
-                    Selvix AI
-                    {msg.mode ? ` · ${msg.mode === 'fix' ? 'Auto-Fix' : msg.mode === 'plan' ? 'Plan' : 'Build'}` : ''}
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    SELVIX AI
+                    <span className="font-normal text-slate-500 dark:text-slate-400">
+                      {msg.mode
+                        ? ` · ${
+                            msg.mode === 'fix'
+                              ? 'Auto-Fix'
+                              : msg.mode === 'plan'
+                              ? 'Plan'
+                              : msg.mode === 'chat'
+                              ? 'Chat (read-only)'
+                              : 'Build'
+                          }`
+                        : ''}
+                    </span>
                   </span>
                   <span className="tabular-nums">{formatVersionTimestamp(msg.createdAt)}</span>
                 </div>
-                {msg.plan && msg.plan.length > 0 && (
-                  <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1322] overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => togglePlan(msg.id)}
-                      className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.04]"
-                    >
-                      <span>Implementation Plan ({msg.plan.length} steps)</span>
-                      {planOpen ? (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    {planOpen && (
-                      <ol className="px-3 pb-2.5 space-y-1 border-t border-slate-200/70 dark:border-white/10 pt-2">
-                        {msg.plan.map((step, i) => (
-                          <li
-                            key={i}
-                            className="text-xs text-slate-700 dark:text-slate-300 flex items-start gap-2"
-                          >
-                            <span className="font-mono text-[11px] text-orange-500 shrink-0 tabular-nums">
-                              0{i + 1}.
-                            </span>
-                            <span>{step}</span>
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-                  </div>
+
+                {/* Compact collapsible execution summary from the real run */}
+                {msg.executionEvents && msg.executionEvents.length > 0 && (
+                  <ExecutionProgressCard
+                    isRunning={false}
+                    events={msg.executionEvents}
+                    metrics={msg.executionMetrics}
+                    executionMode={msg.executionMode ?? msg.agentPipeline?.executionMode}
+                    selectedAgents={msg.selectedAgents ?? msg.agentPipeline?.selectedAgents}
+                    defaultExpanded={false}
+                  />
                 )}
 
                 <TypewriterMessage
@@ -1103,6 +1136,46 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   animate={isLatestAssistant}
                   onTick={() => scrollToBottom('auto')}
                 />
+
+                {/* Structured Actionable Implementation Plan Card */}
+                {(msg.planSpec || (msg.plan && msg.plan.length > 0)) && (
+                  <ImplementationPlanCard
+                    planSpec={msg.planSpec}
+                    fallbackSteps={msg.plan}
+                    disabled={isGenerating}
+                    onUpdatePlan={
+                      onUpdatePlanSpec
+                        ? (nextPlan) => onUpdatePlanSpec(msg.id, nextPlan)
+                        : undefined
+                    }
+                    onStartBuilding={(approvedPlan, formattedText) => {
+                      setMode('build');
+                      onSendPrompt(
+                        `Execute the approved implementation plan for "${projectName}":\n\n${approvedPlan.implementationSteps
+                          .map((s, i) => `${i + 1}. ${s.title}`)
+                          .join('\n')}`,
+                        'build',
+                        undefined,
+                        formattedText
+                      );
+                    }}
+                  />
+                )}
+
+                {/* Security Agent review warnings (if any) */}
+                {msg.reviewWarnings && msg.reviewWarnings.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                      <span>Security Agent Review ({msg.reviewWarnings.length})</span>
+                    </div>
+                    <ul className="space-y-0.5 text-[11px] text-amber-700 dark:text-amber-300/90 list-disc list-inside">
+                      {msg.reviewWarnings.map((w, wi) => (
+                        <li key={wi}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 {msg.errorDetail && precedingUserPrompt && !isGenerating && (
                   <div className="flex items-center gap-2 pt-0.5">
@@ -1264,8 +1337,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                     )}
                     {msg.agentPipeline && (
                       <span className="text-[10px] text-slate-400 truncate max-w-full">
-                        {msg.agentPipeline.architectModel} → {msg.agentPipeline.coderModel}
-                        {msg.agentPipeline.autoFixed ? ' · Auto-Fixed' : ' · Verified'}
+                        SELVIX AI{msg.agentPipeline.autoFixed ? ' · Auto-Fixed' : ' · Verified'}
                       </span>
                     )}
                   </div>
@@ -1526,29 +1598,15 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
           })}
 
         {isGenerating && (
-          <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-xs font-medium text-slate-800 dark:text-slate-100">
-                <Loader2 className="w-4 h-4 text-[#0B57D0] dark:text-[#2589FF] animate-spin shrink-0" />
-                <span>{THINKING_PHASES[thinkingStep]}</span>
-              </div>
-              <button
-                onClick={onStopGeneration}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-white/15 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 shrink-0"
-              >
-                <Square className="w-3 h-3 fill-current" />
-                Stop
-              </button>
-            </div>
-            <div className="flex items-center gap-1.5 pl-6">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#0B57D0] animate-bounce [animation-delay:-0.25s]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-[#2589FF] animate-bounce [animation-delay:-0.12s]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce" />
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 ml-1">
-                Selvix is writing code...
-              </span>
-            </div>
-          </div>
+          <ExecutionProgressCard
+            isRunning={true}
+            events={liveEvents}
+            executionMode={liveExecutionMode}
+            selectedAgents={liveSelectedAgents}
+            startedAtMs={liveStartedAtMs}
+            onStop={onStopGeneration}
+            defaultExpanded={true}
+          />
         )}
 
         {errorMessage && (
@@ -1605,138 +1663,177 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
           </div>
         )}
 
-      {/* Glowing Bottom Composer with + Attachments, Image Studio & Drag-and-Drop */}
+      {/* Clean Elevated Bottom Composer with 3-Mode Selector & Real Model Picker */}
       <form
         onSubmit={handleSubmit}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className="p-3 border-t border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#05070D] shrink-0"
+        className="p-3 border-t border-slate-200 dark:border-white/10 bg-[#F8FAFC] dark:bg-[#05070D] shrink-0 space-y-2"
       >
-        <div
-          className={`rounded-2xl p-[1px] bg-gradient-to-r from-[#2589FF]/60 via-slate-300/60 dark:via-slate-400/20 to-[#F97316]/65 transition-all ${
-            isDraggingOver ? 'ring-2 ring-orange-500' : ''
-          }`}
-        >
-          <div className="rounded-[15px] bg-white dark:bg-[#111521] p-2.5">
-            {selectedElement && (
-              <div className="mb-2 px-2.5 py-1.5 rounded-lg bg-orange-500/10 border border-orange-500/25 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0 text-[11px]">
-                  <Crosshair className="w-3.5 h-3.5 text-orange-500 shrink-0" />
-                  <span className="font-mono font-semibold text-orange-700 dark:text-orange-300 shrink-0">
-                    &lt;{selectedElement.tagName}&gt;
-                  </span>
-                  <span className="text-slate-600 dark:text-slate-300 truncate">
-                    &ldquo;{selectedElement.textSnippet}&rdquo;
-                  </span>
-                </div>
-                {onClearSelectedElement && (
-                  <button
-                    type="button"
-                    onClick={onClearSelectedElement}
-                    className="p-0.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-white shrink-0"
-                    title="Clear targeted element"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            <AttachmentPreviewStrip
-              attachments={attachments}
-              uploading={uploading}
-              uploadProgress={uploadProgress}
-              uploadError={uploadError}
-              onRemove={removeAttachment}
-              onClearError={clearUploadError}
-              onPreviewImage={(attId) => {
-                const vIdx = pendingVisualLightboxItems.findIndex((i) => i.id === attId);
-                if (vIdx >= 0) {
-                  setLightboxState({
-                    images: pendingVisualLightboxItems,
-                    index: vIdx,
-                  });
-                }
-              }}
-            />
-
-            <textarea
-              ref={composerInputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              rows={2}
-              disabled={isGenerating}
-              placeholder={
-                isDraggingOver
-                  ? 'Drop images, screenshots, documents, or code files here...'
-                  : 'Type your message...'
-              }
-              className="w-full resize-none bg-transparent text-xs sm:text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
-            />
-
-            <div className="flex items-center justify-between gap-2 pt-2">
-              <div className="flex items-center gap-1.5">
-                <AttachmentPlusButton
-                  disabled={isGenerating || uploading}
-                  onSelectFiles={(files, category) => processFiles(files, category)}
-                  onOpenImageGenerator={() => setImageGenOpen(true)}
-                />
-
+        {/* 3-Mode Segmented Control + Real Mode Helper */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/70 dark:bg-white/[0.06]">
+            {MODE_OPTIONS.map((opt) => {
+              const active = mode === opt.id;
+              return (
                 <button
+                  key={opt.id}
                   type="button"
-                  onClick={() => setMode((m) => (m === 'plan' ? 'build' : 'plan'))}
-                  className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
-                    mode === 'plan'
-                      ? 'bg-[#0B57D0] text-white border-[#0B57D0]'
-                      : 'bg-slate-100 dark:bg-white/[0.07] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10'
+                  onClick={() => setMode(opt.id)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                    active
+                      ? opt.id === 'plan'
+                        ? 'bg-white dark:bg-[#131C31] text-orange-600 dark:text-orange-400 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                        : opt.id === 'chat'
+                        ? 'bg-white dark:bg-[#131C31] text-[#0B57D0] dark:text-[#60A5FA] shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                        : 'bg-white dark:bg-[#131C31] text-slate-900 dark:text-white shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  {mode === 'plan' ? 'Plan Mode' : 'Build Mode'}
+                  {opt.id === 'build' ? (
+                    <Code2 className="w-3 h-3" />
+                  ) : opt.id === 'chat' ? (
+                    <MessageSquare className="w-3 h-3" />
+                  ) : (
+                    <ListChecks className="w-3 h-3" />
+                  )}
+                  <span>{opt.label}</span>
                 </button>
+              );
+            })}
+          </div>
+          <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate hidden sm:inline">
+            {activeModeMeta.hint}
+          </span>
+        </div>
 
-                {onOpenStackSelector && (
-                  <button
-                    type="button"
-                    onClick={onOpenStackSelector}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors truncate max-w-[165px] cursor-pointer"
-                    title={`Open Stack Studio · ${targetStack === 'auto' ? 'Auto-Detect' : getStackCatalogEntry(targetStack).label} · DB: ${targetDatabase}`}
-                  >
-                    {getStackLogo(targetStack) ? (
-                      <StackLogoBadge
-                        stackId={targetStack}
-                        label={
-                          targetStack === 'auto'
-                            ? 'Auto-Detect'
-                            : getStackCatalogEntry(targetStack).shortLabel
-                        }
-                        customLogoUrl={getStackLogo(targetStack)}
-                        size="xs"
-                      />
-                    ) : (
-                      <Cpu className="w-3 h-3 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
-                    )}
-                    <span className="truncate">
-                      {targetStack === 'auto'
-                        ? 'Auto'
-                        : getStackCatalogEntry(targetStack).shortLabel}
-                      {targetDatabase !== 'auto' ? ` · ${targetDatabase}` : ''}
-                    </span>
-                  </button>
-                )}
+        <div
+          className={`rounded-2xl border border-slate-200 dark:border-white/10 focus-within:border-[#0B57D0]/50 dark:focus-within:border-[#60A5FA]/50 bg-white dark:bg-[#111521] shadow-[0_2px_8px_rgba(15,23,42,0.04)] p-2.5 transition-all ${
+            isDraggingOver ? 'ring-2 ring-orange-500 border-orange-400' : ''
+          }`}
+        >
+          {selectedElement && (
+            <div className="mb-2 px-2.5 py-1.5 rounded-lg bg-orange-50 dark:bg-orange-500/10 border border-orange-200 dark:border-orange-500/25 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0 text-[11px]">
+                <Crosshair className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                <span className="font-mono font-semibold text-orange-700 dark:text-orange-300 shrink-0">
+                  &lt;{selectedElement.tagName}&gt;
+                </span>
+                <span className="text-slate-600 dark:text-slate-300 truncate">
+                  &ldquo;{selectedElement.textSnippet}&rdquo;
+                </span>
               </div>
-
-              <button
-                type="submit"
-                disabled={(!input.trim() && attachments.length === 0) || isGenerating || uploading}
-                className="w-8 h-8 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-orange-600 dark:hover:bg-orange-500 dark:hover:text-white disabled:opacity-40 flex items-center justify-center transition-colors shrink-0"
-                title="Send prompt"
-                aria-label="Send prompt"
-              >
-                <ArrowUp className="w-4 h-4" />
-              </button>
+              {onClearSelectedElement && (
+                <button
+                  type="button"
+                  onClick={onClearSelectedElement}
+                  className="p-0.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-white shrink-0"
+                  title="Clear targeted element"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
             </div>
+          )}
+
+          <AttachmentPreviewStrip
+            attachments={attachments}
+            uploading={uploading}
+            uploadProgress={uploadProgress}
+            uploadError={uploadError}
+            onRemove={removeAttachment}
+            onClearError={clearUploadError}
+            onPreviewImage={(attId) => {
+              const vIdx = pendingVisualLightboxItems.findIndex((i) => i.id === attId);
+              if (vIdx >= 0) {
+                setLightboxState({
+                  images: pendingVisualLightboxItems,
+                  index: vIdx,
+                });
+              }
+            }}
+          />
+
+          <textarea
+            ref={composerInputRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            rows={2}
+            disabled={isGenerating}
+            placeholder={
+              isDraggingOver
+                ? 'Drop images, screenshots, documents, or code files here...'
+                : activeModeMeta.placeholder
+            }
+            className="w-full resize-none bg-transparent text-xs sm:text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
+          />
+
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-white/5 mt-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <AttachmentPlusButton
+                disabled={isGenerating || uploading}
+                onSelectFiles={(files, category) => processFiles(files, category)}
+                onOpenImageGenerator={() => setImageGenOpen(true)}
+              />
+
+              {/* Unified SELVIX AI Assistant Identity (provider routing stays server-side) */}
+              <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-100/80 dark:bg-white/[0.05] text-[11px] font-semibold text-slate-700 dark:text-slate-200 select-none shrink-0">
+                <Sparkles className="w-3 h-3 text-[#0B57D0] dark:text-[#60A5FA] shrink-0" />
+                <span>SELVIX AI</span>
+              </span>
+
+              {onOpenStackSelector && (
+                <button
+                  type="button"
+                  onClick={onOpenStackSelector}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] border border-transparent hover:border-slate-200 dark:hover:border-white/10 transition-colors truncate max-w-[115px] cursor-pointer"
+                  title={`Open Stack Studio · ${targetStack === 'auto' ? 'Auto-Detect' : getStackCatalogEntry(targetStack).label} · DB: ${targetDatabase}`}
+                >
+                  {getStackLogo(targetStack) ? (
+                    <StackLogoBadge
+                      stackId={targetStack}
+                      label={
+                        targetStack === 'auto'
+                          ? 'Auto-Detect'
+                          : getStackCatalogEntry(targetStack).shortLabel
+                      }
+                      customLogoUrl={getStackLogo(targetStack)}
+                      size="xs"
+                    />
+                  ) : (
+                    <Cpu className="w-3 h-3 text-slate-400 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {targetStack === 'auto'
+                      ? 'Auto'
+                      : getStackCatalogEntry(targetStack).shortLabel}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={(!input.trim() && attachments.length === 0) || isGenerating || uploading}
+              className={`h-8 px-3 rounded-full text-white disabled:opacity-35 inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+                mode === 'plan'
+                  ? 'bg-orange-600 hover:bg-orange-700'
+                  : 'bg-[#0B57D0] hover:bg-blue-700'
+              }`}
+              title={
+                mode === 'plan'
+                  ? 'Generate implementation plan'
+                  : mode === 'chat'
+                  ? 'Ask SELVIX AI (read-only)'
+                  : 'Build with SELVIX AI'
+              }
+              aria-label={mode === 'plan' ? 'Plan' : mode === 'chat' ? 'Ask' : 'Build'}
+            >
+              <span>{mode === 'plan' ? 'Plan' : mode === 'chat' ? 'Ask' : 'Build'}</span>
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       </form>

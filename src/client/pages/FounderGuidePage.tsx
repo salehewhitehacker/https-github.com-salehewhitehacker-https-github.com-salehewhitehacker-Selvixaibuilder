@@ -62,7 +62,7 @@ const GUIDE_CHAPTERS: GuideChapter[] = [
     num: '01',
     title: 'Lock down secrets & API keys on the server',
     summary:
-      'Credentials for Stripe, M-Pesa, Mixx by Yas, Airtel Money, Gemini, and PostgreSQL must never touch browser JavaScript bundles or public git history.',
+      'Credentials for Stripe, M-Pesa, Mixx by Yas, Airtel Money, AI provider APIs, and PostgreSQL must never touch browser JavaScript bundles or public git history.',
     auditorsAsk:
       '“Can an anonymous user open DevTools Network/Sources and discover any payment secret, admin API token, or database URL?”',
     selvixStandard:

@@ -11,7 +11,10 @@ import {
 } from '../../../db/schema.ts';
 import { STARTER_TEMPLATES } from '../../../shared/templates/starterTemplates.ts';
 import { buildCustomTemplateFiles } from '../../../shared/templates/templateResolver.ts';
-import { isPaidNoWatermarkTier } from '../../../shared/watermark/selvixBadge.ts';
+import {
+  isPaidNoWatermarkTier,
+  sanitizeWatermarkTargetUrl,
+} from '../../../shared/watermark/selvixBadge.ts';
 import type {
   AIConfigSummary,
   AvailablePaymentGatewayDTO,
@@ -213,6 +216,7 @@ export function normalizeSupportedGeminiModel(
 export function normalizeGatewayRules(
   rawRules: Record<string, unknown> | null | undefined,
   row?: {
+    palmpesaEnabled?: boolean;
     azampayEnabled?: boolean;
     selcomEnabled?: boolean;
     flutterwaveEnabled?: boolean;
@@ -220,7 +224,7 @@ export function normalizeGatewayRules(
     paypalEnabled?: boolean;
   } | null
 ): Record<PaymentGatewayId, GatewayCapabilityConfig> {
-  const ids: PaymentGatewayId[] = ['azampay', 'selcom', 'flutterwave', 'stripe', 'paypal'];
+  const ids: PaymentGatewayId[] = ['palmpesa', 'azampay', 'selcom', 'flutterwave', 'stripe', 'paypal'];
   const out = {} as Record<PaymentGatewayId, GatewayCapabilityConfig>;
 
   for (const id of ids) {
@@ -230,7 +234,9 @@ export function normalizeGatewayRules(
         ? (rawRules[id] as Record<string, unknown>)
         : {};
     const rowEnabled =
-      id === 'azampay'
+      id === 'palmpesa'
+        ? Boolean(row?.palmpesaEnabled)
+        : id === 'azampay'
         ? Boolean(row?.azampayEnabled)
         : id === 'selcom'
         ? Boolean(row?.selcomEnabled)
@@ -338,10 +344,20 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
     }
 
     const envDomains = getEnvDomainDefaults();
+    const hasPalmPesaEnvToken = Boolean(process.env.PALMPESA_API_TOKEN?.trim());
+    const initialGatewayRules = {
+      ...DEFAULT_GATEWAY_RULES,
+      palmpesa: {
+        ...DEFAULT_GATEWAY_RULES.palmpesa,
+        enabled: hasPalmPesaEnvToken,
+        supportedCountries: ['TZ'],
+      },
+    };
     await tx
       .insert(platformIntegrations)
       .values({
         id: 'default',
+        palmpesaEnabled: hasPalmPesaEnvToken,
         azampayEnabled: false,
         selcomEnabled: false,
         flutterwaveEnabled: false,
@@ -349,7 +365,7 @@ export async function ensurePlatformCatalogSeeded(): Promise<void> {
         paypalEnabled: false,
         whatsappMerchantPhone: '+255755000000',
         whatsappEnabled: false,
-        paymentGatewayRulesJson: DEFAULT_GATEWAY_RULES,
+        paymentGatewayRulesJson: initialGatewayRules,
         supportEmail: envDomains.supportEmail,
         primaryDomain: envDomains.studioDomain,
         wildcardDomain: envDomains.publishDomain,
@@ -569,11 +585,14 @@ export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalog
           return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
         });
 
+      const watermarkTargetUrl = await getEffectiveWatermarkTargetUrl(domains.studioUrl);
+
       return {
         templates,
         templatesEnabledForUser,
         plans,
         domains,
+        watermarkTargetUrl,
         legalDocuments: legalDocs,
         customerStories: stories,
         solutionsPages: solutions,
@@ -633,6 +652,7 @@ export async function getSafeAIConfigSummary(
       debuggerModel: normalizeSupportedGeminiModel(row?.debuggerModel),
       multiAgentEnabled: row?.multiAgentEnabled ?? true,
       defaultWatermarkEnabled: row?.defaultWatermarkEnabled ?? true,
+      watermarkTargetUrl: row?.watermarkTargetUrl ?? null,
       hasEnvKey: Boolean(envKey),
       hasOverrideKey: Boolean(overrideKey),
       keySource: overrideKey
@@ -670,6 +690,7 @@ export async function getEffectiveGeminiRuntimeConfig(): Promise<{
   debuggerModel: string;
   multiAgentEnabled: boolean;
   defaultWatermarkEnabled: boolean;
+  watermarkTargetUrl: string | null;
   maxTokensPerRequest: number;
   maintenanceMode: boolean;
 }> {
@@ -709,6 +730,7 @@ export async function getEffectiveGeminiRuntimeConfig(): Promise<{
       debuggerModel: normalizeSupportedGeminiModel(row?.debuggerModel),
       multiAgentEnabled: row?.multiAgentEnabled ?? true,
       defaultWatermarkEnabled: row?.defaultWatermarkEnabled ?? true,
+      watermarkTargetUrl: row?.watermarkTargetUrl ?? null,
       maxTokensPerRequest: row?.maxTokensPerRequest ?? 32000,
       maintenanceMode: row?.maintenanceMode ?? false,
     };
@@ -727,9 +749,28 @@ export async function getEffectiveGeminiRuntimeConfig(): Promise<{
       debuggerModel: 'gemini-4-hydrogen',
       multiAgentEnabled: true,
       defaultWatermarkEnabled: true,
+      watermarkTargetUrl: null,
       maxTokensPerRequest: 32000,
       maintenanceMode: false,
     };
+  }
+}
+
+export async function getEffectiveWatermarkTargetUrl(
+  fallbackStudioUrl?: string
+): Promise<string> {
+  const fallback = fallbackStudioUrl || getEnvDomainDefaults().studioUrl;
+  try {
+    const rows = await withRlsContext('system', 'system_ai_runtime', async (tx) => {
+      return tx
+        .select({ watermarkTargetUrl: aiSystemSettings.watermarkTargetUrl })
+        .from(aiSystemSettings)
+        .where(eq(aiSystemSettings.id, 'default'))
+        .limit(1);
+    });
+    return sanitizeWatermarkTargetUrl(rows[0]?.watermarkTargetUrl, fallback);
+  } catch {
+    return fallback;
   }
 }
 
@@ -761,6 +802,11 @@ export async function getSafeIntegrationsSummary(
     return { effective, source };
   };
 
+  const palmpesa = resolve(row?.palmpesaKeyEncrypted, process.env.PALMPESA_API_TOKEN);
+  const palmpesaSigning = resolve(
+    row?.palmpesaSigningSecretEncrypted,
+    process.env.PALMPESA_SIGNING_SECRET
+  );
   const azam = resolve(row?.azampayKeyEncrypted, process.env.AZAMPAY_API_KEY);
   const selcom = resolve(row?.selcomKeyEncrypted, process.env.SELCOM_API_KEY);
   const flw = resolve(row?.flutterwaveKeyEncrypted, process.env.FLUTTERWAVE_SECRET_KEY);
@@ -788,6 +834,11 @@ export async function getSafeIntegrationsSummary(
   const gatewayRules = normalizeGatewayRules(row?.paymentGatewayRulesJson ?? null, row);
 
   return {
+    palmpesaEnabled: row?.palmpesaEnabled ?? false,
+    hasPalmpesaKey: Boolean(palmpesa.effective),
+    maskedPalmpesaKey: maskApiKey(palmpesa.effective),
+    hasPalmpesaSigningSecret: Boolean(palmpesaSigning.effective),
+    maskedPalmpesaSigningSecret: maskApiKey(palmpesaSigning.effective),
     azampayEnabled: row?.azampayEnabled ?? false,
     hasAzampayKey: Boolean(azam.effective),
     maskedAzampayKey: maskApiKey(azam.effective),
@@ -834,6 +885,8 @@ export async function getSafeIntegrationsSummary(
     primaryDomain: row?.primaryDomain ?? getEnvDomainDefaults().studioDomain,
     wildcardDomain: hosting.hostingBaseDomain || row?.wildcardDomain || getEnvDomainDefaults().publishDomain,
     keySources: {
+      palmpesa: palmpesa.source,
+      palmpesaSigningSecret: palmpesaSigning.source,
       azampay: azam.source,
       selcom: selcom.source,
       flutterwave: flw.source,
@@ -855,6 +908,8 @@ export async function getSafeIntegrationsSummary(
 }
 
 export async function getDecryptedIntegrationTokens(): Promise<{
+  palmpesaKey: string;
+  palmpesaSigningSecret: string;
   azampayKey: string;
   selcomKey: string;
   flutterwaveKey: string;
@@ -870,6 +925,16 @@ export async function getDecryptedIntegrationTokens(): Promise<{
       .where(eq(platformIntegrations.id, 'default'));
     const row = rows[0];
     return {
+      palmpesaKey:
+        (row?.palmpesaKeyEncrypted ? decryptSecret(row.palmpesaKeyEncrypted) ?? '' : '') ||
+        process.env.PALMPESA_API_TOKEN?.trim() ||
+        '',
+      palmpesaSigningSecret:
+        (row?.palmpesaSigningSecretEncrypted
+          ? decryptSecret(row.palmpesaSigningSecretEncrypted) ?? ''
+          : '') ||
+        process.env.PALMPESA_SIGNING_SECRET?.trim() ||
+        '',
       azampayKey:
         (row?.azampayKeyEncrypted ? decryptSecret(row.azampayKeyEncrypted) ?? '' : '') ||
         process.env.AZAMPAY_API_KEY?.trim() ||
@@ -923,6 +988,7 @@ export async function getPublicPaymentMethods(params?: {
   const rules = normalizeGatewayRules(row?.paymentGatewayRulesJson ?? null, row);
 
   const keyPresent: Record<PaymentGatewayId, boolean> = {
+    palmpesa: Boolean(tokens.palmpesaKey),
     azampay: Boolean(tokens.azampayKey),
     selcom: Boolean(tokens.selcomKey),
     flutterwave: Boolean(tokens.flutterwaveKey),
@@ -931,7 +997,7 @@ export async function getPublicPaymentMethods(params?: {
   };
 
   const countryMobileNetworks = COUNTRY_MOBILE_NETWORKS[selectedCountryCode] ?? [];
-  const orderedIds: PaymentGatewayId[] = ['azampay', 'selcom', 'flutterwave', 'stripe', 'paypal'];
+  const orderedIds: PaymentGatewayId[] = ['palmpesa', 'azampay', 'selcom', 'flutterwave', 'stripe', 'paypal'];
 
   const availableGateways: AvailablePaymentGatewayDTO[] = [];
   for (const id of orderedIds) {
@@ -979,6 +1045,7 @@ export async function getPublicPaymentMethods(params?: {
     hasAutomatedGateway: availableGateways.length > 0,
     whatsappAvailable,
     whatsappMerchantPhone: whatsappAvailable ? whatsappPhone : '',
+    palmpesaEnabled: availableGateways.some((g) => g.id === 'palmpesa'),
     azampayEnabled: availableGateways.some((g) => g.id === 'azampay'),
     selcomEnabled: availableGateways.some((g) => g.id === 'selcom'),
     flutterwaveEnabled: availableGateways.some((g) => g.id === 'flutterwave'),

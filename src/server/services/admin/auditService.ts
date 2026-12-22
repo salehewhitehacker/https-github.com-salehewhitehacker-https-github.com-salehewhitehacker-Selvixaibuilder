@@ -41,7 +41,9 @@ export async function recordAuditLog(
     | 'landing_stack'
     | 'stack_studio_logos'
     | 'email_branding'
-    | 'email_campaign',
+    | 'email_campaign'
+    | 'notification_settings'
+    | 'in_app_notification',
   targetId: string,
   details: Record<string, unknown>,
   ipAddress?: string | null

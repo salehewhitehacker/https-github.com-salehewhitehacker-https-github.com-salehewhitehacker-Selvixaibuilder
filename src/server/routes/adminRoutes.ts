@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { Router, type Request } from 'express';
-import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { withRlsContext } from '../../db/index.ts';
+import { sanitizeWatermarkTargetUrl } from '../../shared/watermark/selvixBadge.ts';
 import {
   aiSystemSettings,
   auditLogs,
@@ -10,6 +11,7 @@ import {
   platformIntegrations,
   platformTemplates,
   publishedDeployments,
+  userAuthAccounts,
   userProjects,
   userRoles,
   users,
@@ -34,6 +36,15 @@ import {
 import { getAdminPlatformAnalytics } from '../services/admin/analyticsService.ts';
 import { recordAuditLog } from '../services/admin/auditService.ts';
 import { encryptSecret } from '../services/admin/cryptoSecurity.ts';
+import {
+  createAdminNotification,
+  deleteAdminNotification,
+  getAdminNotificationsOverview,
+  removeNotificationRingtone,
+  saveNotificationImageAsset,
+  saveNotificationRingtoneAsset,
+  updateNotificationSoundSettings,
+} from '../services/admin/notificationService.ts';
 import {
   ensurePlatformCatalogSeeded,
   getDecryptedIntegrationTokens,
@@ -64,6 +75,7 @@ import {
   getEffectiveDomainConfig,
   saveAdminDomainConfig,
 } from '../services/deployment/domainManagementService.ts';
+import { computeRevenueSummary } from '../services/payments/palmPesaService.ts';
 import { getEnvDomainDefaults } from '../../shared/config/domainConfig.ts';
 import { createGeminiClientWithKey } from '../services/ai/geminiClient.ts';
 import {
@@ -593,6 +605,177 @@ adminRouter.patch(
     } catch (err) {
       console.error('[Admin Status Update Error]', err);
       res.status(500).json({ error: 'Failed to update user status.' });
+    }
+  }
+);
+
+/**
+ * DELETE /api/admin/users/:uid
+ * Safely deletes a single user account and its owned app records while preserving revenue ledger rows.
+ */
+adminRouter.delete(
+  '/users/:uid',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const targetUid = (req.params.uid ?? '').trim();
+      if (!targetUid) {
+        res.status(400).json({ error: 'Invalid user ID.' });
+        return;
+      }
+      if (targetUid === actor.uid) {
+        res.status(400).json({ error: 'You cannot delete your own active admin account.' });
+        return;
+      }
+
+      const deleted = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const targetRows = await tx
+          .select({ id: users.id, uid: users.uid, email: users.email })
+          .from(users)
+          .where(eq(users.uid, targetUid))
+          .limit(1);
+        const target = targetRows[0];
+        if (!target) return { notFound: true as const };
+
+        const roleRows = await tx
+          .select({ role: userRoles.role })
+          .from(userRoles)
+          .where(eq(userRoles.userId, target.id));
+        const targetRole = roleRows[0]?.role ?? 'user';
+        if ((targetRole === 'super_admin' || targetRole === 'admin') && actor.role !== 'super_admin') {
+          return { forbidden: true as const };
+        }
+
+        await tx.delete(publishedDeployments).where(eq(publishedDeployments.ownerUid, targetUid));
+        await tx.delete(userProjects).where(eq(userProjects.ownerUid, targetUid));
+        await tx.delete(userAuthAccounts).where(eq(userAuthAccounts.uid, targetUid));
+        await tx.delete(userRoles).where(eq(userRoles.userId, target.id));
+        await tx.delete(users).where(eq(users.id, target.id));
+        return { ok: true as const, email: target.email, role: targetRole };
+      });
+
+      if ('notFound' in deleted) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      if ('forbidden' in deleted) {
+        res.status(403).json({ error: 'Only a Super Admin can delete administrator accounts.' });
+        return;
+      }
+
+      await recordAuditLog(
+        actor,
+        'USER_DELETED',
+        'user',
+        targetUid,
+        { email: deleted.email, role: deleted.role },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, deletedUid: targetUid });
+    } catch (err) {
+      console.error('[Admin Delete User Error]', err);
+      res.status(500).json({ error: 'Failed to delete user.' });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/users/bulk-delete
+ * Safely deletes multiple selected user accounts in a single transaction.
+ */
+adminRouter.post(
+  '/users/bulk-delete',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const rawUids = Array.isArray(req.body?.uids) ? req.body.uids : [];
+      const uniqueUids: string[] = Array.from(
+        new Set(
+          rawUids
+            .map((v: unknown) => (typeof v === 'string' ? v.trim() : ''))
+            .filter((v: string) => v.length > 0 && v.length <= 128)
+        )
+      );
+
+      if (uniqueUids.length === 0) {
+        res.status(400).json({ error: 'Select at least one user to delete.' });
+        return;
+      }
+
+      const result = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        const candidates = await tx
+          .select({ id: users.id, uid: users.uid, email: users.email })
+          .from(users)
+          .where(inArray(users.uid, uniqueUids));
+
+        const candidateIds = candidates.map((c) => c.id);
+        const roleRows =
+          candidateIds.length > 0
+            ? await tx
+                .select({ userId: userRoles.userId, role: userRoles.role })
+                .from(userRoles)
+                .where(inArray(userRoles.userId, candidateIds))
+            : [];
+        const roleMap = new Map(roleRows.map((r) => [r.userId, r.role]));
+
+        const deletable: typeof candidates = [];
+        const skippedUids: string[] = [];
+
+        for (const c of candidates) {
+          const r = roleMap.get(c.id) ?? 'user';
+          if (c.uid === actor.uid) {
+            skippedUids.push(c.uid);
+            continue;
+          }
+          if ((r === 'super_admin' || r === 'admin') && actor.role !== 'super_admin') {
+            skippedUids.push(c.uid);
+            continue;
+          }
+          deletable.push(c);
+        }
+
+        if (deletable.length > 0) {
+          const delUids = deletable.map((d) => d.uid);
+          const delIds = deletable.map((d) => d.id);
+          await tx.delete(publishedDeployments).where(inArray(publishedDeployments.ownerUid, delUids));
+          await tx.delete(userProjects).where(inArray(userProjects.ownerUid, delUids));
+          await tx.delete(userAuthAccounts).where(inArray(userAuthAccounts.uid, delUids));
+          await tx.delete(userRoles).where(inArray(userRoles.userId, delIds));
+          await tx.delete(users).where(inArray(users.id, delIds));
+        }
+
+        return {
+          deletedUids: deletable.map((d) => d.uid),
+          deletedEmails: deletable.map((d) => d.email),
+          skippedUids,
+        };
+      });
+
+      await recordAuditLog(
+        actor,
+        'USERS_BULK_DELETED',
+        'user',
+        `bulk:${result.deletedUids.length}`,
+        {
+          deletedCount: result.deletedUids.length,
+          skippedCount: result.skippedUids.length,
+          deletedEmails: result.deletedEmails.slice(0, 25),
+        },
+        actor.ipAddress
+      );
+
+      res.json({
+        ok: true,
+        deletedCount: result.deletedUids.length,
+        deletedUids: result.deletedUids,
+        skippedUids: result.skippedUids,
+      });
+    } catch (err) {
+      console.error('[Admin Bulk Delete Users Error]', err);
+      res.status(500).json({ error: 'Failed to delete selected users.' });
     }
   }
 );
@@ -1231,6 +1414,12 @@ adminRouter.patch(
               typeof body.defaultWatermarkEnabled === 'boolean'
                 ? body.defaultWatermarkEnabled
                 : row?.defaultWatermarkEnabled ?? true,
+            watermarkTargetUrl:
+              typeof body.watermarkTargetUrl === 'string'
+                ? body.watermarkTargetUrl.trim()
+                  ? sanitizeWatermarkTargetUrl(body.watermarkTargetUrl, '') || null
+                  : null
+                : row?.watermarkTargetUrl ?? null,
             apiKeyOverrideEncrypted: nextEncryptedKey,
             openrouterKeyEncrypted: nextOpenrouterKey,
             deepseekKeyEncrypted: nextDeepseekKey,
@@ -1254,6 +1443,7 @@ adminRouter.patch(
           .where(eq(aiSystemSettings.id, 'default'));
       });
 
+      invalidatePublicCatalogCache();
       const summary = await getSafeAIConfigSummary(actor.uid, actor.role);
 
       await recordAuditLog(
@@ -1268,6 +1458,7 @@ adminRouter.patch(
           coderModel: summary.coderModel,
           multiAgentEnabled: summary.multiAgentEnabled,
           defaultWatermarkEnabled: summary.defaultWatermarkEnabled,
+          watermarkTargetUrl: summary.watermarkTargetUrl ?? null,
           maintenanceMode: summary.maintenanceMode,
           keySource: summary.keySource,
         },
@@ -1860,6 +2051,54 @@ adminRouter.patch(
  * - 'enable_plan_policy': Turns ON watermark policy (auto-removed only for $25+ Pro plans)
  * - 'force_on_all': Forces watermark ON across all users and live sites
  */
+adminRouter.patch(
+  '/watermark/target-url',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const rawUrl =
+        typeof req.body?.watermarkTargetUrl === 'string'
+          ? req.body.watermarkTargetUrl.trim()
+          : '';
+      const normalized = rawUrl ? sanitizeWatermarkTargetUrl(rawUrl, '') : '';
+      if (rawUrl && !normalized) {
+        res.status(400).json({
+          error: 'Please enter a valid website URL (for example: https://selvixtech.online).',
+        });
+        return;
+      }
+
+      await ensurePlatformCatalogSeeded();
+      await withRlsContext(actor.uid, 'system_auth', async (tx) => {
+        await tx
+          .update(aiSystemSettings)
+          .set({
+            watermarkTargetUrl: normalized || null,
+            updatedBy: actor.email,
+            updatedAt: new Date(),
+          })
+          .where(eq(aiSystemSettings.id, 'default'));
+      });
+
+      invalidatePublicCatalogCache();
+      await recordAuditLog(
+        actor,
+        'WATERMARK_TARGET_URL_UPDATED',
+        'ai_config',
+        'default',
+        { watermarkTargetUrl: normalized || null },
+        actor.ipAddress
+      );
+
+      res.json({ ok: true, watermarkTargetUrl: normalized || null });
+    } catch (err) {
+      console.error('[Admin Watermark Target URL Error]', err);
+      res.status(500).json({ error: 'Failed to save watermark redirect URL.' });
+    }
+  }
+);
+
 adminRouter.post(
   '/watermark/bulk',
   requireAdminRole(['super_admin', 'admin']),
@@ -2123,6 +2362,10 @@ adminRouter.patch(
             ? body.supabaseOauth
             : body.supabaseOauthSecret;
 
+        const nextPalmpesaEnabled =
+          typeof body.palmpesaEnabled === 'boolean'
+            ? body.palmpesaEnabled
+            : row?.palmpesaEnabled ?? false;
         const nextAzampayEnabled =
           typeof body.azampayEnabled === 'boolean'
             ? body.azampayEnabled
@@ -2149,6 +2392,7 @@ adminRouter.patch(
             ? (body.gatewayRules as Record<string, unknown>)
             : row?.paymentGatewayRulesJson) ?? null,
           {
+            palmpesaEnabled: nextPalmpesaEnabled,
             azampayEnabled: nextAzampayEnabled,
             selcomEnabled: nextSelcomEnabled,
             flutterwaveEnabled: nextFlutterwaveEnabled,
@@ -2160,6 +2404,17 @@ adminRouter.patch(
         await tx
           .update(platformIntegrations)
           .set({
+            palmpesaEnabled: nextPalmpesaEnabled,
+            palmpesaKeyEncrypted: maybeEncrypt(
+              body.palmpesaKey,
+              body.clearPalmpesaKey,
+              row?.palmpesaKeyEncrypted
+            ),
+            palmpesaSigningSecretEncrypted: maybeEncrypt(
+              body.palmpesaSigningSecret,
+              body.clearPalmpesaSigningSecret,
+              row?.palmpesaSigningSecretEncrypted
+            ),
             azampayEnabled: nextAzampayEnabled,
             azampayKeyEncrypted: maybeEncrypt(
               body.azampayKey,
@@ -2272,6 +2527,7 @@ adminRouter.patch(
         'gateway',
         'default',
         {
+          palmpesaEnabled: integrations.palmpesaEnabled,
           azampayEnabled: integrations.azampayEnabled,
           selcomEnabled: integrations.selcomEnabled,
           flutterwaveEnabled: integrations.flutterwaveEnabled,
@@ -2466,20 +2722,37 @@ adminRouter.post(
 adminRouter.get('/transactions', async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
-    const transactions = await withRlsContext(actor.uid, actor.role, async (tx) => {
-      const rows = await tx
-        .select()
-        .from(paymentTransactions)
-        .orderBy(desc(paymentTransactions.createdAt))
-        .limit(100);
-      return rows.map((r) => ({
+    const data = await withRlsContext(actor.uid, actor.role, async (tx) => {
+      const [recentRows, completedRows] = await Promise.all([
+        tx
+          .select()
+          .from(paymentTransactions)
+          .orderBy(desc(paymentTransactions.createdAt))
+          .limit(200),
+        tx
+          .select({
+            status: paymentTransactions.status,
+            currency: paymentTransactions.currency,
+            amount: paymentTransactions.amount,
+            createdAt: paymentTransactions.createdAt,
+          })
+          .from(paymentTransactions)
+          .where(eq(paymentTransactions.status, 'completed')),
+      ]);
+
+      const transactions = recentRows.map((r) => ({
         ...r,
         market: r.market === 'international' ? 'international' : 'local_tz',
         status: r.status === 'failed' ? 'failed' : r.status === 'pending' ? 'pending' : 'completed',
+        fulfilledAt: r.fulfilledAt ? r.fulfilledAt.toISOString() : null,
+        updatedAt: r.updatedAt ? r.updatedAt.toISOString() : null,
         createdAt: r.createdAt.toISOString(),
       }));
+
+      const summary = computeRevenueSummary(completedRows);
+      return { transactions, summary };
     });
-    res.json({ transactions });
+    res.json(data);
   } catch (err) {
     console.error('[Admin Transactions Error]', err);
     res.status(500).json({ error: 'Failed to load payment transactions.' });
@@ -2488,7 +2761,7 @@ adminRouter.get('/transactions', async (req: AdminRequest, res) => {
 
 /**
  * PATCH /api/admin/transactions/:id
- * Approve a pending WhatsApp / Mobile Money order & credit the user automatically.
+ * Approve a pending WhatsApp / Mobile Money order & credit the user automatically (atomic single-credit guard).
  */
 adminRouter.patch(
   '/transactions/:id',
@@ -2511,13 +2784,8 @@ adminRouter.patch(
           .where(eq(paymentTransactions.id, id));
         if (!rows[0]) return null;
         const curr = rows[0];
-        const saved = await tx
-          .update(paymentTransactions)
-          .set({ status: nextStatus })
-          .where(eq(paymentTransactions.id, id))
-          .returning();
 
-        let userFullName = curr.userEmail.split('@')[0] || 'Builder';
+        let userFullName = curr.customerName || curr.userEmail.split('@')[0] || 'Builder';
         let userEmailResolved = curr.userEmail;
 
         const uRows = await tx.select().from(users).where(eq(users.uid, curr.userUid));
@@ -2528,19 +2796,67 @@ adminRouter.patch(
           }
         }
 
-        if (curr.status !== 'completed' && nextStatus === 'completed' && curr.creditsAdded > 0) {
-          await tx
-            .update(users)
+        const now = new Date();
+        let txRow = curr;
+        let becameCompleted = false;
+
+        if (nextStatus === 'completed') {
+          const claimed = await tx
+            .update(paymentTransactions)
             .set({
-              planTier: curr.planTier,
-              creditsBalance: sql`${users.creditsBalance} + ${curr.creditsAdded}`,
-              topUpCredits: sql`${users.topUpCredits} + ${curr.creditsAdded}`,
+              status: 'completed',
+              providerStatus: curr.provider.startsWith('palmpesa') ? 'COMPLETED' : curr.providerStatus,
+              fulfilledAt: now,
+              updatedAt: now,
             })
-            .where(eq(users.uid, curr.userUid));
+            .where(and(eq(paymentTransactions.id, id), isNull(paymentTransactions.fulfilledAt)))
+            .returning();
+
+          if (claimed[0]) {
+            txRow = claimed[0];
+            becameCompleted = true;
+            if (curr.creditsAdded > 0 && uRows[0]) {
+              await tx
+                .update(users)
+                .set({
+                  planTier: curr.planTier,
+                  creditsBalance: sql`${users.creditsBalance} + ${curr.creditsAdded}`,
+                  topUpCredits: sql`${users.topUpCredits} + ${curr.creditsAdded}`,
+                })
+                .where(eq(users.uid, curr.userUid));
+            }
+          } else {
+            const existing = await tx
+              .select()
+              .from(paymentTransactions)
+              .where(eq(paymentTransactions.id, id));
+            txRow = existing[0] ?? curr;
+          }
+        } else {
+          if (curr.status === 'completed' || curr.fulfilledAt) {
+            return {
+              txRow: curr,
+              becameCompleted: false,
+              alreadyCompleted: true,
+              userEmailResolved,
+              userFullName,
+            };
+          }
+          const saved = await tx
+            .update(paymentTransactions)
+            .set({
+              status: 'failed',
+              updatedAt: now,
+            })
+            .where(eq(paymentTransactions.id, id))
+            .returning();
+          txRow = saved[0] ?? curr;
         }
+
         return {
-          txRow: saved[0],
-          becameCompleted: curr.status !== 'completed' && nextStatus === 'completed',
+          txRow,
+          becameCompleted,
+          alreadyCompleted: false,
           userEmailResolved,
           userFullName,
         };
@@ -2548,6 +2864,11 @@ adminRouter.patch(
 
       if (!result) {
         res.status(404).json({ error: 'Transaction not found.' });
+        return;
+      }
+
+      if (result.alreadyCompleted) {
+        res.status(409).json({ error: 'Completed and fulfilled transactions cannot be marked failed.' });
         return;
       }
 
@@ -2579,7 +2900,12 @@ adminRouter.patch(
 
       res.json({
         ok: true,
-        transaction: { ...result.txRow, createdAt: result.txRow.createdAt.toISOString() },
+        transaction: {
+          ...result.txRow,
+          fulfilledAt: result.txRow.fulfilledAt ? result.txRow.fulfilledAt.toISOString() : null,
+          updatedAt: result.txRow.updatedAt ? result.txRow.updatedAt.toISOString() : null,
+          createdAt: result.txRow.createdAt.toISOString(),
+        },
       });
     } catch (err) {
       console.error('[Admin Transaction Approve Error]', err);
@@ -3854,6 +4180,231 @@ adminRouter.post(
     } catch (err) {
       console.error('[Admin Manual Email Send Error]', err);
       res.status(500).json({ error: 'Failed to dispatch notification emails.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/in-app-notifications
+ * Loads sound/ringtone settings, sent in-app notification history, and users list.
+ */
+adminRouter.get('/in-app-notifications', async (_req: AdminRequest, res) => {
+  try {
+    const overview = await getAdminNotificationsOverview();
+    res.json({ ok: true, ...overview });
+  } catch (err) {
+    console.error('[Admin In-App Notifications Get Error]', err);
+    res.status(500).json({ error: 'Failed to load in-app notifications.' });
+  }
+});
+
+/**
+ * PUT /api/admin/in-app-notifications/settings
+ * Enables or disables global notification sound for users.
+ */
+adminRouter.put(
+  '/in-app-notifications/settings',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const soundEnabled = Boolean(req.body?.soundEnabled);
+      const soundSettings = await updateNotificationSoundSettings({
+        soundEnabled,
+        actorEmail: actor.email,
+      });
+      await recordAuditLog(
+        actor,
+        'IN_APP_NOTIFICATION_SOUND_UPDATED',
+        'notification_settings',
+        'default',
+        { soundEnabled },
+        actor.ipAddress
+      );
+      res.json({ ok: true, soundSettings });
+    } catch (err) {
+      console.error('[Admin Notification Sound Toggle Error]', err);
+      res.status(500).json({ error: 'Failed to update notification sound setting.' });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/in-app-notifications/upload-image
+ * Uploads an image for an in-app notification card (PNG/JPG/WebP/GIF up to 3MB).
+ */
+adminRouter.post(
+  '/in-app-notifications/upload-image',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+      const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : undefined;
+      const originalName = typeof req.body?.fileName === 'string' ? req.body.fileName : undefined;
+      if (!dataUrl) {
+        res.status(400).json({ error: 'Image dataUrl is required.' });
+        return;
+      }
+      const saved = await saveNotificationImageAsset({
+        dataUrl,
+        mimeType,
+        originalName,
+        actorEmail: actor.email,
+      });
+      res.status(201).json({ ok: true, ...saved });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to upload notification image.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/in-app-notifications/upload-ringtone
+ * Uploads a custom audio ringtone played when new notifications arrive (MP3/WAV/OGG/M4A up to 2.5MB).
+ */
+adminRouter.post(
+  '/in-app-notifications/upload-ringtone',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+      const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : undefined;
+      const originalName = typeof req.body?.fileName === 'string' ? req.body.fileName : undefined;
+      if (!dataUrl) {
+        res.status(400).json({ error: 'Ringtone audio dataUrl is required.' });
+        return;
+      }
+      const soundSettings = await saveNotificationRingtoneAsset({
+        dataUrl,
+        mimeType,
+        originalName,
+        actorEmail: actor.email,
+      });
+      await recordAuditLog(
+        actor,
+        'IN_APP_NOTIFICATION_RINGTONE_UPLOADED',
+        'notification_settings',
+        'default',
+        { ringtoneName: soundSettings.ringtoneName, mimeType: soundSettings.ringtoneMimeType },
+        actor.ipAddress
+      );
+      res.status(201).json({ ok: true, soundSettings });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to upload notification ringtone.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * DELETE /api/admin/in-app-notifications/ringtone
+ * Removes the uploaded custom ringtone and reverts to the built-in gentle chime.
+ */
+adminRouter.delete(
+  '/in-app-notifications/ringtone',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const soundSettings = await removeNotificationRingtone(actor.email);
+      await recordAuditLog(
+        actor,
+        'IN_APP_NOTIFICATION_RINGTONE_REMOVED',
+        'notification_settings',
+        'default',
+        {},
+        actor.ipAddress
+      );
+      res.json({ ok: true, soundSettings });
+    } catch (err) {
+      console.error('[Admin Remove Ringtone Error]', err);
+      res.status(500).json({ error: 'Failed to remove ringtone.' });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/in-app-notifications/send
+ * Sends an in-app notification (with optional image & CTA) to ALL users or selected user UIDs.
+ */
+adminRouter.post(
+  '/in-app-notifications/send',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const title = typeof body.title === 'string' ? body.title : '';
+      const message = typeof body.message === 'string' ? body.message : '';
+      const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl : null;
+      const ctaLabel = typeof body.ctaLabel === 'string' ? body.ctaLabel : null;
+      const ctaUrl = typeof body.ctaUrl === 'string' ? body.ctaUrl : null;
+      const targetMode = body.targetMode === 'selected' ? 'selected' : 'all';
+      const targetUids = Array.isArray(body.targetUids)
+        ? body.targetUids.map((u) => String(u || ''))
+        : [];
+
+      const record = await createAdminNotification({
+        title,
+        message,
+        imageUrl,
+        ctaLabel,
+        ctaUrl,
+        targetMode,
+        targetUids,
+        createdBy: actor.email,
+      });
+
+      await recordAuditLog(
+        actor,
+        'IN_APP_NOTIFICATION_SENT',
+        'in_app_notification',
+        record.id,
+        { title: record.title, targetMode, recipientCount: record.recipientCount },
+        actor.ipAddress
+      );
+
+      const overview = await getAdminNotificationsOverview();
+      res.status(201).json({ ok: true, record, ...overview });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send in-app notification.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * DELETE /api/admin/in-app-notifications/:id
+ * Deletes a sent notification from history and user feeds.
+ */
+adminRouter.delete(
+  '/in-app-notifications/:id',
+  requireAdminRole(['super_admin', 'admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const actor = req.adminUser!;
+      const notifId = String(req.params.id || '').trim();
+      if (!notifId) {
+        res.status(400).json({ error: 'Notification ID is required.' });
+        return;
+      }
+      await deleteAdminNotification(notifId);
+      await recordAuditLog(
+        actor,
+        'IN_APP_NOTIFICATION_DELETED',
+        'in_app_notification',
+        notifId,
+        {},
+        actor.ipAddress
+      );
+      const overview = await getAdminNotificationsOverview();
+      res.json({ ok: true, ...overview });
+    } catch (err) {
+      console.error('[Admin Delete Notification Error]', err);
+      res.status(500).json({ error: 'Failed to delete notification.' });
     }
   }
 );

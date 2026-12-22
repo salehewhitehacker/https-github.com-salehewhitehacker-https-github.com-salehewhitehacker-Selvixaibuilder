@@ -601,7 +601,7 @@ export const CapabilitiesPage: React.FC<CapabilitiesPageProps> = ({
                 Connectors, OAuth &amp; Webhooks
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Connect Google Workspace, GitHub, PostgreSQL, Gemini AI, and custom webhooks cleanly through server-side proxy endpoints without leaking credentials.
+                Connect Google Workspace, GitHub, PostgreSQL, SELVIX AI, and custom webhooks cleanly through server-side proxy endpoints without leaking credentials.
               </p>
             </div>
 

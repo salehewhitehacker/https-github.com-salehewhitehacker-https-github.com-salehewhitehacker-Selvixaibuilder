@@ -9,10 +9,15 @@ import { adminAuthRouter, publicAuthRouter } from './src/server/routes/adminAuth
 import { adminRouter } from './src/server/routes/adminRoutes.ts';
 import { aiRouter } from './src/server/routes/aiRoutes.ts';
 import { analyticsRouter } from './src/server/routes/analyticsRoutes.ts';
-import { deploymentRouter, publicAppRouter } from './src/server/routes/deploymentRoutes.ts';
+import {
+  createHostnameRoutingMiddleware,
+  deploymentRouter,
+  publicAppRouter,
+} from './src/server/routes/deploymentRoutes.ts';
 import { integrationsRouter } from './src/server/routes/integrationsRoutes.ts';
 import { mediaRouter } from './src/server/routes/mediaRoutes.ts';
-import { paymentRouter } from './src/server/routes/paymentRoutes.ts';
+import { notificationsRouter } from './src/server/routes/notificationRoutes.ts';
+import { palmPesaCallbackHandler, paymentRouter } from './src/server/routes/paymentRoutes.ts';
 import { previewRouter } from './src/server/routes/previewRoutes.ts';
 import { projectSharingRouter } from './src/server/routes/projectSharingRoutes.ts';
 import { publicCatalogRouter } from './src/server/routes/publicCatalogRoutes.ts';
@@ -50,11 +55,22 @@ async function startServer() {
     })
   );
 
+  // Route wildcard *.selvixtech.online & custom domains directly before studio routes
+  // (studio host builder.selvixtech.online, localhost, and *.run.app pass straight through)
+  app.use(createHostnameRoutingMiddleware());
+
   const multimodalJsonParser = express.json({ limit: '30mb' });
   app.use('/api/uploads', multimodalJsonParser, uploadRouter);
   app.use('/api/ai', multimodalJsonParser, aiRouter);
   app.use('/api/admin/auth', express.json({ limit: '2mb' }), adminAuthRouter);
   app.use('/api/admin', express.json({ limit: '10mb' }), adminRouter);
+
+  // Raw-body HMAC verification route for PalmPesa webhooks MUST run before express.json()
+  app.post(
+    '/api/payments/palmpesa/callback',
+    express.raw({ type: 'application/json', limit: '1mb' }),
+    palmPesaCallbackHandler
+  );
 
   app.use(express.json({ limit: '2mb' }));
 
@@ -95,6 +111,7 @@ async function startServer() {
   app.use('/api/integrations', express.json({ limit: '6mb' }), integrationsRouter);
   app.use('/api/projects', express.json({ limit: '12mb' }), projectSharingRouter);
   app.use('/api/media', mediaRouter);
+  app.use('/api/notifications', express.json({ limit: '1mb' }), notificationsRouter);
   app.use('/api/payments', paymentRouter);
   app.use('/api/referrals', referralRouter);
   app.use('/app', publicAppRouter);

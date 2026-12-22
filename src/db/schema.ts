@@ -215,6 +215,7 @@ export const aiSystemSettings = pgTable(
     debuggerModel: text('debugger_model').notNull().default('gemini-4-hydrogen'),
     multiAgentEnabled: boolean('multi_agent_enabled').notNull().default(true),
     defaultWatermarkEnabled: boolean('default_watermark_enabled').notNull().default(true),
+    watermarkTargetUrl: text('watermark_target_url'),
     apiKeyOverrideEncrypted: text('api_key_override_encrypted'),
     openrouterKeyEncrypted: text('openrouter_key_encrypted'),
     deepseekKeyEncrypted: text('deepseek_key_encrypted'),
@@ -502,6 +503,9 @@ export const platformIntegrations = pgTable(
     stripeKeyEncrypted: text('stripe_key_encrypted'),
     paypalEnabled: boolean('paypal_enabled').notNull().default(false),
     paypalKeyEncrypted: text('paypal_key_encrypted'),
+    palmpesaEnabled: boolean('palmpesa_enabled').notNull().default(false),
+    palmpesaKeyEncrypted: text('palmpesa_key_encrypted'),
+    palmpesaSigningSecretEncrypted: text('palmpesa_signing_secret_encrypted'),
     whatsappMerchantPhone: text('whatsapp_merchant_phone').notNull().default('+255755000000'),
     whatsappEnabled: boolean('whatsapp_enabled').notNull().default(false),
     paymentGatewayRulesJson: jsonb('payment_gateway_rules_json').$type<Record<string, GatewayCapabilityConfig>>(),
@@ -576,8 +580,9 @@ export const paymentTransactions = pgTable(
     id: serial('id').primaryKey(),
     userUid: text('user_uid').notNull(),
     userEmail: text('user_email').notNull(),
+    customerName: text('customer_name'),
     market: text('market').notNull().default('local_tz'), // local_tz | international
-    provider: text('provider').notNull(), // azampay | selcom | flutterwave | stripe | paypal | whatsapp
+    provider: text('provider').notNull(), // palmpesa | azampay | selcom | flutterwave | stripe | paypal | whatsapp
     currency: text('currency').notNull().default('TZS'), // TZS | KES | UGX | USD | EUR
     amount: integer('amount').notNull().default(0),
     planTier: text('plan_tier').notNull(),
@@ -585,6 +590,16 @@ export const paymentTransactions = pgTable(
     phoneNumber: text('phone_number'),
     status: text('status').notNull().default('completed'), // pending | completed | failed
     reference: text('reference').notNull().unique(),
+    externalOrderId: text('external_order_id'),
+    providerReference: text('provider_reference'),
+    providerChannel: text('provider_channel'),
+    providerStatus: text('provider_status'),
+    failureReason: text('failure_reason'),
+    lastEventId: text('last_event_id'),
+    processedEventIdsJson: jsonb('processed_event_ids_json').$type<string[]>(),
+    statusUrl: text('status_url'),
+    fulfilledAt: timestamp('fulfilled_at'),
+    updatedAt: timestamp('updated_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   () => [
@@ -914,3 +929,111 @@ export const userRolesRelations = relations(userRoles, ({ one }) => ({
     references: [users.id],
   }),
 }));
+
+export const inAppNotifications = pgTable(
+  'in_app_notifications',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    message: text('message').notNull(),
+    imageUrl: text('image_url'),
+    ctaLabel: text('cta_label'),
+    ctaUrl: text('cta_url'),
+    kind: text('kind').notNull().default('announcement'), // welcome | announcement | system | personal
+    targetMode: text('target_mode').notNull().default('all'), // all | selected
+    targetUidsJson: jsonb('target_uids_json').$type<string[]>(),
+    createdBy: text('created_by').notNull().default('system'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('in_app_notifications_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth'])`,
+    }),
+    pgPolicy('in_app_notifications_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const userNotificationStates = pgTable(
+  'user_notification_states',
+  {
+    id: text('id').primaryKey(),
+    notificationId: text('notification_id').notNull(),
+    userUid: text('user_uid').notNull(),
+    readAt: timestamp('read_at'),
+    deletedAt: timestamp('deleted_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('user_notification_states_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (user_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('user_notification_states_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (user_uid = current_setting('app.current_uid', true))`,
+      withCheck: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (user_uid = current_setting('app.current_uid', true))`,
+    }),
+  ]
+);
+
+export const notificationSettings = pgTable(
+  'notification_settings',
+  {
+    id: text('id').primaryKey(),
+    soundEnabled: boolean('sound_enabled').notNull().default(true),
+    ringtoneAssetId: text('ringtone_asset_id'),
+    ringtoneName: text('ringtone_name'),
+    ringtoneMimeType: text('ringtone_mime_type'),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('notification_settings_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth'])`,
+    }),
+    pgPolicy('notification_settings_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const notificationMediaAssets = pgTable(
+  'notification_media_assets',
+  {
+    id: text('id').primaryKey(),
+    assetKind: text('asset_kind').notNull(), // image | audio
+    mimeType: text('mime_type').notNull(),
+    originalName: text('original_name').notNull().default(''),
+    base64Data: text('base64_data').notNull(),
+    byteSize: integer('byte_size').notNull().default(0),
+    uploadedBy: text('uploaded_by').notNull().default('admin'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('notification_media_assets_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','user','public','system_auth'])`,
+    }),
+    pgPolicy('notification_media_assets_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);

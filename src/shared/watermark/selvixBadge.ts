@@ -14,6 +14,28 @@ export function isPaidNoWatermarkTier(planTier?: string | null): boolean {
 }
 
 /**
+ * Validates and normalizes the destination URL used when visitors click the Selvix watermark badge.
+ * Accepts http/https URLs (or bare domains like "selvixtech.online") and blocks unsafe schemes.
+ */
+export function sanitizeWatermarkTargetUrl(
+  raw?: string | null,
+  fallback = getEnvDomainDefaults().studioUrl
+): string {
+  const cleaned = typeof raw === 'string' ? raw.trim() : '';
+  if (!cleaned) return fallback;
+  if (/^(?:javascript|data|vbscript|file):/i.test(cleaned)) return fallback;
+  const candidate = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return fallback;
+    if (!parsed.hostname || !parsed.hostname.includes('.')) return fallback;
+    return parsed.toString().slice(0, 500);
+  } catch {
+    return fallback;
+  }
+}
+
+/**
  * Self-contained Selvix AI SVG favicon (dark-navy tile + electric-blue circuit S + orange orbital arc).
  * Used as browser tab favicon and watermark badge icon on built websites/apps.
  */
@@ -134,7 +156,10 @@ export function sanitizeAntiWatermarkCode(code: string): string {
 export function buildTamperProofWatermarkHtml(options?: {
   builderUrl?: string;
 }): string {
-  const builderUrl = options?.builderUrl || getEnvDomainDefaults().studioUrl;
+  const builderUrl = sanitizeWatermarkTargetUrl(
+    options?.builderUrl,
+    getEnvDomainDefaults().studioUrl
+  );
   const faviconUri = SELVIX_FAVICON_DATA_URI;
 
   return `
@@ -174,15 +199,16 @@ export function buildTamperProofWatermarkHtml(options?: {
     style.textContent = [
       ':host{all:initial!important;position:fixed!important;right:12px!important;bottom:12px!important;z-index:2147483647!important;display:block!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif!important;}',
       '.svx-wrap{position:relative;display:inline-flex;flex-direction:column;align-items:flex-end;gap:6px;}',
-      '.svx-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px 4px 5px;height:28px;box-sizing:border-box;border-radius:10px;background:linear-gradient(180deg,#08152C 0%,#030814 100%);border:1px solid rgba(14,165,233,0.78);box-shadow:0 0 12px rgba(14,165,233,0.34),0 4px 14px rgba(0,0,0,0.58);color:#FFFFFF;user-select:none;-webkit-font-smoothing:antialiased;}',
-      '.svx-link{display:inline-flex;align-items:center;gap:5px;color:#FFFFFF;text-decoration:none;font-size:11px;line-height:1;letter-spacing:-0.01em;}',
-      '.svx-fav{width:18px;height:18px;border-radius:5px;display:block;flex-shrink:0;}',
-      '.svx-edit{font-weight:500;color:#CBD5E1;}',
+      '.svx-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px 4px 6px;height:30px;box-sizing:border-box;border-radius:8px;background:#09090B;border:1px solid rgba(255,255,255,0.14);box-shadow:0 6px 18px rgba(0,0,0,0.38),0 1px 3px rgba(0,0,0,0.28);color:#FFFFFF;user-select:none;-webkit-font-smoothing:antialiased;transition:background 0.15s,transform 0.15s;}',
+      '.svx-pill:hover{background:#18181B;transform:translateY(-1px);}',
+      '.svx-link{display:inline-flex;align-items:center;gap:6px;color:#FFFFFF;text-decoration:none;font-size:11.5px;line-height:1;letter-spacing:-0.01em;}',
+      '.svx-fav{width:17px;height:17px;border-radius:4px;display:block;flex-shrink:0;}',
+      '.svx-edit{font-weight:500;color:#D4D4D8;}',
       '.svx-brand{display:inline-flex;align-items:baseline;gap:2px;font-weight:700;}',
       '.svx-brand-selvix{color:#FFFFFF;}',
-      '.svx-brand-ai{color:#38BDF8;}',
-      '.svx-div{width:1px;height:12px;background:rgba(255,255,255,0.2);margin:0 1px;flex-shrink:0;}',
-      '.svx-close{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:6px;color:#CBD5E1;transition:background 0.15s,color 0.15s;}',
+      '.svx-brand-ai{color:#FFFFFF;}',
+      '.svx-div{width:1px;height:13px;background:rgba(255,255,255,0.16);margin:0 1px;flex-shrink:0;}',
+      '.svx-close{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:5px;color:#A1A1AA;transition:background 0.15s,color 0.15s;}',
       '.svx-close:hover{background:rgba(255,255,255,0.14);color:#FFFFFF;}'
     ].join('');
 
@@ -198,7 +224,7 @@ export function buildTamperProofWatermarkHtml(options?: {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.innerHTML =
-      '<img class="svx-fav" src="' + FAVICON_URI + '" alt="Selvix AI" width="18" height="18" />' +
+      '<img class="svx-fav" src="' + FAVICON_URI + '" alt="Selvix AI" width="17" height="17" />' +
       '<span class="svx-edit">Built with</span>' +
       '<span class="svx-brand"><span class="svx-brand-selvix">Selvix</span><span class="svx-brand-ai">AI</span></span>';
 

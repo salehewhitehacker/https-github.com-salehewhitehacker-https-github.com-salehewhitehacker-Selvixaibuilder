@@ -25,7 +25,7 @@ export const HelpSupportPage: React.FC<HelpSupportPageProps> = ({
     {
       icon: Sparkles,
       title: 'Building with Selvix AI & Multimodal References',
-      body: 'Use the + attachment menu in the prompt box to attach UI screenshots, PNG/JPG/WEBP images, PDF/DOCX specs, or existing code files. Selvix analyzes them with Gemini Vision and updates targeted project files.',
+      body: 'Use the + attachment menu in the prompt box to attach UI screenshots, PNG/JPG/WEBP images, PDF/DOCX specs, or existing code files. SELVIX AI analyzes them visually and updates targeted project files.',
       actionLabel: 'Open AI Builder',
       onClick: () => onNavigate('builder'),
     },

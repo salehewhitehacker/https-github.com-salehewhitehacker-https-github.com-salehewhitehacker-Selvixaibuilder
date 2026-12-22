@@ -226,6 +226,23 @@ export const DEFAULT_WORKSPACE_INTEGRATIONS: WorkspaceIntegrationCatalogItemDTO[
     sortOrder: 13,
   },
   {
+    id: 'snippe',
+    name: 'Snippe',
+    category: 'Payments',
+    authType: 'api_key',
+    googleService: null,
+    description:
+      'Accept Tanzania mobile money (M-Pesa, Airtel Money, Mixx by Yas, Halotel) and send wallet or bank payouts via api.snippe.sh.',
+    logoUrl: 'https://cdn.phototourl.com/anon/2026-12-20-0fa1fc49-4cc0-4011-a0ba-059f3d0aa70a.jpg',
+    brandColor: '#0F172A',
+    apiKeyLabel: 'Snippe API Key',
+    apiKeyPlaceholder: 'snp_xxxxxxxxxxxxxxxxxxxxxxxx',
+    isRecommended: true,
+    isFeatured: false,
+    isActive: true,
+    sortOrder: 13,
+  },
+  {
     id: 'github',
     name: 'GitHub',
     category: 'Developer',

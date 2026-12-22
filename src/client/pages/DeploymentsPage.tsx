@@ -37,12 +37,21 @@ import { getClientDomainConfig } from '../services/domainRuntime.ts';
 import {
   deleteProjectDeploymentNative,
   deployProjectNative,
+  generateUniqueDeploymentSlug,
   inspectDeploymentWorkspace,
   redeployProjectNative,
+  removeCustomDomainNative,
   rollbackProjectNative,
+  unpublishProjectDeploymentNative,
   updateDeploymentBuildConfig,
+  verifyCustomDomainNative,
+  verifyProductionDeploymentUrl,
   type DeploymentWorkspacePayload,
 } from '../services/platformApi.ts';
+import type {
+  CustomDomainVerificationDTO,
+  ProductionUrlVerificationDTO,
+} from '../../shared/types/models.ts';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import {
   DEPLOY_ANALYSIS_DURATION_MS,
@@ -108,6 +117,12 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
     null
   );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [slugChecking, setSlugChecking] = useState(false);
+  const [verifyingUrl, setVerifyingUrl] = useState(false);
+  const [urlVerification, setUrlVerification] = useState<ProductionUrlVerificationDTO | null>(null);
+  const [verifyingDomain, setVerifyingDomain] = useState(false);
+  const [domainVerification, setDomainVerification] = useState<CustomDomainVerificationDTO | null>(null);
+  const [unpublishing, setUnpublishing] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<{
     mode: 'live' | 'run';
     runId?: string;
@@ -379,6 +394,134 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
     }
   };
 
+  const handleGenerateUniqueSlug = async () => {
+    if (!selectedProject) return;
+    setSlugChecking(true);
+    setFeedback(null);
+    try {
+      const check = await generateUniqueDeploymentSlug({
+        slug: slugInput || selectedProject.name,
+        name: selectedProject.name,
+        projectId: selectedProject.id,
+      });
+      const nextSlug = check.available ? check.alternatives[0] || check.suggestedSlug : check.suggestedSlug;
+      setSlugInput(nextSlug);
+      setFeedback({
+        type: check.reason ? 'warn' : 'ok',
+        text: check.reason
+          ? `${check.reason} Suggested unique slug: "${nextSlug}".`
+          : `Subdomain "${nextSlug}" is available.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to check subdomain uniqueness.',
+      });
+    } finally {
+      setSlugChecking(false);
+    }
+  };
+
+  const handleUnpublish = async () => {
+    if (!selectedProject || unpublishing) return;
+    setUnpublishing(true);
+    setFeedback(null);
+    try {
+      await unpublishProjectDeploymentNative({
+        projectId: selectedProject.id,
+        ownerUid: userProfile.id,
+      });
+      setUrlVerification(null);
+      setFeedback({
+        type: 'ok',
+        text: 'Project unpublished safely. Deployment history remains intact for future republishing.',
+      });
+      await loadWorkspace();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to unpublish deployment.',
+      });
+    } finally {
+      setUnpublishing(false);
+    }
+  };
+
+  const handleVerifyProductionUrl = async () => {
+    if (!selectedProject || verifyingUrl) return;
+    setVerifyingUrl(true);
+    setFeedback(null);
+    try {
+      const verification = await verifyProductionDeploymentUrl({
+        projectId: selectedProject.id,
+        slug: workspace?.deployment?.slug || slugifySubdomain(slugInput || selectedProject.name),
+        customDomain: customDomainInput.trim() || null,
+      });
+      setUrlVerification(verification);
+      setFeedback({
+        type: verification.verified ? 'ok' : 'warn',
+        text: verification.message,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to verify production URL.',
+      });
+    } finally {
+      setVerifyingUrl(false);
+    }
+  };
+
+  const handleVerifyCustomDomain = async () => {
+    if (!selectedProject || verifyingDomain) return;
+    const domain = customDomainInput.trim();
+    if (!domain) {
+      setFeedback({ type: 'warn', text: 'Enter a custom domain before running verification.' });
+      return;
+    }
+    setVerifyingDomain(true);
+    setFeedback(null);
+    try {
+      const result = await verifyCustomDomainNative({
+        projectId: selectedProject.id,
+        ownerUid: userProfile.id,
+        customDomain: domain,
+      });
+      setDomainVerification(result);
+      setFeedback({
+        type: result.verified ? 'ok' : 'warn',
+        text: result.message,
+      });
+      await loadWorkspace();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Custom domain verification failed.',
+      });
+    } finally {
+      setVerifyingDomain(false);
+    }
+  };
+
+  const handleRemoveCustomDomain = async () => {
+    if (!selectedProject) return;
+    try {
+      await removeCustomDomainNative({
+        projectId: selectedProject.id,
+        ownerUid: userProfile.id,
+      });
+      setCustomDomainInput('');
+      setDomainVerification(null);
+      setFeedback({ type: 'ok', text: 'Custom domain mapping removed.' });
+      await loadWorkspace();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to remove custom domain.',
+      });
+    }
+  };
+
   if (!selectedProject) {
     return (
       <div className="flex-1 flex flex-col min-h-full bg-slate-50 dark:bg-[#05070D]">
@@ -599,6 +742,17 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
                 <RefreshCw className={`w-3.5 h-3.5 ${deploying ? 'animate-spin' : ''}`} />
                 <span>Redeploy</span>
               </button>
+              {liveDep.status === 'active' && (
+                <button
+                  type="button"
+                  disabled={unpublishing}
+                  onClick={handleUnpublish}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700/50 bg-white dark:bg-[#0D1322] text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 disabled:opacity-60"
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>{unpublishing ? 'Unpublishing...' : 'Unpublish'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() =>
@@ -641,10 +795,16 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
                   <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-1">
                     <div className="text-xs text-slate-500 dark:text-slate-400">Deployment Status</div>
                     <div className="text-lg font-bold text-slate-900 dark:text-white">
-                      {liveDep
-                        ? liveDep.deployEngine === 'selvix_vps'
-                          ? 'Live (Selvix VPS)'
-                          : 'Ready (Local Dev)'
+                      {deploying
+                        ? 'Building'
+                        : liveDep
+                        ? liveDep.status === 'suspended'
+                          ? 'Suspended'
+                          : liveDep.status === 'unpublished'
+                          ? 'Unpublished'
+                          : urlVerification
+                          ? urlVerification.accurateStatus
+                          : 'Preview Ready'
                         : 'Not Deployed'}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -705,9 +865,46 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
                       <div className="py-3 flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                            Local Development Preview URL
+                            Published Subdomain URL (*.{baseDomain})
                           </div>
                           <div className="text-xs sm:text-sm font-mono font-semibold text-slate-900 dark:text-white truncate">
+                            {futureProductionUrl}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Unique subdomain format — e.g. <span className="font-mono">myshop.{baseDomain}</span> (never a URL path)
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={verifyingUrl}
+                            onClick={handleVerifyProductionUrl}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] disabled:opacity-60"
+                          >
+                            <Shield className="w-3.5 h-3.5 text-[#0B57D0]" />
+                            <span>{verifyingUrl ? 'Checking...' : 'Verify URL'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy('future-url', futureProductionUrl)}
+                            className="p-2 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-[#0B57D0] shrink-0"
+                            title={`Copy subdomain URL (${baseDomain})`}
+                          >
+                            {copiedKey === 'future-url' ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="py-3 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                            Local Preview URL (Testing Only)
+                          </div>
+                          <div className="text-xs font-mono font-medium text-slate-600 dark:text-slate-300 truncate">
                             {localPreviewUrl}
                           </div>
                         </div>
@@ -736,32 +933,6 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
                             </a>
                           )}
                         </div>
-                      </div>
-
-                      <div className="py-3 flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                            Reserved Future Domain ({baseDomain})
-                          </div>
-                          <div className="text-xs sm:text-sm font-mono font-semibold text-slate-700 dark:text-slate-200 truncate">
-                            {futureProductionUrl}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                            Saved for post-launch domain routing (not required in preview mode)
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy('future-url', futureProductionUrl)}
-                          className="p-2 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-[#0B57D0] shrink-0"
-                          title={`Copy future ${baseDomain} URL`}
-                        >
-                          {copiedKey === 'future-url' ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
                       </div>
 
                       <div className="py-3 flex items-center justify-between gap-3">
@@ -1309,16 +1480,11 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
                       </label>
                       <button
                         type="button"
-                        onClick={() =>
-                          setSlugInput(
-                            `${slugifySubdomain(selectedProject.name)}-${Math.random()
-                              .toString(36)
-                              .slice(2, 5)}`
-                          )
-                        }
-                        className="text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline"
+                        disabled={slugChecking}
+                        onClick={handleGenerateUniqueSlug}
+                        className="text-xs font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline disabled:opacity-60"
                       >
-                        Generate unique slug
+                        {slugChecking ? 'Checking...' : 'Generate unique slug'}
                       </button>
                     </div>
                     <div className="flex items-center rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070B14] overflow-hidden">
@@ -1337,7 +1503,7 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                      Custom Domain (Reserved for Future Launch)
+                      Custom Domain (Optional)
                     </label>
                     <input
                       type="text"
@@ -1346,8 +1512,37 @@ export const DeploymentsPage: React.FC<DeploymentsPageProps> = ({
                       placeholder="e.g. shop.yourcompany.com"
                       className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070B14] text-slate-900 dark:text-white"
                     />
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={verifyingDomain || !customDomainInput.trim()}
+                        onClick={handleVerifyCustomDomain}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] disabled:opacity-50"
+                      >
+                        <Shield className="w-3.5 h-3.5 text-[#0B57D0]" />
+                        <span>{verifyingDomain ? 'Verifying DNS...' : 'Verify Custom Domain'}</span>
+                      </button>
+                      {(workspace?.config.customDomain || customDomainInput.trim()) && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveCustomDomain}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900/50 text-xs font-semibold text-red-600 dark:text-red-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+                    {domainVerification && (
+                      <div className="mt-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070B14] p-3 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300">
+                        <div>TXT Host: {domainVerification.txtRecordHost}</div>
+                        <div className="break-all">TXT Value: {domainVerification.txtRecordValue}</div>
+                        <div>CNAME Target: {domainVerification.cnameTarget}</div>
+                        <div>SSL Status: {domainVerification.sslStatus}</div>
+                      </div>
+                    )}
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      Saved in your project configuration now; DNS routing activates later when custom hosting is connected.
+                      Saved in your project configuration; verified DNS routing activates when pointed to your production host.
                     </p>
                   </div>
 

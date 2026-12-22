@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AIFileMutation,
+  AIImplementationPlan,
   AIUsageRecord,
   ConversationMessage,
   DatabaseTargetId,
@@ -337,6 +338,30 @@ export function useProjects() {
     []
   );
 
+  const updateMessagePlanSpec = useCallback(
+    (projectId: string, messageId: string, planSpec: AIImplementationPlan) => {
+      setProjects((prev) =>
+        prev.map((proj) => {
+          if (proj.id !== projectId) return proj;
+          return {
+            ...proj,
+            messages: proj.messages.map((m) =>
+              m.id === messageId
+                ? {
+                    ...m,
+                    planSpec,
+                    plan: planSpec.implementationSteps.map((s) => s.title),
+                  }
+                : m
+            ),
+            updatedAt: new Date().toISOString(),
+          };
+        })
+      );
+    },
+    []
+  );
+
   const restoreVersion = useCallback((projectId: string, versionId: string) => {
     const now = new Date().toISOString();
     setProjects((prev) =>
@@ -627,6 +652,7 @@ export function useProjects() {
     deleteSingleFile,
     appendMessages,
     updateMessageFeedback,
+    updateMessagePlanSpec,
     restoreVersion,
     renameProject,
     toggleStarProject,

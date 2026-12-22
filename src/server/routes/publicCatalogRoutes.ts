@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { Type } from '@google/genai';
+import { isDatabaseUnavailableError, logDatabaseUnavailableOnce } from '../../db/index.ts';
 import { getLanguageMeta, isSupportedLanguageCode } from '../../shared/i18n/languages.ts';
 import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import {
@@ -43,6 +44,11 @@ publicCatalogRouter.get('/catalog', async (req, res) => {
     }
     res.json(catalog);
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      logDatabaseUnavailableOnce('Public Catalog', err);
+      res.status(503).json({ error: 'Database temporarily unavailable.' });
+      return;
+    }
     console.error('[Public Catalog Error]', err);
     res.status(500).json({ error: 'Failed to load platform catalog.' });
   }

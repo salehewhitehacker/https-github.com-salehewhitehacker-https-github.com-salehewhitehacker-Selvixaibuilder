@@ -127,8 +127,9 @@ CORE ENGINEERING RULES (ALL STACKS):
    - Reply in the same language the user writes in (Swahili if they ask in Swahili, English if in English, or clear Kiswanglish if mixed).
    - Never use broken external image URLs. If ATTACHED ASSET URLs or GENERATED IMAGE URLs (/api/media/generated/...) are provided in the prompt, embed those exact URLs directly.
 3. Mode Behavior:
-   - "build": Create a clear plan and generate complete, runnable files right away.
-   - "plan": Create a thorough step-by-step architectural implementation plan in "plan" (covering data models, APIs, auth/RBAC, file tree, and tests) and explain it in "assistantMessage". Return an empty "files" array unless the user explicitly asked for starter files.
+   - "build": Create a clear plan and generate complete, runnable files right away. If an APPROVED IMPLEMENTATION PLAN is provided, execute its steps faithfully and completely.
+   - "chat": Conversational advisory mode ONLY. Answer programming questions, explain architecture, inspect existing files, debug reasoning, or discuss trade-offs in clear prose inside "assistantMessage". ALWAYS return an empty "files" array ([]) — NEVER propose automatic code mutations unless the user explicitly switches to Build Mode.
+   - "plan": Analyze requirements and existing project files thoroughly. Populate "planSpec" with structured projectAnalysis, requirements, architecture, databaseDesign, implementationSteps (each with id, title, description, agent, files), dependencies, risks, testingStrategy, and affectedFiles. Also mirror concise step titles in "plan" and provide an executive summary in "assistantMessage". Return an empty "files" array ([]).
    - "fix": Analyze the provided compiler/runtime/build error, explain why it happened, and return the fixed file(s).
 4. Visual, Document & Code Reference Intelligence:
    - Analyze attached UI screenshots, PDFs, DOCX, TXT, or existing code files thoroughly and integrate schemas, logic, or visual hierarchy faithfully.
@@ -155,6 +156,20 @@ export function buildUserPromptPayload(
   parts.push(`TARGET STACK: ${stackInfo.label} (id: ${effectiveStack})`);
   if (request.targetDatabase && request.targetDatabase !== 'auto' && request.targetDatabase !== 'none') {
     parts.push(`TARGET DATABASE: ${request.targetDatabase.toUpperCase()}`);
+  }
+
+  if (request.mode === 'chat') {
+    parts.push(
+      'CHAT MODE DIRECTIVE: Answer thoughtfully without modifying any project files. Always return "files": []. Inspect the provided project files to give grounded, specific advice.'
+    );
+  } else if (request.mode === 'plan') {
+    parts.push(
+      'PLAN MODE DIRECTIVE: Return a complete structured "planSpec" covering projectAnalysis, requirements, architecture, databaseDesign, implementationSteps (3-8 ordered steps with id/title/description/agent/files), dependencies, risks, testingStrategy, and affectedFiles. Do NOT emit file edits ("files": []).'
+    );
+  } else if (request.approvedPlan) {
+    parts.push(
+      `APPROVED IMPLEMENTATION PLAN (execute carefully and completely):\n${request.approvedPlan}`
+    );
   }
 
   if (request.selectedElement) {

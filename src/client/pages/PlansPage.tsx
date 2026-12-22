@@ -14,6 +14,7 @@ import {
   MessageCircle,
   Minus,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -36,7 +37,11 @@ import {
   normalizeCountryCode,
   resolveCountryOption,
 } from '../../shared/config/paymentConfig.ts';
-import { fetchPaymentMethods, submitPaymentCheckout } from '../services/platformApi.ts';
+import {
+  checkPalmPesaPaymentStatus,
+  fetchPaymentMethods,
+  submitPaymentCheckout,
+} from '../services/platformApi.ts';
 import { getClientDomainConfig } from '../services/domainRuntime.ts';
 
 interface PlansPageProps {
@@ -106,6 +111,20 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   const [selectedGatewayId, setSelectedGatewayId] = useState<string>('');
   const [mobileNetwork, setMobileNetwork] = useState<string>('');
   const [phoneInput, setPhoneInput] = useState('');
+  const [customerNameInput, setCustomerNameInput] = useState(userProfile.fullName || '');
+  const [customerEmailInput, setCustomerEmailInput] = useState(userProfile.email || '');
+  const [checkingPalmPesaStatus, setCheckingPalmPesaStatus] = useState(false);
+  const [statusCheckNote, setStatusCheckNote] = useState<string | null>(null);
+  const [profileCreditedForRef, setProfileCreditedForRef] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (userProfile.fullName && !customerNameInput) {
+      setCustomerNameInput(userProfile.fullName);
+    }
+    if (userProfile.email && !customerEmailInput) {
+      setCustomerEmailInput(userProfile.email);
+    }
+  }, [userProfile.fullName, userProfile.email, customerNameInput, customerEmailInput]);
 
   const [proTierIdx, setProTierIdx] = useState(0);
   const [bizTierIdx, setBizTierIdx] = useState(0);
@@ -125,6 +144,9 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutResult, setCheckoutResult] = useState<{
     status: 'pending' | 'completed' | 'failed';
+    provider?: string;
+    providerStatus?: string;
+    orderId?: string;
     reference: string;
     message: string;
     checkoutUrl?: string;
@@ -352,15 +374,31 @@ export const PlansPage: React.FC<PlansPageProps> = ({
 
     const chosenProvider = category === 'whatsapp' ? 'whatsapp' : selectedGatewayId;
 
+    const resolvedEmail = (customerEmailInput.trim() || userProfile.email || '').trim();
+    const resolvedName = (customerNameInput.trim() || userProfile.fullName || '').trim();
+
+    if (category === 'mobile_money' && chosenProvider === 'palmpesa') {
+      if (!resolvedName) {
+        setCheckoutError('Please enter your full name to continue with PalmPesa.');
+        return;
+      }
+      if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+        setCheckoutError('Please enter a valid email address for PalmPesa payment receipts.');
+        return;
+      }
+    }
+
     setSubmittingCheckout(true);
     setCheckoutError(null);
+    setStatusCheckNote(null);
     try {
       const currency = activeCountryOption.currency;
       const amount = computeCheckoutAmount(checkoutNotice.amountUsd, checkoutNotice.fixedTzs);
 
       const res = await submitPaymentCheckout({
         userUid: userProfile.id,
-        userEmail: userProfile.email,
+        userEmail: resolvedEmail,
+        customerName: resolvedName || undefined,
         countryCode: activeCountryOption.code,
         paymentMethod: category,
         provider: chosenProvider,
@@ -377,13 +415,17 @@ export const PlansPage: React.FC<PlansPageProps> = ({
 
       setCheckoutResult({
         status: res.status,
+        provider: res.provider || chosenProvider,
+        providerStatus: res.providerStatus,
+        orderId: res.orderId,
         reference: res.reference,
         message: res.message,
         checkoutUrl: res.checkoutUrl,
         whatsappUrl: res.whatsappUrl,
       });
 
-      if (res.status === 'completed') {
+      if (res.status === 'completed' && profileCreditedForRef !== res.reference) {
+        setProfileCreditedForRef(res.reference);
         onUpdateProfile({
           ...userProfile,
           planTier: checkoutNotice.planTier,
@@ -396,6 +438,87 @@ export const PlansPage: React.FC<PlansPageProps> = ({
       setCheckoutError(err instanceof Error ? err.message : 'Checkout request failed.');
     } finally {
       setSubmittingCheckout(false);
+    }
+  };
+
+  const handleCheckPalmPesaStatus = async () => {
+    if (!checkoutResult?.orderId || checkingPalmPesaStatus || !checkoutNotice) return;
+    setCheckingPalmPesaStatus(true);
+    setCheckoutError(null);
+    setStatusCheckNote('Checking payment status with PalmPesa...');
+
+    try {
+      const maxAttempts = 3;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const res = await checkPalmPesaPaymentStatus(checkoutResult.orderId, userProfile.id);
+
+        if (res.status === 'completed' || res.providerStatus === 'COMPLETED') {
+          setCheckoutResult((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'completed',
+                  providerStatus: 'COMPLETED',
+                  message:
+                    'Payment verified by PalmPesa! Your plan and AI credits have been activated.',
+                }
+              : prev
+          );
+          setStatusCheckNote(null);
+          if (profileCreditedForRef !== res.reference && (res.fulfilledNow || res.fulfilled)) {
+            setProfileCreditedForRef(res.reference);
+            onUpdateProfile({
+              ...userProfile,
+              planTier: checkoutNotice.planTier,
+              monthlyCreditsLimit: checkoutNotice.monthlyCreditsLimit,
+              topUpCredits: (userProfile.topUpCredits ?? 0) + checkoutNotice.addTopUpCredits,
+              billingCycle,
+            });
+          }
+          return;
+        }
+
+        if (res.isFinal || res.status === 'failed') {
+          const reason =
+            res.failureReason ||
+            `PalmPesa reported status: ${res.providerStatus || 'FAILED'}. Please start a new payment if you want to retry.`;
+          setCheckoutResult((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'failed',
+                  providerStatus: res.providerStatus,
+                  message: reason,
+                }
+              : prev
+          );
+          setStatusCheckNote(null);
+          return;
+        }
+
+        setCheckoutResult((prev) =>
+          prev
+            ? {
+                ...prev,
+                providerStatus: res.providerStatus || prev.providerStatus,
+              }
+            : prev
+        );
+        setStatusCheckNote(
+          attempt < maxAttempts
+            ? `Status is ${res.providerStatus || 'PENDING'}. Checking again (${attempt}/${maxAttempts})...`
+            : `Still ${res.providerStatus || 'PENDING'}. Complete the USSD PIN prompt on your phone, then check again shortly.`
+        );
+
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
+    } catch (err) {
+      setStatusCheckNote(null);
+      setCheckoutError(err instanceof Error ? err.message : 'Unable to check payment status.');
+    } finally {
+      setCheckingPalmPesaStatus(false);
     }
   };
 
@@ -741,7 +864,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   ? proPlan.features
                   : [
                       'Remove Selvix watermark badge on live sites',
-                      'Pro Multi-Agent Coder (DeepSeek V3 / Gemini Pro)',
+                      'SELVIX AI Multi-Agent Builder & Auto-Fix',
                       'Custom domain & Universal Web Bundle (.zip)',
                       'Role-based team sharing (Owner, Admin, Can edit)',
                     ]
@@ -1231,35 +1354,101 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                     className={`rounded-xl border p-5 space-y-3 ${
                       checkoutResult.status === 'completed'
                         ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30'
+                        : checkoutResult.status === 'failed'
+                        ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30'
                         : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30'
                     }`}
                   >
                     <div
-                      className={`flex items-center gap-2 text-sm font-bold ${
+                      className={`flex items-center justify-between gap-2 text-sm font-bold ${
                         checkoutResult.status === 'completed'
                           ? 'text-emerald-800 dark:text-emerald-300'
+                          : checkoutResult.status === 'failed'
+                          ? 'text-red-800 dark:text-red-300'
                           : 'text-amber-800 dark:text-amber-300'
                       }`}
                     >
-                      {checkoutResult.status === 'completed' ? (
-                        <CheckCircle2 className="w-5 h-5" />
-                      ) : (
-                        <Clock className="w-5 h-5" />
+                      <div className="flex items-center gap-2">
+                        {checkoutResult.status === 'completed' ? (
+                          <CheckCircle2 className="w-5 h-5" />
+                        ) : checkoutResult.status === 'failed' ? (
+                          <AlertCircle className="w-5 h-5" />
+                        ) : (
+                          <Clock className="w-5 h-5" />
+                        )}
+                        <span>
+                          {checkoutResult.status === 'completed'
+                            ? 'Payment Verified & Activated'
+                            : checkoutResult.status === 'failed'
+                            ? 'Payment Not Completed'
+                            : 'Payment Pending Confirmation'}
+                        </span>
+                      </div>
+                      {checkoutResult.providerStatus && (
+                        <span className="px-2 py-0.5 rounded-md border border-current/25 text-[10px] font-mono uppercase">
+                          {checkoutResult.providerStatus}
+                        </span>
                       )}
-                      <span>
-                        {checkoutResult.status === 'completed'
-                          ? 'Payment Verified & Activated'
-                          : 'Payment Pending Confirmation'}
-                      </span>
                     </div>
                     <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
                       {checkoutResult.message}
                     </p>
-                    <div className="text-xs font-mono text-slate-600 dark:text-slate-400">
-                      Reference ID: <strong>{checkoutResult.reference}</strong>
+                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-mono text-slate-600 dark:text-slate-400">
+                      <span>
+                        Transaction ID: <strong>{checkoutResult.reference}</strong>
+                      </span>
+                      {checkoutResult.orderId && (
+                        <span>
+                          PalmPesa Order ID: <strong>{checkoutResult.orderId}</strong>
+                        </span>
+                      )}
                     </div>
+                    {statusCheckNote && (
+                      <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
+                        {checkingPalmPesaStatus && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0B57D0]" />
+                        )}
+                        <span>{statusCheckNote}</span>
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-3 pt-1">
+                      {checkoutResult.provider === 'palmpesa' &&
+                        checkoutResult.orderId &&
+                        checkoutResult.status === 'pending' && (
+                          <button
+                            type="button"
+                            disabled={checkingPalmPesaStatus}
+                            onClick={handleCheckPalmPesaStatus}
+                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B57D0] hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold"
+                          >
+                            {checkingPalmPesaStatus ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <RefreshCw className="w-4 h-4" />
+                            )}
+                            <span>
+                              {checkingPalmPesaStatus
+                                ? 'Checking Status...'
+                                : 'Check Payment Status'}
+                            </span>
+                          </button>
+                        )}
+
+                      {checkoutResult.status === 'failed' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCheckoutResult(null);
+                            setCheckoutError(null);
+                            setStatusCheckNote(null);
+                          }}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold"
+                        >
+                          <span>Try New Payment</span>
+                        </button>
+                      )}
+
                       {checkoutResult.checkoutUrl && (
                         <a
                           href={checkoutResult.checkoutUrl}
@@ -1292,6 +1481,24 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                     <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
                       <Loader2 className="w-5 h-5 animate-spin text-[#0B57D0]" />
                       <span>Loading configured payment gateways for {activeCountryOption.name}...</span>
+                    </div>
+                  ) : methodsError ? (
+                    <div className="rounded-xl border border-red-300 dark:border-red-800/70 bg-red-50 dark:bg-red-950/30 p-5 space-y-3">
+                      <div className="flex items-center gap-2 text-xs font-bold text-red-800 dark:text-red-300">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>Unable to Load Payment Gateways</span>
+                      </div>
+                      <p className="text-xs text-red-700 dark:text-red-200/90 leading-relaxed">
+                        {methodsError}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => loadPaymentMethods(selectedCountryCode || undefined)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Retry</span>
+                      </button>
                     </div>
                   ) : !hasAnyPaymentOption ? (
                     <div className="rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 p-5 space-y-2">
@@ -1413,6 +1620,33 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                             </div>
                           </div>
 
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                                Customer Full Name
+                              </label>
+                              <input
+                                type="text"
+                                value={customerNameInput}
+                                onChange={(e) => setCustomerNameInput(e.target.value)}
+                                placeholder="Full name for payment receipt"
+                                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                                Customer Email
+                              </label>
+                              <input
+                                type="email"
+                                value={customerEmailInput}
+                                onChange={(e) => setCustomerEmailInput(e.target.value)}
+                                placeholder="you@example.com"
+                                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                              />
+                            </div>
+                          </div>
+
                           <div>
                             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                               Mobile Money Phone Number
@@ -1426,10 +1660,15 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                                   ? '+254 7XX XXX XXX'
                                   : activeCountryOption.code === 'UG'
                                   ? '+256 7XX XXX XXX'
-                                  : '+255 7XX XXX XXX'
+                                  : '0712 345 678 or +255 712 345 678'
                               }
                               className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
                             />
+                            {selectedGatewayId === 'palmpesa' && (
+                              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                Supports M-Pesa, Mixx by Yas, Airtel Money &amp; HaloPesa. You will receive a USSD PIN prompt on this number.
+                              </p>
+                            )}
                           </div>
                         </div>
                       )}

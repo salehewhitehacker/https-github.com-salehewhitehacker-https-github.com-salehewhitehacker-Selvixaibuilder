@@ -43,6 +43,15 @@ export const BrandMarkSvg: React.FC<BrandMarkSvgProps> = ({
   }
 
   switch (key) {
+    case 'palmpesa':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" fill="#0F766E" />
+          <path d="M8 7h5a3.5 3.5 0 0 1 0 7H10.5V17H8V7Zm2.5 2.4v2.2H13a1.1 1.1 0 0 0 0-2.2h-2.5Z" fill="#FFFFFF" />
+          <circle cx="16.2" cy="16.2" r="2" fill="#F59E0B" />
+        </svg>
+      );
+
     case 'gmail':
       return (
         <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true">
@@ -205,6 +214,17 @@ export const BrandMarkSvg: React.FC<BrandMarkSvgProps> = ({
             strokeLinecap="round"
             strokeLinejoin="round"
             fill="none"
+          />
+        </svg>
+      );
+
+    case 'snippe':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="5" fill="#0F172A" />
+          <path
+            d="M15.6 8.2c-.8-.9-2-1.3-3.5-1.3-2 0-3.3 1-3.3 2.4 0 1.4 1.1 2 2.9 2.4l1.3.3c1.2.3 1.7.6 1.7 1.2 0 .8-.9 1.3-2.3 1.3-1.4 0-2.5-.5-3.2-1.3l-1.5 1.3c1 1.2 2.6 1.9 4.7 1.9 2.4 0 4.3-1.1 4.3-3.2 0-1.6-1-2.5-3.1-3l-1.3-.3c-1.1-.2-1.5-.5-1.5-1 0-.5.6-.9 1.5-.9 1 0 1.8.3 2.3.8l1.2-1.1Z"
+            fill="#38BDF8"
           />
         </svg>
       );
