@@ -37,7 +37,7 @@ export default defineConfig(() => {
           background_color: '#050B1A',
           display: 'standalone',
           orientation: 'any',
-          start_url: '/',
+          start_url: '/?source=pwa',
           scope: '/',
           categories: ['developer', 'productivity', 'utilities'],
           icons: [
