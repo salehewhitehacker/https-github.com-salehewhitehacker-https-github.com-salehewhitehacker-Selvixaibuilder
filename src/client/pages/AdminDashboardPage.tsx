@@ -764,6 +764,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     brandColor: string;
     apiKeyLabel: string;
     apiKeyPlaceholder: string;
+    docsUrl: string;
+    termsUrl: string;
+    pricingUrl: string;
+    providerRulesUrl: string;
+    credentialsUrl: string;
+    createdByLabel: string;
+    createdByUrl: string;
+    limitationsText: string;
+    usesCredits: boolean;
+    supportsEnvironment: boolean;
     isRecommended: boolean;
     isFeatured: boolean;
     isActive: boolean;
@@ -779,6 +789,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     brandColor: '#0B57D0',
     apiKeyLabel: 'API Key',
     apiKeyPlaceholder: 'Paste your API key...',
+    docsUrl: '',
+    termsUrl: '',
+    pricingUrl: '',
+    providerRulesUrl: '',
+    credentialsUrl: '',
+    createdByLabel: '',
+    createdByUrl: '',
+    limitationsText: '',
+    usesCredits: false,
+    supportsEnvironment: false,
     isRecommended: true,
     isFeatured: false,
     isActive: true,
@@ -2045,6 +2065,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       brandColor: '#0B57D0',
       apiKeyLabel: 'API Key',
       apiKeyPlaceholder: 'Paste your API key...',
+      docsUrl: '',
+      termsUrl: '',
+      pricingUrl: '',
+      providerRulesUrl: '',
+      credentialsUrl: '',
+      createdByLabel: '',
+      createdByUrl: '',
+      limitationsText: '',
+      usesCredits: false,
+      supportsEnvironment: false,
       isRecommended: true,
       isFeatured: false,
       isActive: true,
@@ -2065,6 +2095,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       brandColor: item.brandColor || '#0B57D0',
       apiKeyLabel: item.apiKeyLabel || 'API Key',
       apiKeyPlaceholder: item.apiKeyPlaceholder || 'Paste your API key...',
+      docsUrl: item.docsUrl || '',
+      termsUrl: item.termsUrl || '',
+      pricingUrl: item.pricingUrl || '',
+      providerRulesUrl: item.providerRulesUrl || '',
+      credentialsUrl: item.credentialsUrl || '',
+      createdByLabel: item.createdByLabel || '',
+      createdByUrl: item.createdByUrl || '',
+      limitationsText: item.limitationsText || '',
+      usesCredits: Boolean(item.usesCredits),
+      supportsEnvironment: Boolean(item.supportsEnvironment),
       isRecommended: item.isRecommended,
       isFeatured: item.isFeatured,
       isActive: item.isActive,
@@ -2104,6 +2144,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         brandColor: wsIntForm.brandColor.trim() || '#0B57D0',
         apiKeyLabel: wsIntForm.apiKeyLabel.trim() || 'API Key',
         apiKeyPlaceholder: wsIntForm.apiKeyPlaceholder.trim() || 'Paste your API key...',
+        docsUrl: wsIntForm.docsUrl.trim(),
+        termsUrl: wsIntForm.termsUrl.trim(),
+        pricingUrl: wsIntForm.pricingUrl.trim(),
+        providerRulesUrl: wsIntForm.providerRulesUrl.trim(),
+        credentialsUrl: wsIntForm.credentialsUrl.trim(),
+        createdByLabel: wsIntForm.createdByLabel.trim(),
+        createdByUrl: wsIntForm.createdByUrl.trim(),
+        limitationsText: wsIntForm.limitationsText.trim(),
+        usesCredits: wsIntForm.usesCredits,
+        supportsEnvironment: wsIntForm.supportsEnvironment,
         isRecommended: wsIntForm.isRecommended,
         isFeatured: wsIntForm.isFeatured,
         isActive: wsIntForm.isActive,
@@ -9093,6 +9143,134 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         </div>
                       )}
 
+                      <div className="pt-3 border-t border-slate-100 dark:border-white/10 space-y-3">
+                        <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                          Connector Links &amp; Attribution (Docs, Terms, Provider URLs)
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Docs URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.docsUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, docsUrl: e.target.value }))
+                              }
+                              placeholder="https://docs.example.com"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Terms URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.termsUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, termsUrl: e.target.value }))
+                              }
+                              placeholder="https://example.com/terms"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Pricing URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.pricingUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, pricingUrl: e.target.value }))
+                              }
+                              placeholder="https://example.com/pricing"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Provider Rules URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.providerRulesUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, providerRulesUrl: e.target.value }))
+                              }
+                              placeholder="https://example.com/rules"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Credentials Dashboard URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.credentialsUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, credentialsUrl: e.target.value }))
+                              }
+                              placeholder="https://developer.example.com/apps"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Created By Label
+                            </label>
+                            <input
+                              type="text"
+                              value={wsIntForm.createdByLabel}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, createdByLabel: e.target.value }))
+                              }
+                              placeholder="Selvix AI by Google"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-2 space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Created By Website URL
+                            </label>
+                            <input
+                              type="url"
+                              value={wsIntForm.createdByUrl}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, createdByUrl: e.target.value }))
+                              }
+                              placeholder="https://www.google.com"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-2 space-y-1.5">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Limitations Notice
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={wsIntForm.limitationsText}
+                              disabled={!canEditCatalog}
+                              onChange={(e) =>
+                                setWsIntForm((p) => ({ ...p, limitationsText: e.target.value }))
+                              }
+                              placeholder="Rate limits and usage notes shown on connected connector page..."
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="flex flex-wrap items-center gap-5 pt-1">
                         <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
                           <input
@@ -9118,6 +9296,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             className="rounded border-slate-300 text-[#0B57D0]"
                           />
                           <span>Hero Spotlight</span>
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={wsIntForm.usesCredits}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setWsIntForm((p) => ({ ...p, usesCredits: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-[#0B57D0]"
+                          />
+                          <span>Uses Credits</span>
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={wsIntForm.supportsEnvironment}
+                            disabled={!canEditCatalog}
+                            onChange={(e) =>
+                              setWsIntForm((p) => ({ ...p, supportsEnvironment: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-[#0B57D0]"
+                          />
+                          <span>Sandbox / Live Toggle</span>
                         </label>
 
                         <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">

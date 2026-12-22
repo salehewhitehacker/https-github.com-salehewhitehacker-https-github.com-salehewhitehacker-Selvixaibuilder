@@ -695,7 +695,7 @@ export async function getGoogleOAuthConfig(
   const res = await fetch(`/api/auth/google/url?${qs.toString()}`);
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.mode) {
-    throw new Error(data.error || 'Imeshindwa kuandaa muunganisho wa Google Sign-In.');
+    throw new Error(data.error || 'Failed to prepare Google Sign-In connection.');
   }
   return data as GoogleOAuthConfigResponse;
 }
@@ -706,7 +706,7 @@ export async function getGitHubOAuthUrl(): Promise<{ url: string; redirectUri: s
   const res = await fetch(`/api/auth/github/url${qs}`);
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.url) {
-    throw new Error(data.error || 'Imeshindwa kuanzisha kuingia kwa GitHub.');
+    throw new Error(data.error || 'Failed to start GitHub sign-in.');
   }
   return { url: data.url, redirectUri: data.redirectUri };
 }
@@ -729,7 +729,7 @@ export async function registerWithEmailPassword(payload: {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.user || !data.token) {
-    throw new Error(data.error || 'Imeshindwa kufungua akaunti.');
+    throw new Error(data.error || 'Failed to create account.');
   }
   setPublicSessionToken(data.token);
   return {
@@ -757,7 +757,7 @@ export async function loginWithEmailPassword(payload: {
     throw err;
   }
   if (!res.ok || !data.user || !data.token) {
-    throw new Error(data.error || 'Barua pepe au nenosiri si sahihi.');
+    throw new Error(data.error || 'Incorrect email or password.');
   }
   setPublicSessionToken(data.token);
   return {
@@ -780,7 +780,7 @@ export async function requestPasswordResetOtp(email: string): Promise<{
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || 'Imeshindwa kutuma namba ya OTP.');
+    throw new Error(data.error || 'Failed to send OTP code.');
   }
   return data;
 }
@@ -798,7 +798,7 @@ export async function verifyPasswordResetOtp(payload: {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.user || !data.token) {
-    throw new Error(data.error || 'Namba ya OTP si sahihi au muda wake umeisha.');
+    throw new Error(data.error || 'Invalid or expired OTP code.');
   }
   setPublicSessionToken(data.token);
   return {
@@ -857,7 +857,7 @@ export async function createProjectInvitationApi(payload: {
 }> {
   const authHeader = await getPublicAuthBearerHeader();
   if (!authHeader.Authorization) {
-    throw new Error('Ingia tena kwanza ili utume mwaliko wa uthibitisho kwa barua pepe.');
+    throw new Error('Please sign in again to send an email invitation.');
   }
   const { projectId, ...body } = payload;
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/invitations`, {
@@ -871,7 +871,7 @@ export async function createProjectInvitationApi(payload: {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.invitation) {
-    throw new Error(data.error || 'Imeshindwa kutuma mwaliko wa mradi.');
+    throw new Error(data.error || 'Failed to send project invitation.');
   }
   return {
     invitation: data.invitation as ProjectInvitationDTO,
@@ -916,7 +916,7 @@ export async function updateProjectInvitationRoleApi(
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.invitation) {
-    throw new Error(data.error || 'Imeshindwa kubadili ruhusa.');
+    throw new Error(data.error || 'Failed to update permission.');
   }
   return data.invitation as ProjectInvitationDTO;
 }
@@ -936,7 +936,7 @@ export async function revokeProjectInvitationApi(
   );
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || 'Imeshindwa kuondoa mwaliko.');
+    throw new Error(data.error || 'Failed to remove invitation.');
   }
 }
 
@@ -959,7 +959,7 @@ export async function previewProjectInvitationApi(
   const res = await fetch(`/api/projects/invitations/preview?token=${encodeURIComponent(token)}`);
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.invitation) {
-    throw new Error(data.error || 'Kiungo cha mwaliko hakipatikani au muda wake umeisha.');
+    throw new Error(data.error || 'Invitation link is unavailable or expired.');
   }
   return data.invitation as ProjectInvitationPreviewDTO;
 }
@@ -982,7 +982,7 @@ export async function verifyProjectInvitationApi(token: string): Promise<{
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || 'Imeshindwa kuthibitisha mwaliko.');
+    const err = new Error(data.error || 'Failed to verify invitation.');
     (err as Error & { requiresAuth?: boolean }).requiresAuth = Boolean(data.requiresAuth);
     throw err;
   }
@@ -1049,6 +1049,11 @@ export async function connectUserIntegrationApi(
     customEndpointUrl?: string;
     accountLabel?: string;
     apiKey?: string;
+    environment?: 'sandbox' | 'live';
+    publicClientId?: string;
+    accessScope?: 'workspace' | 'private' | 'restricted';
+    approvalMode?: 'ask' | 'always_allow' | 'read_only';
+    linkedProjectIds?: string[];
   },
   explicitIdToken?: string
 ): Promise<UserIntegrationConnectionDTO> {
@@ -1067,6 +1072,42 @@ export async function connectUserIntegrationApi(
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to connect integration.');
   return data.connection;
+}
+
+export async function updateUserIntegrationConnectionApi(
+  integrationId: string,
+  payload: {
+    accountLabel?: string;
+    accessScope?: 'workspace' | 'private' | 'restricted';
+    approvalMode?: 'ask' | 'always_allow' | 'read_only';
+    environment?: 'sandbox' | 'live';
+    linkedProjectIds?: string[];
+  }
+): Promise<UserIntegrationConnectionDTO> {
+  const authHeader = await getRequiredFirebaseBearerHeader();
+  const res = await fetch(`/api/integrations/connections/${encodeURIComponent(integrationId)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeader,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update connection settings.');
+  return data.connection;
+}
+
+export async function deleteUserIntegrationConnectionApi(integrationId: string): Promise<void> {
+  const authHeader = await getRequiredFirebaseBearerHeader();
+  const res = await fetch(`/api/integrations/connections/${encodeURIComponent(integrationId)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: authHeader,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete connection.');
 }
 
 export async function disconnectUserIntegrationApi(integrationId: string): Promise<void> {

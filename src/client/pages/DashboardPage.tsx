@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { getStackCatalogEntry } from '../../shared/runtime/stackCatalog.ts';
 import { resolveCatalogTemplates } from '../../shared/templates/templateResolver.ts';
+import { resolveProjectPreviewImage } from '../../shared/templates/projectPreviewResolver.ts';
 import type {
   AppRoute,
   DatabaseTargetId,
@@ -532,16 +533,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         const lastMsg = proj.messages[proj.messages.length - 1];
                         const previewCopy =
                           proj.lastPrompt || lastUserMsg?.content || lastMsg?.content || proj.description;
+                        const previewImg = resolveProjectPreviewImage(proj, templatesCatalog);
                         return (
                           <button
                             key={proj.id}
                             onClick={() => onOpenProject(proj.id)}
                             className="group text-left rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] hover:border-orange-500/60 overflow-hidden transition-colors flex flex-col"
                           >
-                            {proj.previewImage && (
+                            {previewImg && (
                               <div className="aspect-video w-full bg-slate-200 dark:bg-slate-900 overflow-hidden border-b border-slate-200 dark:border-white/10">
                                 <img
-                                  src={proj.previewImage}
+                                  src={previewImg}
                                   alt={proj.name}
                                   referrerPolicy="no-referrer"
                                   className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"

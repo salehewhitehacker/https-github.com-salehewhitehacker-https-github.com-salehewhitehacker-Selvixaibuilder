@@ -3333,6 +3333,16 @@ adminRouter.post(
           typeof body.apiKeyPlaceholder === 'string'
             ? body.apiKeyPlaceholder
             : 'Paste your API key...',
+        docsUrl: typeof body.docsUrl === 'string' ? body.docsUrl : '',
+        termsUrl: typeof body.termsUrl === 'string' ? body.termsUrl : '',
+        pricingUrl: typeof body.pricingUrl === 'string' ? body.pricingUrl : '',
+        providerRulesUrl: typeof body.providerRulesUrl === 'string' ? body.providerRulesUrl : '',
+        credentialsUrl: typeof body.credentialsUrl === 'string' ? body.credentialsUrl : '',
+        createdByLabel: typeof body.createdByLabel === 'string' ? body.createdByLabel : '',
+        createdByUrl: typeof body.createdByUrl === 'string' ? body.createdByUrl : '',
+        limitationsText: typeof body.limitationsText === 'string' ? body.limitationsText : '',
+        usesCredits: Boolean(body.usesCredits),
+        supportsEnvironment: Boolean(body.supportsEnvironment),
         isRecommended: Boolean(body.isRecommended),
         isFeatured: Boolean(body.isFeatured),
         isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
@@ -3393,6 +3403,16 @@ adminRouter.put(
           typeof body.apiKeyPlaceholder === 'string'
             ? body.apiKeyPlaceholder
             : 'Paste your API key...',
+        docsUrl: typeof body.docsUrl === 'string' ? body.docsUrl : '',
+        termsUrl: typeof body.termsUrl === 'string' ? body.termsUrl : '',
+        pricingUrl: typeof body.pricingUrl === 'string' ? body.pricingUrl : '',
+        providerRulesUrl: typeof body.providerRulesUrl === 'string' ? body.providerRulesUrl : '',
+        credentialsUrl: typeof body.credentialsUrl === 'string' ? body.credentialsUrl : '',
+        createdByLabel: typeof body.createdByLabel === 'string' ? body.createdByLabel : '',
+        createdByUrl: typeof body.createdByUrl === 'string' ? body.createdByUrl : '',
+        limitationsText: typeof body.limitationsText === 'string' ? body.limitationsText : '',
+        usesCredits: Boolean(body.usesCredits),
+        supportsEnvironment: Boolean(body.supportsEnvironment),
         isRecommended: Boolean(body.isRecommended),
         isFeatured: Boolean(body.isFeatured),
         isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,

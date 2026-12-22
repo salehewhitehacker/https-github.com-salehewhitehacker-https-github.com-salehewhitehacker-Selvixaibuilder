@@ -6,6 +6,9 @@ import {
 } from '../../../db/schema.ts';
 import { DEFAULT_WORKSPACE_INTEGRATIONS } from '../../../shared/config/integrationsDefaults.ts';
 import type {
+  ConnectorAccessScope,
+  ConnectorApprovalMode,
+  ConnectorEnvironment,
   GoogleWorkspaceServiceType,
   UserIntegrationConnectionDTO,
   WorkspaceIntegrationAuthType,
@@ -17,6 +20,13 @@ let integrationsCatalogSeeded = false;
 
 const VALID_AUTH_TYPES: WorkspaceIntegrationAuthType[] = ['google_oauth', 'api_key', 'webhook'];
 const VALID_GOOGLE_SERVICES: GoogleWorkspaceServiceType[] = ['gmail', 'drive', 'sheets', 'calendar'];
+const VALID_ENVIRONMENTS: ConnectorEnvironment[] = ['sandbox', 'live'];
+const VALID_ACCESS_SCOPES: ConnectorAccessScope[] = ['workspace', 'private', 'restricted'];
+const VALID_APPROVAL_MODES: ConnectorApprovalMode[] = ['ask', 'always_allow', 'read_only'];
+
+const DEFAULT_BY_ID = new Map<string, WorkspaceIntegrationCatalogItemDTO>(
+  DEFAULT_WORKSPACE_INTEGRATIONS.map((item) => [item.id, item])
+);
 
 function normalizeAuthType(raw?: unknown): WorkspaceIntegrationAuthType {
   if (typeof raw === 'string' && VALID_AUTH_TYPES.includes(raw as WorkspaceIntegrationAuthType)) {
@@ -30,6 +40,58 @@ function normalizeGoogleService(raw?: unknown): GoogleWorkspaceServiceType | nul
     return raw as GoogleWorkspaceServiceType;
   }
   return null;
+}
+
+function normalizeEnvironment(raw?: unknown): ConnectorEnvironment {
+  if (typeof raw === 'string' && VALID_ENVIRONMENTS.includes(raw as ConnectorEnvironment)) {
+    return raw as ConnectorEnvironment;
+  }
+  return 'live';
+}
+
+function normalizeAccessScope(raw?: unknown): ConnectorAccessScope {
+  if (typeof raw === 'string' && VALID_ACCESS_SCOPES.includes(raw as ConnectorAccessScope)) {
+    return raw as ConnectorAccessScope;
+  }
+  return 'workspace';
+}
+
+function normalizeApprovalMode(raw?: unknown): ConnectorApprovalMode {
+  if (typeof raw === 'string' && VALID_APPROVAL_MODES.includes(raw as ConnectorApprovalMode)) {
+    return raw as ConnectorApprovalMode;
+  }
+  return 'ask';
+}
+
+function normalizeProjectIds(raw?: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.trim().slice(0, 120);
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+    }
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+
+export function sanitizeSafeExternalUrl(raw?: string | null, label = 'URL'): string {
+  const val = (raw ?? '').trim();
+  if (!val) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(val);
+  } catch {
+    throw new Error(`${label} must be a valid https:// or http:// URL.`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`${label} must use https:// or http://.`);
+  }
+  return parsed.toString().slice(0, 1024);
 }
 
 export function sanitizeIntegrationLogoUrl(raw?: string | null): string {
@@ -82,6 +144,7 @@ export function validateExternalEndpointUrl(raw?: string | null): string {
 function mapCatalogRowToDto(
   row: typeof workspaceIntegrationsCatalog.$inferSelect
 ): WorkspaceIntegrationCatalogItemDTO {
+  const fallback = DEFAULT_BY_ID.get(row.id);
   return {
     id: row.id,
     name: row.name,
@@ -93,6 +156,16 @@ function mapCatalogRowToDto(
     brandColor: row.brandColor || '#0B57D0',
     apiKeyLabel: row.apiKeyLabel || 'API Key',
     apiKeyPlaceholder: row.apiKeyPlaceholder || 'Paste your API key...',
+    docsUrl: (row.docsUrl ?? '').trim() || fallback?.docsUrl || '',
+    termsUrl: (row.termsUrl ?? '').trim() || fallback?.termsUrl || '',
+    pricingUrl: (row.pricingUrl ?? '').trim() || fallback?.pricingUrl || '',
+    providerRulesUrl: (row.providerRulesUrl ?? '').trim() || fallback?.providerRulesUrl || '',
+    credentialsUrl: (row.credentialsUrl ?? '').trim() || fallback?.credentialsUrl || '',
+    createdByLabel: (row.createdByLabel ?? '').trim() || fallback?.createdByLabel || '',
+    createdByUrl: (row.createdByUrl ?? '').trim() || fallback?.createdByUrl || '',
+    limitationsText: (row.limitationsText ?? '').trim() || fallback?.limitationsText || '',
+    usesCredits: row.usesCredits ?? fallback?.usesCredits ?? false,
+    supportsEnvironment: row.supportsEnvironment ?? fallback?.supportsEnvironment ?? false,
     isRecommended: Boolean(row.isRecommended),
     isFeatured: Boolean(row.isFeatured),
     isActive: Boolean(row.isActive),
@@ -117,6 +190,12 @@ function mapConnectionRowToDto(
     status: row.status === 'disconnected' ? 'disconnected' : 'connected',
     accountLabel: row.accountLabel ?? '',
     maskedSecret: row.maskedSecret ?? '',
+    environment: normalizeEnvironment(row.environment),
+    publicClientId: row.publicClientId ?? null,
+    accessScope: normalizeAccessScope(row.accessScope),
+    approvalMode: normalizeApprovalMode(row.approvalMode),
+    linkedProjectIds: normalizeProjectIds(row.linkedProjectIdsJson),
+    creditsUsed30d: Number.isFinite(row.creditsUsed30d) ? row.creditsUsed30d : 0,
     connectedAt: row.connectedAt ? row.connectedAt.toISOString() : new Date().toISOString(),
     updatedAt: row.updatedAt ? row.updatedAt.toISOString() : new Date().toISOString(),
   };
@@ -127,9 +206,8 @@ export async function ensureWorkspaceIntegrationsSeeded(): Promise<void> {
   try {
     await withRlsContext('system', 'system_auth', async (tx) => {
       const existing = await tx
-        .select({ id: workspaceIntegrationsCatalog.id })
-        .from(workspaceIntegrationsCatalog)
-        .limit(1);
+        .select()
+        .from(workspaceIntegrationsCatalog);
       if (existing.length === 0) {
         for (const item of DEFAULT_WORKSPACE_INTEGRATIONS) {
           await tx
@@ -145,6 +223,16 @@ export async function ensureWorkspaceIntegrationsSeeded(): Promise<void> {
               brandColor: item.brandColor,
               apiKeyLabel: item.apiKeyLabel,
               apiKeyPlaceholder: item.apiKeyPlaceholder,
+              docsUrl: item.docsUrl ?? '',
+              termsUrl: item.termsUrl ?? '',
+              pricingUrl: item.pricingUrl ?? '',
+              providerRulesUrl: item.providerRulesUrl ?? '',
+              credentialsUrl: item.credentialsUrl ?? '',
+              createdByLabel: item.createdByLabel ?? '',
+              createdByUrl: item.createdByUrl ?? '',
+              limitationsText: item.limitationsText ?? '',
+              usesCredits: Boolean(item.usesCredits),
+              supportsEnvironment: Boolean(item.supportsEnvironment),
               isRecommended: item.isRecommended,
               isFeatured: item.isFeatured,
               isActive: item.isActive,
@@ -154,30 +242,62 @@ export async function ensureWorkspaceIntegrationsSeeded(): Promise<void> {
             .onConflictDoNothing({ target: workspaceIntegrationsCatalog.id });
         }
       } else {
-        // Additive update for newly introduced integrations (never overwrites existing rows or user data)
-        const additiveIds = new Set(['snippe']);
+        // Additive insert for newly introduced integrations (never overwrites existing rows or user data)
+        const additiveIds = new Set(['snippe', 'paypal']);
+        const existingMap = new Map(existing.map((r) => [r.id, r]));
         for (const item of DEFAULT_WORKSPACE_INTEGRATIONS) {
-          if (!additiveIds.has(item.id)) continue;
-          await tx
-            .insert(workspaceIntegrationsCatalog)
-            .values({
-              id: item.id,
-              name: item.name,
-              category: item.category,
-              authType: item.authType,
-              googleService: item.googleService,
-              description: item.description,
-              logoUrl: item.logoUrl,
-              brandColor: item.brandColor,
-              apiKeyLabel: item.apiKeyLabel,
-              apiKeyPlaceholder: item.apiKeyPlaceholder,
-              isRecommended: item.isRecommended,
-              isFeatured: item.isFeatured,
-              isActive: item.isActive,
-              sortOrder: item.sortOrder,
-              updatedBy: 'system',
-            })
-            .onConflictDoNothing({ target: workspaceIntegrationsCatalog.id });
+          const current = existingMap.get(item.id);
+          if (!current && additiveIds.has(item.id)) {
+            await tx
+              .insert(workspaceIntegrationsCatalog)
+              .values({
+                id: item.id,
+                name: item.name,
+                category: item.category,
+                authType: item.authType,
+                googleService: item.googleService,
+                description: item.description,
+                logoUrl: item.logoUrl,
+                brandColor: item.brandColor,
+                apiKeyLabel: item.apiKeyLabel,
+                apiKeyPlaceholder: item.apiKeyPlaceholder,
+                docsUrl: item.docsUrl ?? '',
+                termsUrl: item.termsUrl ?? '',
+                pricingUrl: item.pricingUrl ?? '',
+                providerRulesUrl: item.providerRulesUrl ?? '',
+                credentialsUrl: item.credentialsUrl ?? '',
+                createdByLabel: item.createdByLabel ?? '',
+                createdByUrl: item.createdByUrl ?? '',
+                limitationsText: item.limitationsText ?? '',
+                usesCredits: Boolean(item.usesCredits),
+                supportsEnvironment: Boolean(item.supportsEnvironment),
+                isRecommended: item.isRecommended,
+                isFeatured: item.isFeatured,
+                isActive: item.isActive,
+                sortOrder: item.sortOrder,
+                updatedBy: 'system',
+              })
+              .onConflictDoNothing({ target: workspaceIntegrationsCatalog.id });
+          } else if (current) {
+            // Only populate empty metadata columns; never overwrite admin edits
+            const patch: Partial<typeof workspaceIntegrationsCatalog.$inferInsert> = {};
+            if (!current.docsUrl && item.docsUrl) patch.docsUrl = item.docsUrl;
+            if (!current.termsUrl && item.termsUrl) patch.termsUrl = item.termsUrl;
+            if (!current.pricingUrl && item.pricingUrl) patch.pricingUrl = item.pricingUrl;
+            if (!current.providerRulesUrl && item.providerRulesUrl) patch.providerRulesUrl = item.providerRulesUrl;
+            if (!current.credentialsUrl && item.credentialsUrl) patch.credentialsUrl = item.credentialsUrl;
+            if (!current.createdByLabel && item.createdByLabel) patch.createdByLabel = item.createdByLabel;
+            if (!current.createdByUrl && item.createdByUrl) patch.createdByUrl = item.createdByUrl;
+            if (!current.limitationsText && item.limitationsText) patch.limitationsText = item.limitationsText;
+            if (!current.usesCredits && item.usesCredits) patch.usesCredits = true;
+            if (!current.supportsEnvironment && item.supportsEnvironment) patch.supportsEnvironment = true;
+            if (Object.keys(patch).length > 0) {
+              await tx
+                .update(workspaceIntegrationsCatalog)
+                .set(patch)
+                .where(eq(workspaceIntegrationsCatalog.id, item.id));
+            }
+          }
         }
       }
     });
@@ -214,6 +334,16 @@ export async function saveAdminWorkspaceIntegration(params: {
   brandColor?: string;
   apiKeyLabel?: string;
   apiKeyPlaceholder?: string;
+  docsUrl?: string;
+  termsUrl?: string;
+  pricingUrl?: string;
+  providerRulesUrl?: string;
+  credentialsUrl?: string;
+  createdByLabel?: string;
+  createdByUrl?: string;
+  limitationsText?: string;
+  usesCredits?: boolean;
+  supportsEnvironment?: boolean;
   isRecommended?: boolean;
   isFeatured?: boolean;
   isActive?: boolean;
@@ -243,7 +373,7 @@ export async function saveAdminWorkspaceIntegration(params: {
   const category = (params.category ?? 'Productivity').trim().slice(0, 50) || 'Productivity';
   const authType = normalizeAuthType(params.authType);
   const googleService = authType === 'google_oauth' ? normalizeGoogleService(params.googleService) : null;
-  const description = (params.description ?? '').trim().slice(0, 400);
+  const description = (params.description ?? '').trim().slice(0, 600);
   const logoUrl = sanitizeIntegrationLogoUrl(params.logoUrl);
   const rawColor = (params.brandColor ?? '#0B57D0').trim();
   const brandColor = /^#[0-9A-Fa-f]{3,8}$/.test(rawColor) ? rawColor : '#0B57D0';
@@ -251,6 +381,16 @@ export async function saveAdminWorkspaceIntegration(params: {
   const apiKeyPlaceholder =
     (params.apiKeyPlaceholder ?? 'Paste your API key...').trim().slice(0, 120) ||
     'Paste your API key...';
+  const docsUrl = sanitizeSafeExternalUrl(params.docsUrl, 'Docs URL');
+  const termsUrl = sanitizeSafeExternalUrl(params.termsUrl, 'Terms URL');
+  const pricingUrl = sanitizeSafeExternalUrl(params.pricingUrl, 'Pricing URL');
+  const providerRulesUrl = sanitizeSafeExternalUrl(params.providerRulesUrl, 'Provider Rules URL');
+  const credentialsUrl = sanitizeSafeExternalUrl(params.credentialsUrl, 'Credentials URL');
+  const createdByLabel = (params.createdByLabel ?? '').trim().slice(0, 80);
+  const createdByUrl = sanitizeSafeExternalUrl(params.createdByUrl, 'Created By URL');
+  const limitationsText = (params.limitationsText ?? '').trim().slice(0, 800);
+  const usesCredits = Boolean(params.usesCredits);
+  const supportsEnvironment = Boolean(params.supportsEnvironment);
   const isRecommended = Boolean(params.isRecommended);
   const isFeatured = Boolean(params.isFeatured);
   const isActive = params.isActive !== undefined ? Boolean(params.isActive) : true;
@@ -277,6 +417,16 @@ export async function saveAdminWorkspaceIntegration(params: {
         brandColor,
         apiKeyLabel,
         apiKeyPlaceholder,
+        docsUrl,
+        termsUrl,
+        pricingUrl,
+        providerRulesUrl,
+        credentialsUrl,
+        createdByLabel,
+        createdByUrl,
+        limitationsText,
+        usesCredits,
+        supportsEnvironment,
         isRecommended,
         isFeatured,
         isActive,
@@ -296,6 +446,16 @@ export async function saveAdminWorkspaceIntegration(params: {
           brandColor,
           apiKeyLabel,
           apiKeyPlaceholder,
+          docsUrl,
+          termsUrl,
+          pricingUrl,
+          providerRulesUrl,
+          credentialsUrl,
+          createdByLabel,
+          createdByUrl,
+          limitationsText,
+          usesCredits,
+          supportsEnvironment,
           isRecommended,
           isFeatured,
           isActive,
@@ -345,6 +505,16 @@ export async function restoreDefaultWorkspaceIntegrations(params: {
           brandColor: item.brandColor,
           apiKeyLabel: item.apiKeyLabel,
           apiKeyPlaceholder: item.apiKeyPlaceholder,
+          docsUrl: item.docsUrl ?? '',
+          termsUrl: item.termsUrl ?? '',
+          pricingUrl: item.pricingUrl ?? '',
+          providerRulesUrl: item.providerRulesUrl ?? '',
+          credentialsUrl: item.credentialsUrl ?? '',
+          createdByLabel: item.createdByLabel ?? '',
+          createdByUrl: item.createdByUrl ?? '',
+          limitationsText: item.limitationsText ?? '',
+          usesCredits: Boolean(item.usesCredits),
+          supportsEnvironment: Boolean(item.supportsEnvironment),
           isRecommended: item.isRecommended,
           isFeatured: item.isFeatured,
           isActive: item.isActive,
@@ -402,6 +572,11 @@ export async function connectUserIntegration(params: {
   customEndpointUrl?: string;
   accountLabel?: string;
   apiKey?: string;
+  environment?: ConnectorEnvironment;
+  publicClientId?: string;
+  accessScope?: ConnectorAccessScope;
+  approvalMode?: ConnectorApprovalMode;
+  linkedProjectIds?: string[];
 }): Promise<UserIntegrationConnectionDTO> {
   await ensureWorkspaceIntegrationsSeeded();
   const ownerUid = params.ownerUid.trim();
@@ -409,6 +584,11 @@ export async function connectUserIntegration(params: {
 
   const isCustom =
     Boolean(params.isCustom) || (params.integrationId ?? '').startsWith('custom-');
+  const environment = normalizeEnvironment(params.environment);
+  const publicClientId = (params.publicClientId ?? '').trim().slice(0, 200) || null;
+  const accessScope = normalizeAccessScope(params.accessScope);
+  const approvalMode = normalizeApprovalMode(params.approvalMode);
+  const linkedProjectIdsJson = normalizeProjectIds(params.linkedProjectIds);
 
   return withRlsContext(ownerUid, 'system_auth', async (tx) => {
     if (isCustom) {
@@ -452,6 +632,11 @@ export async function connectUserIntegration(params: {
           accountLabel,
           secretEncrypted,
           maskedSecret,
+          environment,
+          publicClientId,
+          accessScope,
+          approvalMode,
+          linkedProjectIdsJson,
           connectedAt: new Date(),
           updatedAt: new Date(),
         })
@@ -466,6 +651,11 @@ export async function connectUserIntegration(params: {
             authType: customEndpointUrl && !apiKeyRaw ? 'webhook' : 'api_key',
             status: 'connected',
             accountLabel,
+            environment,
+            publicClientId,
+            accessScope,
+            approvalMode,
+            linkedProjectIdsJson,
             ...(secretEncrypted ? { secretEncrypted, maskedSecret } : {}),
             updatedAt: new Date(),
           },
@@ -510,6 +700,11 @@ export async function connectUserIntegration(params: {
           accountLabel,
           secretEncrypted: null,
           maskedSecret: 'Google OAuth Verified',
+          environment: 'live',
+          publicClientId: null,
+          accessScope,
+          approvalMode,
+          linkedProjectIdsJson,
           connectedAt: new Date(),
           updatedAt: new Date(),
         })
@@ -521,6 +716,9 @@ export async function connectUserIntegration(params: {
             accountLabel,
             secretEncrypted: null,
             maskedSecret: 'Google OAuth Verified',
+            accessScope,
+            approvalMode,
+            linkedProjectIdsJson,
             updatedAt: new Date(),
           },
         })
@@ -550,6 +748,11 @@ export async function connectUserIntegration(params: {
         accountLabel,
         secretEncrypted,
         maskedSecret,
+        environment,
+        publicClientId,
+        accessScope,
+        approvalMode,
+        linkedProjectIdsJson,
         connectedAt: new Date(),
         updatedAt: new Date(),
       })
@@ -561,12 +764,85 @@ export async function connectUserIntegration(params: {
           accountLabel,
           secretEncrypted,
           maskedSecret,
+          environment,
+          publicClientId,
+          accessScope,
+          approvalMode,
+          linkedProjectIdsJson,
           updatedAt: new Date(),
         },
       })
       .returning();
 
     return mapConnectionRowToDto(saved[0]);
+  });
+}
+
+export async function updateUserIntegrationConnection(params: {
+  ownerUid: string;
+  integrationId: string;
+  accountLabel?: string;
+  environment?: ConnectorEnvironment;
+  publicClientId?: string;
+  accessScope?: ConnectorAccessScope;
+  approvalMode?: ConnectorApprovalMode;
+  linkedProjectIds?: string[];
+  apiKey?: string;
+}): Promise<UserIntegrationConnectionDTO | null> {
+  const ownerUid = params.ownerUid.trim();
+  const integrationId = params.integrationId.trim();
+  if (!ownerUid || !integrationId) {
+    throw new Error('Integration ID is required.');
+  }
+  const connectionId = integrationId.includes('__')
+    ? integrationId
+    : `${ownerUid}__${integrationId}`;
+
+  return withRlsContext(ownerUid, 'system_auth', async (tx) => {
+    const patch: Partial<typeof userIntegrationConnections.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (typeof params.accountLabel === 'string') {
+      const cleaned = params.accountLabel.trim().slice(0, 140);
+      if (cleaned) patch.accountLabel = cleaned;
+    }
+    if (params.environment !== undefined) {
+      patch.environment = normalizeEnvironment(params.environment);
+    }
+    if (typeof params.publicClientId === 'string') {
+      patch.publicClientId = params.publicClientId.trim().slice(0, 200) || null;
+    }
+    if (params.accessScope !== undefined) {
+      patch.accessScope = normalizeAccessScope(params.accessScope);
+    }
+    if (params.approvalMode !== undefined) {
+      patch.approvalMode = normalizeApprovalMode(params.approvalMode);
+    }
+    if (params.linkedProjectIds !== undefined) {
+      patch.linkedProjectIdsJson = normalizeProjectIds(params.linkedProjectIds);
+    }
+    if (typeof params.apiKey === 'string' && params.apiKey.trim().length > 0) {
+      const rawSecret = params.apiKey.trim();
+      if (rawSecret.length < 4) {
+        throw new Error('Please provide a valid API key.');
+      }
+      patch.secretEncrypted = encryptSecret(rawSecret);
+      patch.maskedSecret = maskApiKey(rawSecret);
+      patch.status = 'connected';
+    }
+
+    const updated = await tx
+      .update(userIntegrationConnections)
+      .set(patch)
+      .where(
+        and(
+          eq(userIntegrationConnections.id, connectionId),
+          eq(userIntegrationConnections.ownerUid, ownerUid)
+        )
+      )
+      .returning();
+
+    return updated[0] ? mapConnectionRowToDto(updated[0]) : null;
   });
 }
 
@@ -599,14 +875,14 @@ export async function disconnectUserIntegration(params: {
   });
 }
 
-export async function deleteUserCustomIntegration(params: {
+export async function deleteUserIntegrationConnection(params: {
   ownerUid: string;
   integrationId: string;
 }): Promise<boolean> {
   const ownerUid = params.ownerUid.trim();
   const integrationId = params.integrationId.trim();
   if (!ownerUid || !integrationId) {
-    throw new Error('Custom integration ID is required.');
+    throw new Error('Integration ID is required.');
   }
   const connectionId = integrationId.includes('__')
     ? integrationId
@@ -624,4 +900,11 @@ export async function deleteUserCustomIntegration(params: {
       .returning({ id: userIntegrationConnections.id });
     return deleted.length > 0;
   });
+}
+
+export async function deleteUserCustomIntegration(params: {
+  ownerUid: string;
+  integrationId: string;
+}): Promise<boolean> {
+  return deleteUserIntegrationConnection(params);
 }

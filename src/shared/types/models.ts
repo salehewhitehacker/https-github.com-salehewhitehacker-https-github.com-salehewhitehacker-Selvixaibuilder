@@ -1190,6 +1190,10 @@ export interface CustomerStoryDTO {
 export type WorkspaceIntegrationAuthType = 'google_oauth' | 'api_key' | 'webhook';
 export type GoogleWorkspaceServiceType = 'gmail' | 'drive' | 'sheets' | 'calendar';
 
+export type ConnectorEnvironment = 'sandbox' | 'live';
+export type ConnectorAccessScope = 'workspace' | 'private' | 'restricted';
+export type ConnectorApprovalMode = 'ask' | 'always_allow' | 'read_only';
+
 export interface WorkspaceIntegrationCatalogItemDTO {
   id: string;
   name: string;
@@ -1201,6 +1205,16 @@ export interface WorkspaceIntegrationCatalogItemDTO {
   brandColor: string;
   apiKeyLabel: string;
   apiKeyPlaceholder: string;
+  docsUrl?: string;
+  termsUrl?: string;
+  pricingUrl?: string;
+  providerRulesUrl?: string;
+  credentialsUrl?: string;
+  createdByLabel?: string;
+  createdByUrl?: string;
+  limitationsText?: string;
+  usesCredits?: boolean;
+  supportsEnvironment?: boolean;
   isRecommended: boolean;
   isFeatured: boolean;
   isActive: boolean;
@@ -1221,6 +1235,12 @@ export interface UserIntegrationConnectionDTO {
   status: 'connected' | 'disconnected';
   accountLabel: string;
   maskedSecret: string;
+  environment?: ConnectorEnvironment;
+  publicClientId?: string | null;
+  accessScope?: ConnectorAccessScope;
+  approvalMode?: ConnectorApprovalMode;
+  linkedProjectIds?: string[];
+  creditsUsed30d?: number;
   connectedAt: string;
   updatedAt: string;
 }

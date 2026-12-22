@@ -70,7 +70,7 @@ import {
 import { BrandLogo } from './client/components/BrandLogo.tsx';
 import { OfflineIndicator } from './client/components/PWAInstallButton.tsx';
 import { Sidebar, type ProjectListFilter } from './client/components/Sidebar.tsx';
-import { LandingPage } from './client/pages/LandingPage.tsx';
+import { AppWelcomeScreen } from './client/components/AppWelcomeScreen.tsx';
 import { PlansPage } from './client/pages/PlansPage.tsx';
 import { AuthPage, type AuthProviderId } from './client/pages/AuthPage.tsx';
 import { AppearanceModal } from './client/components/AppearancePanel.tsx';
@@ -1638,33 +1638,10 @@ export default function App() {
     }
 
     return (
-      <LandingPage
-        domainConfig={domainConfig}
-        templatesCatalog={templatesCatalog}
-        plansCatalog={plansCatalog}
-        customerStories={customerStories}
-        solutionsPages={solutionsPages}
-        landingMarquee={landingMarquee}
-        landingStack={landingStack}
-        onOpenAuth={(mode) => setPublicAuthScreen(mode)}
+      <AppWelcomeScreen
+        onGetStarted={() => setPublicAuthScreen('signup')}
+        onLogin={() => setPublicAuthScreen('login')}
         onOpenLegal={(doc) => openLegalPage(doc, 'landing')}
-        onOpenSolution={(slug) => openSolutionPage(slug, 'landing')}
-        onOpenCapabilities={() => openCapabilitiesPage('landing')}
-        onOpenCommunity={() => openCommunityPage('landing')}
-        onOpenResource={(slug) => openResourcePage(slug, 'landing')}
-        onOpenPricing={() => openPricingPage('landing')}
-        onOpenSecurity={() => openSecurityPage('landing')}
-        onOpenFounderGuide={() => openFounderGuidePage('landing')}
-        onStartWithPrompt={(prompt, mode) => {
-          setPendingPrompt({ prompt, mode });
-          setPendingLandingTemplate(null);
-          setPublicAuthScreen('signup');
-        }}
-        onStartWithTemplate={(tpl) => {
-          setPendingLandingTemplate(tpl);
-          setPendingPrompt(null);
-          setPublicAuthScreen('signup');
-        }}
       />
     );
   }
@@ -1805,6 +1782,10 @@ export default function App() {
           <IntegrationsPage
             userId={userProfile.id}
             userEmail={userProfile.email}
+            userName={userProfile.fullName}
+            userAvatarUrl={userProfile.avatarUrl}
+            userWorkspaceName={userProfile.workspaceName}
+            projects={projects}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
@@ -1813,6 +1794,7 @@ export default function App() {
           <div className="flex-1 overflow-y-auto flex flex-col">
             <ProjectsPage
               projects={projects}
+              templatesCatalog={templatesCatalog}
               initialFilter={projectFilter}
               onOpenProject={handleOpenProject}
               onNewProject={handleNewProject}
@@ -1993,7 +1975,7 @@ export default function App() {
                 className="flex-1 min-w-0 text-left"
               >
                 <div className="text-[10px] font-bold uppercase tracking-wider text-rose-500">
-                  Notification Mpya ({unreadNotificationsCount})
+                  New Notification ({unreadNotificationsCount})
                 </div>
                 <div className="text-xs font-bold text-slate-900 dark:text-white truncate mt-0.5">
                   {incomingNotifToast.title}
@@ -2006,7 +1988,7 @@ export default function App() {
                 type="button"
                 onClick={() => setIncomingNotifToast(null)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white shrink-0"
-                aria-label="Funga taarifa"
+                aria-label="Close notification"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

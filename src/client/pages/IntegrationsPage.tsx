@@ -6,7 +6,6 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FolderOpen,
-  KeyRound,
   Loader2,
   Mail,
   Menu,
@@ -15,7 +14,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -23,7 +21,11 @@ import {
 } from 'lucide-react';
 import { DEFAULT_WORKSPACE_INTEGRATIONS } from '../../shared/config/integrationsDefaults.ts';
 import type {
+  ConnectorAccessScope,
+  ConnectorApprovalMode,
+  ConnectorEnvironment,
   GoogleWorkspaceServiceType,
+  Project,
   UserIntegrationConnectionDTO,
   WorkspaceIntegrationCatalogItemDTO,
 } from '../../shared/types/models.ts';
@@ -49,15 +51,23 @@ import {
 import {
   connectUserIntegrationApi,
   deleteUserCustomIntegrationApi,
-  disconnectUserIntegrationApi,
+  deleteUserIntegrationConnectionApi,
   fetchUserIntegrations,
+  updateUserIntegrationConnectionApi,
 } from '../services/platformApi.ts';
 import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
-import { SnippeDocsPanel } from '../components/SnippeDocsPanel.tsx';
+import {
+  ConnectorDetailPage,
+  type ConnectorDetailMode,
+} from '../components/ConnectorDetailPage.tsx';
 
 interface IntegrationsPageProps {
   userId: string;
   userEmail: string;
+  userName?: string;
+  userAvatarUrl?: string | null;
+  userWorkspaceName?: string;
+  projects?: Project[];
   onOpenMobileMenu: () => void;
 }
 
@@ -87,6 +97,10 @@ const INTEGRATION_TABS: IntegrationTab[] = [
 export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
   userId,
   userEmail,
+  userName = '',
+  userAvatarUrl = null,
+  userWorkspaceName = '',
+  projects = [],
   onOpenMobileMenu,
 }) => {
   const [catalog, setCatalog] = useState<WorkspaceIntegrationCatalogItemDTO[]>(
@@ -109,12 +123,10 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
   );
   const [googleConnectingId, setGoogleConnectingId] = useState<string | null>(null);
 
-  // API key modal state
-  const [apiModalItem, setApiModalItem] = useState<WorkspaceIntegrationCatalogItemDTO | null>(null);
-  const [apiSecretInput, setApiSecretInput] = useState('');
-  const [apiLabelInput, setApiLabelInput] = useState('');
-  const [apiSaving, setApiSaving] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  // Full-page Connector Detail navigation
+  const [selectedItem, setSelectedItem] = useState<WorkspaceIntegrationCatalogItemDTO | null>(null);
+  const [selectedInitialMode, setSelectedInitialMode] =
+    useState<ConnectorDetailMode>('unconnected');
 
   // Add Custom modal state
   const [customModalOpen, setCustomModalOpen] = useState(false);
@@ -127,10 +139,7 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
   const [customSaving, setCustomSaving] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
 
-  // Google Workspace live inspection drawer
-  const [activeGoogleDrawer, setActiveGoogleDrawer] = useState<WorkspaceIntegrationCatalogItemDTO | null>(
-    null
-  );
+  // Google Workspace live inspection state
   const [googleLoadingData, setGoogleLoadingData] = useState(false);
   const [googleDataError, setGoogleDataError] = useState<string | null>(null);
   const [gmailThreads, setGmailThreads] = useState<GmailThreadPreview[]>([]);
@@ -251,14 +260,13 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
         const filtered = prev.filter((c) => c.integrationId !== saved.integrationId);
         return [saved, ...filtered];
       });
-      setStatusNotice(`${item.name} connected automatically for ${email}.`);
-      setActiveGoogleDrawer(item);
       if (item.googleService) {
-        await handleLoadGoogleServicePreview(item.googleService, accessToken);
+        void handleLoadGoogleServicePreview(item.googleService, accessToken);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google Workspace sign-in cancelled or failed.';
       setStatusError(msg);
+      throw err;
     } finally {
       setGoogleConnectingId(null);
     }
@@ -266,68 +274,66 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
 
   const handleOpenOrConnectItem = (item: WorkspaceIntegrationCatalogItemDTO) => {
     const existing = connectionsByIntegrationId.get(item.id);
-    if (item.authType === 'google_oauth') {
-      if (existing?.status === 'connected') {
-        setActiveGoogleDrawer(item);
-        const token = googleAccessToken || getInMemoryWorkspaceToken();
-        if (token && item.googleService) {
-          void handleLoadGoogleServicePreview(item.googleService, token);
-        }
-      } else {
-        void handleConnectGoogleOAuth(item);
+    const isConnected = existing?.status === 'connected';
+    setStatusError(null);
+    setStatusNotice(null);
+    setSelectedItem(item);
+    setSelectedInitialMode(isConnected ? 'connected' : 'unconnected');
+    if (isConnected && item.authType === 'google_oauth' && item.googleService) {
+      const token = googleAccessToken || getInMemoryWorkspaceToken();
+      if (token) {
+        void handleLoadGoogleServicePreview(item.googleService, token);
       }
-      return;
-    }
-    setApiModalItem(item);
-    setApiSecretInput('');
-    setApiLabelInput(existing?.accountLabel || '');
-    setApiError(null);
-  };
-
-  const handleSaveApiKeyIntegration = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!apiModalItem) return;
-    setApiSaving(true);
-    setApiError(null);
-    try {
-      const saved = await connectUserIntegrationApi({
-        integrationId: apiModalItem.id,
-        accountLabel: apiLabelInput.trim() || `${apiModalItem.name} Workspace`,
-        apiKey: apiSecretInput.trim(),
-      });
-      setConnections((prev) => {
-        const filtered = prev.filter((c) => c.integrationId !== saved.integrationId);
-        return [saved, ...filtered];
-      });
-      setStatusNotice(`${apiModalItem.name} API credentials encrypted and saved.`);
-      setApiModalItem(null);
-    } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Failed to save API credentials.');
-    } finally {
-      setApiSaving(false);
     }
   };
 
-  const handleDisconnect = async (integrationId: string, displayName: string) => {
+  const handleSaveApiKeyConnection = async (payload: {
+    integrationId: string;
+    accountLabel: string;
+    apiKey: string;
+    environment: ConnectorEnvironment;
+    publicClientId?: string;
+    accessScope: ConnectorAccessScope;
+  }): Promise<UserIntegrationConnectionDTO> => {
+    const saved = await connectUserIntegrationApi(payload);
+    setConnections((prev) => {
+      const filtered = prev.filter((c) => c.integrationId !== saved.integrationId);
+      return [saved, ...filtered];
+    });
+    return saved;
+  };
+
+  const handleUpdateConnection = async (
+    integrationId: string,
+    payload: {
+      accountLabel?: string;
+      environment?: ConnectorEnvironment;
+      publicClientId?: string;
+      accessScope?: ConnectorAccessScope;
+      approvalMode?: ConnectorApprovalMode;
+      linkedProjectIds?: string[];
+    }
+  ): Promise<UserIntegrationConnectionDTO> => {
+    const updated = await updateUserIntegrationConnectionApi(integrationId, payload);
+    setConnections((prev) =>
+      prev.map((c) => (c.integrationId === integrationId ? updated : c))
+    );
+    return updated;
+  };
+
+  const handleDeleteConnection = async (integrationId: string, displayName: string) => {
     try {
-      await disconnectUserIntegrationApi(integrationId);
+      await deleteUserIntegrationConnectionApi(integrationId);
       if (integrationId.includes('google') || integrationId === 'gmail') {
         clearInMemoryWorkspaceToken();
         setGoogleAccessToken(null);
         setGoogleEmail(null);
       }
-      setConnections((prev) =>
-        prev.map((c) =>
-          c.integrationId === integrationId
-            ? { ...c, status: 'disconnected', maskedSecret: '' }
-            : c
-        )
-      );
-      setStatusNotice(`${displayName} disconnected.`);
-      setApiModalItem(null);
-      setActiveGoogleDrawer(null);
+      setConnections((prev) => prev.filter((c) => c.integrationId !== integrationId));
+      setStatusNotice(`${displayName} connection deleted.`);
+      setSelectedItem(null);
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : 'Failed to disconnect integration.');
+      setStatusError(err instanceof Error ? err.message : 'Failed to delete connection.');
     }
   };
 
@@ -566,6 +572,360 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
       </div>
     );
   };
+
+  if (selectedItem) {
+    const selectedConnection = connectionsByIntegrationId.get(selectedItem.id);
+    const googleSlot =
+      selectedItem.authType === 'google_oauth' ? (
+        !googleAccessToken ? (
+          <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070B14] p-5 text-center space-y-3">
+            <p className="text-xs text-slate-600 dark:text-slate-300 max-w-md mx-auto leading-relaxed">
+              For your security, Google OAuth access tokens stay strictly in memory for the current session. Click below to authorize Google access now.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleConnectGoogleOAuth(selectedItem).catch(() => {})}
+              disabled={googleConnectingId === selectedItem.id}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-slate-900 border border-slate-300 shadow-xs hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+            >
+              <BrandMarkSvg id="google" name="Google" size={16} />
+              <span>
+                {googleConnectingId === selectedItem.id
+                  ? 'Authorizing Google...'
+                  : 'Sign in with Google'}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {googleDataError && (
+              <div className="rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-950/30 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
+                {googleDataError}
+              </div>
+            )}
+            {googleLoadingData && (
+              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-2">
+                <Loader2 className="w-4 h-4 animate-spin text-[#0B57D0]" />
+                <span>Loading live {selectedItem.name} data...</span>
+              </div>
+            )}
+
+            {selectedItem.googleService === 'gmail' && (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5 text-red-500" />
+                      Recent Inbox Threads
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadGoogleServicePreview('gmail')}
+                      className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  {gmailThreads.length === 0 && !googleLoadingData ? (
+                    <p className="text-xs text-slate-500">No recent emails loaded.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {gmailThreads.map((msg) => (
+                        <div
+                          key={msg.id}
+                          className="rounded-xl border border-slate-200 dark:border-white/10 p-3 bg-slate-50/70 dark:bg-[#070B14] text-xs space-y-0.5"
+                        >
+                          <div className="font-semibold text-slate-900 dark:text-white truncate">
+                            {msg.subject}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">{msg.from}</div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-1">
+                            {msg.snippet}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 dark:border-white/10 p-4 space-y-3 bg-slate-50/60 dark:bg-[#070B14]">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Send Email via Gmail
+                  </div>
+                  <input
+                    type="email"
+                    value={mailTo}
+                    onChange={(e) => setMailTo(e.target.value)}
+                    placeholder="Recipient email (e.g. client@company.com)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
+                  />
+                  <input
+                    type="text"
+                    value={mailSubject}
+                    onChange={(e) => setMailSubject(e.target.value)}
+                    placeholder="Subject"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
+                  />
+                  <textarea
+                    rows={3}
+                    value={mailBody}
+                    onChange={(e) => setMailBody(e.target.value)}
+                    placeholder="Write your email message..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!mailTo.trim() || !mailBody.trim()}
+                      onClick={() => setConfirmSendOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Review &amp; Send</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {selectedItem.googleService === 'drive' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <FolderOpen className="w-3.5 h-3.5 text-emerald-600" />
+                    Recent Drive Files
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadGoogleServicePreview('drive')}
+                    className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {driveFiles.map((file) => (
+                    <div
+                      key={file.id}
+                      className="rounded-xl border border-slate-200 dark:border-white/10 px-3.5 py-2.5 bg-slate-50/70 dark:bg-[#070B14] flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 dark:text-white truncate">
+                          {file.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">{file.mimeType}</div>
+                      </div>
+                      {file.webViewLink && (
+                        <a
+                          href={file.webViewLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[#0B57D0] dark:text-[#60A5FA] font-semibold shrink-0"
+                        >
+                          <span>Open</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selectedItem.googleService === 'sheets' && (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={sheetIdInput}
+                    onChange={(e) => setSheetIdInput(e.target.value)}
+                    placeholder="Paste Google Spreadsheet ID..."
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070B14] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!googleAccessToken || !sheetIdInput.trim()) return;
+                      setGoogleLoadingData(true);
+                      setGoogleDataError(null);
+                      try {
+                        const data = await fetchSpreadsheetPreview(googleAccessToken, sheetIdInput);
+                        setSheetPreview(data);
+                      } catch (err) {
+                        setGoogleDataError(
+                          err instanceof Error ? err.message : 'Unable to read spreadsheet.'
+                        );
+                      } finally {
+                        setGoogleLoadingData(false);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#0B57D0] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Load Sheet
+                  </button>
+                </div>
+                {sheetPreview && (
+                  <div className="rounded-xl border border-slate-200 dark:border-white/10 p-3 space-y-2 bg-slate-50/70 dark:bg-[#070B14]">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>{sheetPreview.title}</span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-[11px] text-left">
+                        <tbody>
+                          {sheetPreview.rows.map((row, rIdx) => (
+                            <tr
+                              key={rIdx}
+                              className="border-b border-slate-200/70 dark:border-white/10"
+                            >
+                              {row.map((cell, cIdx) => (
+                                <td
+                                  key={cIdx}
+                                  className="py-1.5 pr-3 text-slate-700 dark:text-slate-300 whitespace-nowrap"
+                                >
+                                  {cell}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {selectedItem.googleService === 'calendar' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-[#0B57D0]" />
+                    Upcoming Events
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadGoogleServicePreview('calendar')}
+                    className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                {calendarEvents.length === 0 && !googleLoadingData ? (
+                  <p className="text-xs text-slate-500">No upcoming events scheduled.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {calendarEvents.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="rounded-xl border border-slate-200 dark:border-white/10 p-3 bg-slate-50/70 dark:bg-[#070B14] text-xs space-y-0.5"
+                      >
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          {ev.summary}
+                        </div>
+                        <div className="text-[11px] text-slate-500">{ev.start}</div>
+                        {ev.location && (
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                            {ev.location}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )
+      ) : null;
+
+    return (
+      <>
+        {statusError && (
+          <div className="fixed top-4 right-4 z-[70] max-w-sm rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-950/90 px-4 py-3 text-xs text-red-700 dark:text-red-200 shadow-lg flex items-center justify-between gap-2">
+            <span>{statusError}</span>
+            <button
+              type="button"
+              onClick={() => setStatusError(null)}
+              className="p-0.5 hover:opacity-75 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+        <ConnectorDetailPage
+          item={selectedItem}
+          connection={selectedConnection}
+          initialMode={selectedInitialMode}
+          projects={projects}
+          userName={userName}
+          userEmail={userEmail}
+          userAvatarUrl={userAvatarUrl}
+          userWorkspaceName={userWorkspaceName}
+          googleConnecting={googleConnectingId === selectedItem.id}
+          googleWorkspaceSlot={googleSlot}
+          onBack={() => setSelectedItem(null)}
+          onGlobalSearch={(q) => {
+            setSearchQuery(q);
+            setSelectedItem(null);
+          }}
+          onConnectGoogleOAuth={handleConnectGoogleOAuth}
+          onSaveApiKeyConnection={handleSaveApiKeyConnection}
+          onUpdateConnection={handleUpdateConnection}
+          onDeleteConnection={handleDeleteConnection}
+        />
+        {confirmSendOpen && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+            <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] p-6 space-y-4 shadow-2xl">
+              <div className="flex items-center gap-2.5 text-amber-600 dark:text-amber-400">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
+                  Confirm Sending Email via Gmail
+                </h3>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                You are about to send a real email from your connected Google account (
+                <span className="font-semibold">{googleEmail || userEmail}</span>). Please verify the details before proceeding:
+              </p>
+              <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070B14] p-3.5 text-xs space-y-1.5">
+                <div>
+                  <span className="text-slate-500">To:</span>{' '}
+                  <span className="font-semibold text-slate-900 dark:text-white">{mailTo}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500">Subject:</span>{' '}
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {mailSubject || 'Message from Selvix AI Builder'}
+                  </span>
+                </div>
+                <div className="pt-1 border-t border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 whitespace-pre-wrap max-h-28 overflow-y-auto">
+                  {mailBody}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmSendOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={sendingMail}
+                  onClick={() => void handleConfirmSendGmail()}
+                  className="px-4 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {sendingMail ? 'Sending...' : 'Confirm & Send'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="flex-1 overflow-y-auto bg-[#FAF9F6] dark:bg-[#05070D]">
@@ -894,122 +1254,6 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
         )}
       </div>
 
-      {/* Modal 1: API Key / Webhook Connection Modal */}
-      {apiModalItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div
-            className={`w-full ${
-              apiModalItem.id === 'snippe' ? 'max-w-xl' : 'max-w-md'
-            } max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] p-6 space-y-5 shadow-2xl`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-slate-50 dark:bg-white border border-slate-200 dark:border-white/15 flex items-center justify-center shrink-0">
-                  <BrandMarkSvg
-                    id={apiModalItem.id}
-                    name={apiModalItem.name}
-                    logoUrl={apiModalItem.logoUrl}
-                    brandColor={apiModalItem.brandColor}
-                    size={26}
-                  />
-                </div>
-                <div>
-                  <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
-                    {apiModalItem.name}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {apiModalItem.category}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setApiModalItem(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              {apiModalItem.description}
-            </p>
-
-            {connectionsByIntegrationId.get(apiModalItem.id)?.status === 'connected' && (
-              <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 flex items-center justify-between gap-2 text-xs">
-                <div>
-                  <div className="font-semibold text-emerald-700 dark:text-emerald-300">
-                    Currently Connected
-                  </div>
-                  <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                    {connectionsByIntegrationId.get(apiModalItem.id)?.maskedSecret}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDisconnect(apiModalItem.id, apiModalItem.name)}
-                  className="px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-500/30 text-red-600 dark:text-red-300 font-semibold hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                >
-                  Disconnect
-                </button>
-              </div>
-            )}
-
-            <form onSubmit={handleSaveApiKeyIntegration} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 block">
-                  {apiModalItem.apiKeyLabel || 'API Key'}
-                </label>
-                <div className="relative">
-                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="password"
-                    required
-                    value={apiSecretInput}
-                    onChange={(e) => setApiSecretInput(e.target.value)}
-                    placeholder={apiModalItem.apiKeyPlaceholder || 'Paste your API key...'}
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070B14] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 block">
-                  Account Label (optional)
-                </label>
-                <input
-                  type="text"
-                  value={apiLabelInput}
-                  onChange={(e) => setApiLabelInput(e.target.value)}
-                  placeholder={`e.g. Production ${apiModalItem.name}`}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070B14] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
-                />
-              </div>
-
-              {apiError && (
-                <div className="text-xs text-red-600 dark:text-red-400">{apiError}</div>
-              )}
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#0B57D0]" />
-                  AES-256 encrypted server-side
-                </span>
-                <button
-                  type="submit"
-                  disabled={apiSaving}
-                  className="px-4 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  {apiSaving ? 'Saving...' : 'Save & Connect'}
-                </button>
-              </div>
-            </form>
-
-            {apiModalItem.id === 'snippe' && <SnippeDocsPanel />}
-          </div>
-        </div>
-      )}
-
       {/* Modal 2: Add Custom Integration */}
       {customModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
@@ -1153,375 +1397,6 @@ export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
         </div>
       )}
 
-      {/* Modal 3: Google Workspace Live Connector Drawer (Gmail, Drive, Sheets, Calendar) */}
-      {activeGoogleDrawer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="w-full max-w-2xl rounded-3xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] p-6 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-slate-50 dark:bg-white border border-slate-200 dark:border-white/15 flex items-center justify-center shrink-0">
-                  <BrandMarkSvg
-                    id={activeGoogleDrawer.id}
-                    name={activeGoogleDrawer.name}
-                    logoUrl={activeGoogleDrawer.logoUrl}
-                    size={26}
-                  />
-                </div>
-                <div>
-                  <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
-                    {activeGoogleDrawer.name}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {googleEmail ||
-                      connectionsByIntegrationId.get(activeGoogleDrawer.id)?.accountLabel ||
-                      userEmail ||
-                      'Google Workspace'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDisconnect(activeGoogleDrawer.id, activeGoogleDrawer.name)}
-                  className="px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-500/30 text-xs font-semibold text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-                >
-                  Disconnect
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveGoogleDrawer(null)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {!googleAccessToken ? (
-              <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070B14] p-6 text-center space-y-4">
-                <p className="text-xs text-slate-600 dark:text-slate-300 max-w-md mx-auto leading-relaxed">
-                  For your security, Google OAuth access tokens stay strictly in memory for the current session. Click below to authorize Google access now.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void handleConnectGoogleOAuth(activeGoogleDrawer)}
-                  disabled={googleConnectingId === activeGoogleDrawer.id}
-                  className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-xl bg-white dark:bg-white text-slate-900 border border-slate-300 shadow-xs hover:bg-slate-50 text-xs font-semibold cursor-pointer"
-                >
-                  <BrandMarkSvg id="google" name="Google" size={16} />
-                  <span>
-                    {googleConnectingId === activeGoogleDrawer.id
-                      ? 'Authorizing Google...'
-                      : 'Sign in with Google'}
-                  </span>
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {googleDataError && (
-                  <div className="rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-950/30 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
-                    {googleDataError}
-                  </div>
-                )}
-
-                {googleLoadingData && (
-                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-4">
-                    <Loader2 className="w-4 h-4 animate-spin text-[#0B57D0]" />
-                    <span>Loading live {activeGoogleDrawer.name} data...</span>
-                  </div>
-                )}
-
-                {/* GMAIL LIVE INBOX & COMPOSE */}
-                {activeGoogleDrawer.googleService === 'gmail' && (
-                  <div className="space-y-4">
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                          <Mail className="w-3.5 h-3.5 text-red-500" />
-                          Recent Inbox Threads
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleLoadGoogleServicePreview('gmail')}
-                          className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
-                        >
-                          Refresh
-                        </button>
-                      </div>
-                      {gmailThreads.length === 0 && !googleLoadingData ? (
-                        <p className="text-xs text-slate-500">No recent emails loaded.</p>
-                      ) : (
-                        <div className="space-y-2">
-                          {gmailThreads.map((msg) => (
-                            <div
-                              key={msg.id}
-                              className="rounded-xl border border-slate-200 dark:border-white/10 p-3 bg-slate-50/70 dark:bg-[#070B14] text-xs space-y-0.5"
-                            >
-                              <div className="font-semibold text-slate-900 dark:text-white truncate">
-                                {msg.subject}
-                              </div>
-                              <div className="text-[11px] text-slate-500 truncate">{msg.from}</div>
-                              <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-1">
-                                {msg.snippet}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="rounded-2xl border border-slate-200 dark:border-white/10 p-4 space-y-3 bg-slate-50/60 dark:bg-[#070B14]">
-                      <div className="text-xs font-bold text-slate-900 dark:text-white">
-                        Send Email via Gmail
-                      </div>
-                      <input
-                        type="email"
-                        value={mailTo}
-                        onChange={(e) => setMailTo(e.target.value)}
-                        placeholder="Recipient email (e.g. client@company.com)"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
-                      />
-                      <input
-                        type="text"
-                        value={mailSubject}
-                        onChange={(e) => setMailSubject(e.target.value)}
-                        placeholder="Subject"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
-                      />
-                      <textarea
-                        rows={3}
-                        value={mailBody}
-                        onChange={(e) => setMailBody(e.target.value)}
-                        placeholder="Write your email message..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
-                      />
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          disabled={!mailTo.trim() || !mailBody.trim()}
-                          onClick={() => setConfirmSendOpen(true)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>Review &amp; Send</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* GOOGLE DRIVE LIVE FILES */}
-                {activeGoogleDrawer.googleService === 'drive' && (
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <FolderOpen className="w-3.5 h-3.5 text-emerald-600" />
-                        Recent Drive Files
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleLoadGoogleServicePreview('drive')}
-                        className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
-                      >
-                        Refresh
-                      </button>
-                    </div>
-                    <div className="space-y-2">
-                      {driveFiles.map((file) => (
-                        <div
-                          key={file.id}
-                          className="rounded-xl border border-slate-200 dark:border-white/10 px-3.5 py-2.5 bg-slate-50/70 dark:bg-[#070B14] flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 dark:text-white truncate">
-                              {file.name}
-                            </div>
-                            <div className="text-[11px] text-slate-500 truncate">
-                              {file.mimeType}
-                            </div>
-                          </div>
-                          {file.webViewLink && (
-                            <a
-                              href={file.webViewLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-[#0B57D0] dark:text-[#60A5FA] font-semibold shrink-0"
-                            >
-                              <span>Open</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* GOOGLE SHEETS LIVE PREVIEW */}
-                {activeGoogleDrawer.googleService === 'sheets' && (
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={sheetIdInput}
-                        onChange={(e) => setSheetIdInput(e.target.value)}
-                        placeholder="Paste Google Spreadsheet ID..."
-                        className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070B14] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#0B57D0]"
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!googleAccessToken || !sheetIdInput.trim()) return;
-                          setGoogleLoadingData(true);
-                          setGoogleDataError(null);
-                          try {
-                            const data = await fetchSpreadsheetPreview(
-                              googleAccessToken,
-                              sheetIdInput
-                            );
-                            setSheetPreview(data);
-                          } catch (err) {
-                            setGoogleDataError(
-                              err instanceof Error ? err.message : 'Unable to read spreadsheet.'
-                            );
-                          } finally {
-                            setGoogleLoadingData(false);
-                          }
-                        }}
-                        className="px-3.5 py-2 rounded-xl bg-[#0B57D0] text-white text-xs font-semibold cursor-pointer"
-                      >
-                        Load Sheet
-                      </button>
-                    </div>
-
-                    {sheetPreview && (
-                      <div className="rounded-xl border border-slate-200 dark:border-white/10 p-3 space-y-2 bg-slate-50/70 dark:bg-[#070B14]">
-                        <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                          <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>{sheetPreview.title}</span>
-                        </div>
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-[11px] text-left">
-                            <tbody>
-                              {sheetPreview.rows.map((row, rIdx) => (
-                                <tr
-                                  key={rIdx}
-                                  className="border-b border-slate-200/70 dark:border-white/10"
-                                >
-                                  {row.map((cell, cIdx) => (
-                                    <td
-                                      key={cIdx}
-                                      className="py-1.5 pr-3 text-slate-700 dark:text-slate-300 whitespace-nowrap"
-                                    >
-                                      {cell}
-                                    </td>
-                                  ))}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* GOOGLE CALENDAR LIVE UPCOMING EVENTS */}
-                {activeGoogleDrawer.googleService === 'calendar' && (
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5 text-[#0B57D0]" />
-                        Upcoming Events
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleLoadGoogleServicePreview('calendar')}
-                        className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] cursor-pointer"
-                      >
-                        Refresh
-                      </button>
-                    </div>
-                    {calendarEvents.length === 0 && !googleLoadingData ? (
-                      <p className="text-xs text-slate-500">No upcoming events scheduled.</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {calendarEvents.map((ev) => (
-                          <div
-                            key={ev.id}
-                            className="rounded-xl border border-slate-200 dark:border-white/10 p-3 bg-slate-50/70 dark:bg-[#070B14] text-xs space-y-0.5"
-                          >
-                            <div className="font-semibold text-slate-900 dark:text-white">
-                              {ev.summary}
-                            </div>
-                            <div className="text-[11px] text-slate-500">{ev.start}</div>
-                            {ev.location && (
-                              <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                                {ev.location}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Mandatory Explicit Confirmation Modal Before Sending Email via Gmail */}
-      {confirmSendOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center gap-2.5 text-amber-600 dark:text-amber-400">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
-                Confirm Sending Email via Gmail
-              </h3>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              You are about to send a real email from your connected Google account (
-              <span className="font-semibold">{googleEmail || userEmail}</span>). Please verify the details before proceeding:
-            </p>
-            <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#070B14] p-3.5 text-xs space-y-1.5">
-              <div>
-                <span className="text-slate-500">To:</span>{' '}
-                <span className="font-semibold text-slate-900 dark:text-white">{mailTo}</span>
-              </div>
-              <div>
-                <span className="text-slate-500">Subject:</span>{' '}
-                <span className="font-semibold text-slate-900 dark:text-white">
-                  {mailSubject || 'Message from Selvix AI Builder'}
-                </span>
-              </div>
-              <div className="pt-1 border-t border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 whitespace-pre-wrap max-h-28 overflow-y-auto">
-                {mailBody}
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setConfirmSendOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-white/15 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={sendingMail}
-                onClick={() => void handleConfirmSendGmail()}
-                className="px-4 py-2 rounded-xl bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-              >
-                {sendingMail ? 'Sending...' : 'Confirm & Send'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
