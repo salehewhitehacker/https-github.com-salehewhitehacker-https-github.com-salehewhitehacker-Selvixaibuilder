@@ -107,8 +107,8 @@ export async function recordAnalyticsEvent(params: {
       pagePath: params.pagePath.slice(0, 240) || '/',
       source: params.source || 'Direct',
       deviceType: params.deviceType || 'Desktop',
-      countryCode: (params.countryCode || 'TZ').slice(0, 4).toUpperCase(),
-      countryName: params.countryName || 'Tanzania',
+      countryCode: (params.countryCode || 'XX').slice(0, 4).toUpperCase(),
+      countryName: params.countryName || 'Unknown',
       durationSec: Math.max(5, Math.min(3600, Math.round(params.durationSec ?? 60))),
       bounced: Boolean(params.bounced),
     });

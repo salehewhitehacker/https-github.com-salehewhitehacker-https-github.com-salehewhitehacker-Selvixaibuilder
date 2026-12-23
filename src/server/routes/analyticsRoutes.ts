@@ -9,6 +9,8 @@ import {
   recordAnalyticsEvent,
 } from '../services/admin/analyticsService.ts';
 
+import { detectCountry } from '../services/geo/countryDetection.ts';
+
 export const analyticsRouter = Router();
 
 const ALLOWED_RANGES = new Set<AnalyticsDateRange>(['7d', '30d', '90d', 'custom']);
@@ -21,27 +23,6 @@ function getClientIp(req: { ip?: string; headers: Record<string, string | string
   return req.ip || '127.0.0.1';
 }
 
-function getCountryHint(headers: Record<string, string | string[] | undefined>): {
-  code: string;
-  name: string;
-} {
-  const cfCountry = headers['cf-ipcountry'];
-  const codeRaw = typeof cfCountry === 'string' ? cfCountry.trim().toUpperCase() : '';
-  const map: Record<string, string> = {
-    TZ: 'Tanzania',
-    KE: 'Kenya',
-    NG: 'Nigeria',
-    ZA: 'South Africa',
-    UG: 'Uganda',
-    GH: 'Ghana',
-    US: 'United States',
-    GB: 'United Kingdom',
-  };
-  if (codeRaw && map[codeRaw]) {
-    return { code: codeRaw, name: map[codeRaw] };
-  }
-  return { code: 'TZ', name: 'Tanzania' };
-}
 
 /**
  * POST /api/analytics/track
@@ -92,7 +73,7 @@ analyticsRouter.post('/track', async (req, res) => {
         ? body.deviceType
         : inferDeviceType(userAgent);
 
-    const country = getCountryHint(req.headers);
+    const country = await detectCountry(req);
 
     await recordAnalyticsEvent({
       projectId,
@@ -103,10 +84,7 @@ analyticsRouter.post('/track', async (req, res) => {
       pagePath,
       source,
       deviceType,
-      countryCode:
-        typeof body.countryCode === 'string' && body.countryCode.trim()
-          ? body.countryCode.trim().slice(0, 4)
-          : country.code,
+      countryCode: country.code,
       countryName:
         typeof body.countryName === 'string' && body.countryName.trim()
           ? body.countryName.trim().slice(0, 60)

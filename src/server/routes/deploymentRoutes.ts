@@ -1,3 +1,4 @@
+import { detectCountry } from '../services/geo/countryDetection.ts';
 import { Router } from 'express';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import {
@@ -785,7 +786,9 @@ publicAppRouter.get('/:slug', async (req, res) => {
     const visitorHash = hashVisitorId(clientIp, ua);
     const referrer = typeof req.headers.referer === 'string' ? req.headers.referer : '';
 
-    recordAnalyticsEvent({
+    detectCountry(req).then((country) => recordAnalyticsEvent({
+      countryCode: country.code,
+      countryName: country.name,
       projectId: deployment.projectId,
       ownerUid: deployment.ownerUid,
       visitorHash,
@@ -796,7 +799,7 @@ publicAppRouter.get('/:slug', async (req, res) => {
       deviceType: inferDeviceType(ua),
       durationSec: 90,
       bounced: false,
-    }).catch(() => {});
+    })).catch(() => {});
 
     const showWatermark = await shouldShowWatermarkForUser(
       deployment.ownerUid,
