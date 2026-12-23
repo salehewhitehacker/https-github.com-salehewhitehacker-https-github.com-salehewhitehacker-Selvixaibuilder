@@ -42,6 +42,9 @@ HEALTH_DELAY="${HEALTH_DELAY:-2}"
 RUN_MIGRATIONS="${RUN_MIGRATIONS:-1}"
 SKIP_RESTART="${SKIP_RESTART:-0}"
 FORCE_INSTALL="${FORCE_INSTALL:-0}"
+FORCE_BUILD="${FORCE_BUILD:-0}"
+FORCE_RESTART="${FORCE_RESTART:-0}"
+FORCE_MIGRATE="${FORCE_MIGRATE:-0}"
 ALLOW_LOCKFILE_UPDATE="${ALLOW_LOCKFILE_UPDATE:-0}"
 
 TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -368,6 +371,13 @@ verify_or_restore_env
 NEW_COMMIT="$(git rev-parse HEAD)"
 log "Commit: ${PREV_COMMIT:0:8} -> ${NEW_COMMIT:0:8}"
 
+# Compute changed files between previous and new commit (empty when manual redeploy on same SHA)
+CHANGED_FILES=""
+if [[ "$PREV_COMMIT" != "$NEW_COMMIT" ]]; then
+  CHANGED_FILES="$(git diff --name-only "$PREV_COMMIT" "$NEW_COMMIT" || true)"
+  log "Changed files count: $(printf '%s\n' "$CHANGED_FILES" | sed '/^$/d' | wc -l | tr -d ' ')"
+fi
+
 # ------------------------------------------------------------------------------
 # 4. Install dependencies when changed
 # ------------------------------------------------------------------------------
@@ -375,8 +385,8 @@ log "4/8 Checking dependencies..."
 NEEDS_INSTALL=0
 if [[ "$FORCE_INSTALL" == "1" || ! -d "node_modules" ]]; then
   NEEDS_INSTALL=1
-elif [[ "$PREV_COMMIT" != "$NEW_COMMIT" ]]; then
-  if git diff --name-only "$PREV_COMMIT" "$NEW_COMMIT" | grep -Eq '^(package\.json|bun\.lock|bun\.lockb|package-lock\.json)$'; then
+elif [[ -n "$CHANGED_FILES" ]]; then
+  if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(package\.json|bun\.lock|bun\.lockb|package-lock\.json)$'; then
     NEEDS_INSTALL=1
   fi
 fi
@@ -404,9 +414,18 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 5. Run safe, tracked PostgreSQL migrations BEFORE reloading service
+# 5. Run safe, tracked PostgreSQL migrations BEFORE reloading service (when needed)
 # ------------------------------------------------------------------------------
+NEEDS_MIGRATE=0
 if [[ "$RUN_MIGRATIONS" == "1" ]]; then
+  if [[ "$FORCE_MIGRATE" == "1" || ! -f "$REPORT_DIR/migration-status.json" || "$PREV_COMMIT" == "$NEW_COMMIT" ]]; then
+    NEEDS_MIGRATE=1
+  elif printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(migrations/|scripts/db-migrate\.ts$|src/db/|supabase/)'; then
+    NEEDS_MIGRATE=1
+  fi
+fi
+
+if [[ "$NEEDS_MIGRATE" -eq 1 ]]; then
   log "5/8 Running safe transactional database migrations..."
   mkdir -p "$REPORT_DIR"
   if [[ "$RUNTIME_KIND" == "bun" ]]; then
@@ -421,36 +440,60 @@ if [[ "$RUN_MIGRATIONS" == "1" ]]; then
     }
   fi
   MIGRATION_STATUS="succeeded"
-else
+elif [[ "$RUN_MIGRATIONS" != "1" ]]; then
   log "5/8 Skipping database migrations (RUN_MIGRATIONS=0)."
   MIGRATION_STATUS="skipped"
+else
+  log "5/8 No database migration/schema changes detected — skipping db:migrate."
+  MIGRATION_STATUS="skipped_no_changes"
 fi
 
 # ------------------------------------------------------------------------------
-# 6. Build frontend (dist/) and production server (server.cjs)
+# 6. Build frontend (dist/) and production server (server.cjs) when needed
 # ------------------------------------------------------------------------------
-log "6/8 Building production bundle (dist/ + server.cjs)..."
-BUILD_RESTORE_NEEDED=1
-NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}" "$RUNTIME_BIN" run build || {
-  BUILD_STATUS="failed"
-  fail "Production build failed."
-}
-
-[[ -f "dist/index.html" ]] || { BUILD_STATUS="failed"; fail "Build completed without dist/index.html."; }
-[[ -f "server.cjs" ]] || { BUILD_STATUS="failed"; fail "Build completed without server.cjs."; }
-if command -v node >/dev/null 2>&1; then
-  node --check server.cjs || { BUILD_STATUS="failed"; fail "server.cjs failed syntax verification."; }
+NEEDS_BUILD=0
+if [[ "$FORCE_BUILD" == "1" || "$NEEDS_INSTALL" -eq 1 || ! -f "dist/index.html" || ! -f "server.cjs" || "$PREV_COMMIT" == "$NEW_COMMIT" ]]; then
+  NEEDS_BUILD=1
+elif printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(src/|public/|index\.html$|server\.ts$|vite\.config\.ts$|tsconfig\.json$|package\.json$|package-lock\.json$|bun\.lock$|bun\.lockb$|supabase/|firebase-applet-config\.json$|metadata\.json$)'; then
+  NEEDS_BUILD=1
 fi
-BUILD_STATUS="succeeded"
-log "Build verified (dist/index.html and server.cjs OK)."
+
+if [[ "$NEEDS_BUILD" -eq 1 ]]; then
+  log "6/8 Building production bundle (dist/ + server.cjs)..."
+  BUILD_RESTORE_NEEDED=1
+  NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}" "$RUNTIME_BIN" run build || {
+    BUILD_STATUS="failed"
+    fail "Production build failed."
+  }
+
+  [[ -f "dist/index.html" ]] || { BUILD_STATUS="failed"; fail "Build completed without dist/index.html."; }
+  [[ -f "server.cjs" ]] || { BUILD_STATUS="failed"; fail "Build completed without server.cjs."; }
+  if command -v node >/dev/null 2>&1; then
+    node --check server.cjs || { BUILD_STATUS="failed"; fail "server.cjs failed syntax verification."; }
+  fi
+  BUILD_STATUS="succeeded"
+  log "Build verified (dist/index.html and server.cjs OK)."
+else
+  BUILD_STATUS="skipped_no_changes"
+  log "6/8 No application source/build changes detected — skipping build."
+fi
 
 # ------------------------------------------------------------------------------
-# 7. Reload application process (no VPS reboot)
+# 7. Reload application process ONLY when necessary (no VPS reboot)
 # ------------------------------------------------------------------------------
+NEEDS_RESTART=0
+if [[ "$SKIP_RESTART" != "1" ]]; then
+  if [[ "$FORCE_RESTART" == "1" || "$NEEDS_BUILD" -eq 1 || "$PREV_COMMIT" == "$NEW_COMMIT" ]]; then
+    NEEDS_RESTART=1
+  elif printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(server\.ts$|src/server/|src/db/|src/lib/|package\.json$|supabase/)'; then
+    NEEDS_RESTART=1
+  fi
+fi
+
 if [[ "$SKIP_RESTART" == "1" ]]; then
   log "7/8 Skipping service reload (SKIP_RESTART=1)."
   BUILD_RESTORE_NEEDED=0
-else
+elif [[ "$NEEDS_RESTART" -eq 1 ]]; then
   log "7/8 Reloading application via $DETECTED_PM..."
   reload_service || fail "Failed to reload application via $DETECTED_PM."
   sleep 2
@@ -459,6 +502,8 @@ else
     fail "Application process is not active after reload ($DETECTED_PM)."
   fi
   log "Application process is active ($DETECTED_PM)."
+else
+  log "7/8 No runtime/build changes detected — keeping live service running (zero-restart)."
 fi
 
 # ------------------------------------------------------------------------------

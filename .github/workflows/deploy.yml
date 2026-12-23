@@ -18,6 +18,18 @@ on:
         default: '0'
         type: choice
         options: ['0', '1']
+      force_build:
+        description: 'Force rebuild even if only non-app files changed'
+        required: false
+        default: '0'
+        type: choice
+        options: ['0', '1']
+      force_restart:
+        description: 'Force service reload even if no runtime files changed'
+        required: false
+        default: '0'
+        type: choice
+        options: ['0', '1']
 
 permissions:
   contents: read
@@ -198,6 +210,8 @@ jobs:
           VPS_PROCESS_MANAGER: ${{ secrets.VPS_PROCESS_MANAGER || 'auto' }}
           SKIP_RESTART: ${{ github.event.inputs.skip_restart || '0' }}
           FORCE_INSTALL: ${{ github.event.inputs.force_install || '0' }}
+          FORCE_BUILD: ${{ github.event.inputs.force_build || '0' }}
+          FORCE_RESTART: ${{ github.event.inputs.force_restart || '0' }}
         run: |
           set +e
           CLEAN_APP_DIR="${VPS_APP_DIR%/}"
@@ -211,11 +225,10 @@ jobs:
                echo '[INFO] deploy.sh not present on VPS yet — pulling latest main (non-destructive)...'; \
                if [ ! -d '${CLEAN_APP_DIR}/.git' ]; then echo '[ERROR] ${CLEAN_APP_DIR} is not a Git repository.' >&2; exit 1; fi; \
                if ! git -C '${CLEAN_APP_DIR}' diff --quiet -- . ':!.env' || ! git -C '${CLEAN_APP_DIR}' diff --cached --quiet -- . ':!.env'; then \
-                 echo '[ERROR] Uncommitted tracked changes prevent bootstrapping deploy.sh.' >&2; exit 1; \
-               fi; \
+                 echo '[ERROR] Uncommitted tracked changes prevent bootstrapping deploy.sh.' >&2; exit 1; fi; \
                git -C '${CLEAN_APP_DIR}' fetch --prune origin main && git -C '${CLEAN_APP_DIR}' pull --ff-only origin main; \
              fi; \
-             APP_DIR='${CLEAN_APP_DIR}' SERVICE_NAME='${VPS_SERVICE_NAME}' DOMAIN='${VPS_DOMAIN}' PROCESS_MANAGER='${VPS_PROCESS_MANAGER}' DEPLOY_BRANCH='main' RUN_MIGRATIONS='1' SKIP_RESTART='${SKIP_RESTART}' FORCE_INSTALL='${FORCE_INSTALL}' bash '${CLEAN_APP_DIR}/deploy.sh'"
+             APP_DIR='${CLEAN_APP_DIR}' SERVICE_NAME='${VPS_SERVICE_NAME}' DOMAIN='${VPS_DOMAIN}' PROCESS_MANAGER='${VPS_PROCESS_MANAGER}' DEPLOY_BRANCH='main' RUN_MIGRATIONS='1' SKIP_RESTART='${SKIP_RESTART}' FORCE_INSTALL='${FORCE_INSTALL}' FORCE_BUILD='${FORCE_BUILD}' FORCE_RESTART='${FORCE_RESTART}' bash '${CLEAN_APP_DIR}/deploy.sh'"
           DEPLOY_RC=$?
 
           # shellcheck disable=SC2086
@@ -236,6 +249,29 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           exit "$DEPLOY_RC"
+
+      - name: Send optional deployment notification
+        if: always()
+        env:
+          DEPLOY_NOTIFY_WEBHOOK_URL: ${{ secrets.DEPLOY_NOTIFY_WEBHOOK_URL }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          VPS_DOMAIN: ${{ secrets.VPS_DOMAIN || 'builder.selvixtech.online' }}
+        run: |
+          if [ -z "$DEPLOY_NOTIFY_WEBHOOK_URL" ]; then
+            echo "DEPLOY_NOTIFY_WEBHOOK_URL not configured — skipping webhook notification."
+            exit 0
+          fi
+          SHORT_SHA="${COMMIT_SHA:0:8}"
+          STATUS_LABEL="$(echo "$JOB_STATUS" | tr '[:lower:]' '[:upper:]')"
+          MSG="SELVIX VPS Deploy ${STATUS_LABEL} | ${VPS_DOMAIN} | main@${SHORT_SHA} | by ${ACTOR} | ${RUN_URL}"
+          PAYLOAD="$(MSG="$MSG" JOB_STATUS="$JOB_STATUS" VPS_DOMAIN="$VPS_DOMAIN" COMMIT_SHA="$COMMIT_SHA" ACTOR="$ACTOR" RUN_URL="$RUN_URL" \
+            node -e "console.log(JSON.stringify({ text: process.env.MSG, content: process.env.MSG, status: process.env.JOB_STATUS, domain: process.env.VPS_DOMAIN, commit: process.env.COMMIT_SHA, actor: process.env.ACTOR, runUrl: process.env.RUN_URL }))" 2>/dev/null || true)"
+          if [ -n "$PAYLOAD" ]; then
+            curl -fsS --max-time 10 -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$DEPLOY_NOTIFY_WEBHOOK_URL" >/dev/null || echo "::warning::Deployment notification webhook failed (non-blocking)."
+          fi
 
       - name: Cleanup SSH key from runner
         if: always()
