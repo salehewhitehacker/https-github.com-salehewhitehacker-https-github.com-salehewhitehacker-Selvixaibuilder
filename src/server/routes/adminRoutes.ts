@@ -2387,19 +2387,48 @@ adminRouter.patch(
             ? body.paypalEnabled
             : row?.paypalEnabled ?? false;
 
-        const mergedRules = normalizeGatewayRules(
-          (body.gatewayRules && typeof body.gatewayRules === 'object'
+        const existingRulesRaw =
+          row?.paymentGatewayRulesJson && typeof row.paymentGatewayRulesJson === 'object'
+            ? (row.paymentGatewayRulesJson as Record<string, unknown>)
+            : {};
+        const incomingRulesRaw =
+          body.gatewayRules && typeof body.gatewayRules === 'object'
             ? (body.gatewayRules as Record<string, unknown>)
-            : row?.paymentGatewayRulesJson) ?? null,
-          {
-            palmpesaEnabled: nextPalmpesaEnabled,
-            azampayEnabled: nextAzampayEnabled,
-            selcomEnabled: nextSelcomEnabled,
-            flutterwaveEnabled: nextFlutterwaveEnabled,
-            stripeEnabled: nextStripeEnabled,
-            paypalEnabled: nextPaypalEnabled,
+            : null;
+        const mergedRulesInput: Record<string, unknown> = { ...existingRulesRaw };
+        if (incomingRulesRaw) {
+          for (const gwId of [
+            'palmpesa',
+            'azampay',
+            'selcom',
+            'flutterwave',
+            'stripe',
+            'paypal',
+          ] as const) {
+            const incomingEntry = incomingRulesRaw[gwId];
+            if (incomingEntry && typeof incomingEntry === 'object' && incomingEntry !== null) {
+              const prevEntry =
+                existingRulesRaw[gwId] &&
+                typeof existingRulesRaw[gwId] === 'object' &&
+                existingRulesRaw[gwId] !== null
+                  ? (existingRulesRaw[gwId] as Record<string, unknown>)
+                  : {};
+              mergedRulesInput[gwId] = {
+                ...prevEntry,
+                ...(incomingEntry as Record<string, unknown>),
+              };
+            }
           }
-        );
+        }
+
+        const mergedRules = normalizeGatewayRules(mergedRulesInput, {
+          palmpesaEnabled: nextPalmpesaEnabled,
+          azampayEnabled: nextAzampayEnabled,
+          selcomEnabled: nextSelcomEnabled,
+          flutterwaveEnabled: nextFlutterwaveEnabled,
+          stripeEnabled: nextStripeEnabled,
+          paypalEnabled: nextPaypalEnabled,
+        });
 
         await tx
           .update(platformIntegrations)

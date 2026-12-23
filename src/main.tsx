@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { LanguageProvider } from './client/i18n/LanguageContext.tsx';
+import { SeasonalThemeProvider } from './client/hooks/useSeasonalTheme.tsx';
 import './index.css';
 
 const RELOAD_GUARD_KEY = 'selvix_chunk_recovery_at';
@@ -110,7 +111,9 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 createRoot(document.getElementById('root')!).render(
   <RootErrorBoundary>
     <LanguageProvider>
-      <App />
+      <SeasonalThemeProvider>
+        <App />
+      </SeasonalThemeProvider>
     </LanguageProvider>
   </RootErrorBoundary>
 );

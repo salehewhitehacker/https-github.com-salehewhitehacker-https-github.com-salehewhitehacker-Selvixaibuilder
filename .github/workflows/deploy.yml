@@ -1,0 +1,164 @@
+name: Production Deploy (VPS)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      skip_restart:
+        description: 'Run migrations/build only without reloading service'
+        required: false
+        default: '0'
+        type: choice
+        options: ['0', '1']
+      force_install:
+        description: 'Force reinstall dependencies'
+        required: false
+        default: '0'
+        type: choice
+        options: ['0', '1']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-vps-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: 1. Build & Safety Verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Type-check TypeScript
+        run: npm run lint
+
+      - name: Validate deploy script syntax
+        run: bash -n deploy.sh
+
+      - name: Verify SQL migrations are non-destructive
+        run: |
+          if [ -d migrations ]; then
+            if grep -rnIE '\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE\s+|DROP\s+DATABASE|DROP\s+SCHEMA)\b' migrations/*.sql; then
+              echo "::error::Destructive SQL detected in migrations/."
+              exit 1
+            fi
+          fi
+
+      - name: Build frontend and server
+        run: npm run build
+
+      - name: Verify build output
+        run: test -f dist/index.html && test -f server.cjs && node --check server.cjs
+
+  deploy:
+    name: 2. Deploy to VPS
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Validate required GitHub Secrets
+        id: secrets-check
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          missing=""
+          [ -z "$VPS_HOST" ] && missing="$missing VPS_HOST"
+          [ -z "$VPS_USER" ] && missing="$missing VPS_USER"
+          [ -z "$VPS_SSH_KEY" ] && missing="$missing VPS_SSH_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required GitHub Secrets:$missing. Add them in Repository Settings -> Secrets and variables -> Actions."
+            {
+              echo "### Production Deployment Blocked — Missing Secrets"
+              echo "Please configure these repository secrets before automatic deployment can connect to your VPS:"
+              echo "- \`VPS_HOST\` (server IP or domain)"
+              echo "- \`VPS_USER\` (SSH deploy user, e.g. \`ubuntu\`)"
+              echo "- \`VPS_SSH_KEY\` (private SSH key for least-privilege deploy user)"
+              echo ""
+              echo "Optional secrets:"
+              echo "- \`VPS_PORT\` (default \`22\`)"
+              echo "- \`VPS_APP_DIR\` (default \`/home/ubuntu/selvix\`)"
+              echo "- \`VPS_SERVICE_NAME\` (default \`selvix.service\`)"
+              echo "- \`VPS_DOMAIN\` (default \`builder.selvixtech.online\`)"
+              echo "- \`VPS_PROCESS_MANAGER\` (\`auto\`, \`pm2\`, \`systemd\`, or \`docker\`)"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "All required SSH deployment secrets are configured."
+
+      - name: Configure SSH client securely
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$VPS_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Execute safe VPS deployment & collect report
+        id: remote-deploy
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR || '/home/ubuntu/selvix' }}
+          VPS_SERVICE_NAME: ${{ secrets.VPS_SERVICE_NAME || 'selvix.service' }}
+          VPS_DOMAIN: ${{ secrets.VPS_DOMAIN || 'builder.selvixtech.online' }}
+          VPS_PROCESS_MANAGER: ${{ secrets.VPS_PROCESS_MANAGER || 'auto' }}
+          SKIP_RESTART: ${{ github.event.inputs.skip_restart || '0' }}
+          FORCE_INSTALL: ${{ github.event.inputs.force_install || '0' }}
+        run: |
+          set +e
+          ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "${VPS_USER}@${VPS_HOST}" \
+            "APP_DIR='${VPS_APP_DIR}' SERVICE_NAME='${VPS_SERVICE_NAME}' DOMAIN='${VPS_DOMAIN}' PROCESS_MANAGER='${VPS_PROCESS_MANAGER}' DEPLOY_BRANCH='main' RUN_MIGRATIONS='1' SKIP_RESTART='${SKIP_RESTART}' FORCE_INSTALL='${FORCE_INSTALL}' bash '${VPS_APP_DIR}/deploy.sh'"
+          DEPLOY_RC=$?
+
+          REPORT_JSON="$(ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "${VPS_USER}@${VPS_HOST}" \
+            "cat '${VPS_APP_DIR}/deployments/latest.json' 2>/dev/null || echo '{}'" 2>/dev/null || echo '{}')"
+
+          {
+            echo "### SELVIX Production Deployment Report"
+            echo ""
+            echo "- **GitHub Commit:** \`${{ github.sha }}\`"
+            echo "- **Branch:** \`main\`"
+            echo "- **Triggered By:** \`${{ github.actor }}\`"
+            echo "- **Result:** $([ "$DEPLOY_RC" -eq 0 ] && echo 'SUCCESS' || echo "FAILED (exit $DEPLOY_RC)")"
+            echo ""
+            echo '```json'
+            printf '%s\n' "$REPORT_JSON"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit "$DEPLOY_RC"
+
+      - name: Cleanup SSH key from runner
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

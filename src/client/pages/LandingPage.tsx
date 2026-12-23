@@ -9,6 +9,8 @@ import {
   Cloud,
   Code2,
   Cpu,
+  Gift,
+  Heart,
   Layers,
   Lock,
   Menu,
@@ -39,6 +41,20 @@ import { BrandMarkSvg } from '../components/BrandMarkSvg.tsx';
 import { LanguageSelector } from '../components/LanguageSelector.tsx';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
+import { useSeasonalTheme } from '../hooks/useSeasonalTheme.tsx';
+import { ChristmasSnowCanvas } from '../components/christmas/ChristmasSnowCanvas.tsx';
+import {
+  ChristmasBrandHat,
+  ChristmasCornerRibbon,
+  ChristmasFairyLightsBar,
+  ChristmasGiftCluster,
+  ChristmasGoldenSparkle,
+  ChristmasSantaIllustration,
+  ChristmasSnowDriftEdge,
+  ChristmasSnowflakeAccent,
+  ChristmasTopGarland,
+  ChristmasTreeIllustration,
+} from '../components/christmas/ChristmasDecorations.tsx';
 
 interface LandingPageProps {
   domainConfig: DomainConfigDTO;
@@ -252,6 +268,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenFounderGuide,
 }) => {
   const { t } = useLanguage();
+  const { isChristmas } = useSeasonalTheme();
   const [heroPrompt, setHeroPrompt] = useState('');
   const [heroMode, setHeroMode] = useState<'build' | 'plan'>('build');
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -921,90 +938,216 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </AnimatePresence>
 
       {/* 1. HERO SECTION (Matching Reference Image 1 + Elevated Selvix Gradient + Concentric Orbital Backdrop) */}
-      <section className="relative min-h-[calc(100vh-4rem)] flex flex-col items-center justify-center px-4 sm:px-8 pt-10 pb-20 overflow-hidden">
-        {/* Lush Selvix Horizon & Prism Backdrop + Subtle Concentric Orbital Rings */}
-        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-          <div
-            className="absolute inset-x-0 bottom-[-14%] h-[78%] blur-[72px] opacity-90 dark:opacity-55"
-            style={{
-              background:
-                'radial-gradient(68% 72% at 50% 96%, rgba(249, 115, 22, 0.85) 0%, rgba(236, 72, 153, 0.72) 34%, rgba(37, 137, 255, 0.65) 66%, transparent 90%)',
-            }}
-          />
-          <div
-            className="absolute -bottom-24 -left-24 w-[60%] h-[55%] rounded-full blur-[90px] opacity-60 dark:opacity-35"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(37, 137, 255, 0.72) 0%, rgba(168, 85, 247, 0.45) 55%, transparent 82%)',
-            }}
-          />
+      <section
+        className={`relative min-h-[calc(100vh-4rem)] flex flex-col items-center justify-center px-3 sm:px-8 ${
+          isChristmas ? 'pt-8 sm:pt-10 pb-14 sm:pb-16' : 'pt-10 pb-20'
+        } overflow-hidden`}
+        style={
+          isChristmas
+            ? {
+                background:
+                  'radial-gradient(64% 68% at 50% 42%, #FFFFFF 0%, #E7F3FF 36%, #99C9FF 68%, #2E80ED 100%)',
+              }
+            : undefined
+        }
+      >
+        {isChristmas ? (
+          <>
+            {/* Continuous 60fps falling snow, stars, and ice crystals */}
+            <ChristmasSnowCanvas
+              intensity="full"
+              className="pointer-events-none absolute inset-0 w-full h-full z-[4]"
+            />
 
-          {/* Concentric Orbital Rings Behind Hero */}
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div className="relative w-[540px] h-[540px] sm:w-[780px] sm:h-[780px] lg:w-[1040px] lg:h-[1040px] flex items-center justify-center">
-              <div className="absolute inset-[18%] rounded-full border border-slate-900/[0.06] dark:border-white/[0.08] selvix-orbit-cw">
-                <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#2589FF]/60" />
-                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#F97316]/60" />
+            {/* Deeper winter blue corner sky accents framing pine garlands */}
+            <div
+              className="pointer-events-none absolute inset-0"
+              aria-hidden="true"
+              style={{
+                background:
+                  'radial-gradient(46% 56% at 0% 0%, rgba(20, 85, 217, 0.72) 0%, transparent 72%), radial-gradient(46% 56% at 100% 0%, rgba(20, 85, 217, 0.72) 0%, transparent 72%)',
+              }}
+            />
+
+            {/* Top Pine Garlands & Hanging Ornaments */}
+            <ChristmasTopGarland
+              side="left"
+              className="pointer-events-none absolute -top-1 -left-3 w-[44vw] max-w-[330px] min-w-[155px] z-[2]"
+            />
+            <ChristmasTopGarland
+              side="right"
+              className="pointer-events-none absolute -top-1 -right-3 w-[44vw] max-w-[330px] min-w-[155px] z-[2]"
+            />
+
+            {/* Crisp white snowflake accents framing central brand logo */}
+            <ChristmasSnowflakeAccent
+              size={28}
+              className="hidden sm:block pointer-events-none absolute top-16 left-[27%] text-white/95 drop-shadow-[0_1px_4px_rgba(20,85,217,0.35)] z-[2]"
+            />
+            <ChristmasSnowflakeAccent
+              size={26}
+              className="hidden sm:block pointer-events-none absolute top-16 right-[27%] text-white/95 drop-shadow-[0_1px_4px_rgba(20,85,217,0.35)] z-[2]"
+            />
+
+            {/* Dual Snow-Covered Trees (Left) & Santa Holding Gift (Right) */}
+            <ChristmasTreeIllustration className="hidden md:block pointer-events-none absolute bottom-10 left-4 lg:left-10 xl:left-16 w-40 lg:w-48 xl:w-56 drop-shadow-[0_10px_18px_rgba(7,27,73,0.22)] z-[2]" />
+            <ChristmasSantaIllustration className="hidden md:block pointer-events-none absolute bottom-8 right-2 lg:right-8 xl:right-14 w-44 lg:w-52 xl:w-60 drop-shadow-[0_12px_22px_rgba(7,27,73,0.26)] z-[2]" />
+
+            {/* Smooth arched snow horizon along hero base */}
+            <ChristmasSnowDriftEdge className="pointer-events-none absolute bottom-0 inset-x-0 h-14 sm:h-20 z-[1]" />
+          </>
+        ) : (
+          /* Lush Selvix Horizon & Prism Backdrop + Subtle Concentric Orbital Rings */
+          <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+            <div
+              className="absolute inset-x-0 bottom-[-14%] h-[78%] blur-[72px] opacity-90 dark:opacity-55"
+              style={{
+                background:
+                  'radial-gradient(68% 72% at 50% 96%, rgba(249, 115, 22, 0.85) 0%, rgba(236, 72, 153, 0.72) 34%, rgba(37, 137, 255, 0.65) 66%, transparent 90%)',
+              }}
+            />
+            <div
+              className="absolute -bottom-24 -left-24 w-[60%] h-[55%] rounded-full blur-[90px] opacity-60 dark:opacity-35"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(37, 137, 255, 0.72) 0%, rgba(168, 85, 247, 0.45) 55%, transparent 82%)',
+              }}
+            />
+
+            {/* Concentric Orbital Rings Behind Hero */}
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="relative w-[540px] h-[540px] sm:w-[780px] sm:h-[780px] lg:w-[1040px] lg:h-[1040px] flex items-center justify-center">
+                <div className="absolute inset-[18%] rounded-full border border-slate-900/[0.06] dark:border-white/[0.08] selvix-orbit-cw">
+                  <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#2589FF]/60" />
+                  <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#F97316]/60" />
+                </div>
+                <div className="absolute inset-[6%] rounded-full border border-slate-900/[0.05] dark:border-white/[0.06] selvix-orbit-ccw">
+                  <span className="absolute top-1/2 -left-1 -translate-y-1/2 w-2 h-2 rounded-full bg-[#EC4899]/55" />
+                  <span className="absolute top-1/2 -right-1 -translate-y-1/2 w-2 h-2 rounded-full bg-[#0B57D0]/55" />
+                </div>
+                <div className="absolute -inset-[8%] rounded-full border border-slate-900/[0.035] dark:border-white/[0.045]" />
               </div>
-              <div className="absolute inset-[6%] rounded-full border border-slate-900/[0.05] dark:border-white/[0.06] selvix-orbit-ccw">
-                <span className="absolute top-1/2 -left-1 -translate-y-1/2 w-2 h-2 rounded-full bg-[#EC4899]/55" />
-                <span className="absolute top-1/2 -right-1 -translate-y-1/2 w-2 h-2 rounded-full bg-[#0B57D0]/55" />
-              </div>
-              <div className="absolute -inset-[8%] rounded-full border border-slate-900/[0.035] dark:border-white/[0.045]" />
+            </div>
+
+            {/* Floating Perimeter Ecosystem Nodes (Framing Hero Prompt Without Overlap) */}
+            <div className="hidden lg:block max-w-6xl mx-auto relative h-full">
+              <motion.div
+                animate={{ y: [-6, 6, -6] }}
+                transition={{ duration: 6.2, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[16%] left-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+              >
+                <BrandMarkSvg id="slack" name="Slack" size={22} />
+              </motion.div>
+              <motion.div
+                animate={{ y: [5, -6, 5] }}
+                transition={{ duration: 5.4, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[48%] left-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+              >
+                <BrandMarkSvg id="meta" name="Meta" size={20} />
+              </motion.div>
+              <motion.div
+                animate={{ y: [-5, 7, -5] }}
+                transition={{ duration: 6.8, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[18%] right-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+              >
+                <BrandMarkSvg id="openai" name="OpenAI" size={22} />
+              </motion.div>
+              <motion.div
+                animate={{ y: [6, -5, 6] }}
+                transition={{ duration: 5.8, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute top-[49%] right-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
+              >
+                <BrandMarkSvg id="aws" name="AWS" size={20} />
+              </motion.div>
             </div>
           </div>
+        )}
 
-          {/* Floating Perimeter Ecosystem Nodes (Framing Hero Prompt Without Overlap) */}
-          <div className="hidden lg:block max-w-6xl mx-auto relative h-full">
-            <motion.div
-              animate={{ y: [-6, 6, -6] }}
-              transition={{ duration: 6.2, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-[16%] left-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
-            >
-              <BrandMarkSvg id="slack" name="Slack" size={22} />
-            </motion.div>
-            <motion.div
-              animate={{ y: [5, -6, 5] }}
-              transition={{ duration: 5.4, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-[48%] left-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
-            >
-              <BrandMarkSvg id="meta" name="Meta" size={20} />
-            </motion.div>
-            <motion.div
-              animate={{ y: [-5, 7, -5] }}
-              transition={{ duration: 6.8, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-[18%] right-[3%] w-12 h-12 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
-            >
-              <BrandMarkSvg id="openai" name="OpenAI" size={22} />
-            </motion.div>
-            <motion.div
-              animate={{ y: [6, -5, 6] }}
-              transition={{ duration: 5.8, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-[49%] right-[1%] w-11 h-11 rounded-2xl border border-white/80 dark:border-white/15 bg-white/90 dark:bg-[#0D1322]/90 backdrop-blur-md shadow-[0_12px_30px_-10px_rgba(11,31,74,0.18)] flex items-center justify-center"
-            >
-              <BrandMarkSvg id="aws" name="AWS" size={20} />
-            </motion.div>
-          </div>
-        </div>
+        <div className="relative z-10 w-full max-w-2xl mx-auto text-center space-y-5">
+          {isChristmas ? (
+            <div className="flex flex-col items-center">
+              <div className="relative inline-flex items-center justify-center mb-1.5">
+                <BrandLogo
+                  size={86}
+                  className="sm:hidden drop-shadow-[0_10px_22px_rgba(20,85,217,0.28)]"
+                />
+                <BrandLogo
+                  size={96}
+                  className="hidden sm:block drop-shadow-[0_12px_26px_rgba(20,85,217,0.28)]"
+                />
+                <ChristmasBrandHat
+                  size={54}
+                  className="absolute -top-4 -right-5 rotate-[14deg] drop-shadow-[0_4px_8px_rgba(7,27,73,0.22)]"
+                />
+              </div>
 
-        <div className="relative z-10 w-full max-w-2xl mx-auto text-center space-y-6">
-          <div className="space-y-3">
-            <h1
-              className="font-display font-bold tracking-tight text-slate-950 dark:text-white leading-[1.08]"
-              style={{ fontSize: 'clamp(2.25rem, 4.8vw, 3.75rem)', textWrap: 'balance' }}
-            >
-              Build something remarkable
-            </h1>
-            <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
-              Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Builder.
-            </p>
-          </div>
+              <div className="font-display text-[15px] sm:text-lg font-extrabold tracking-[0.04em] text-[#071B49] mb-1.5">
+                SELVIX AI BUILDER
+              </div>
+
+              <div className="flex items-center justify-center gap-2 sm:gap-3 mb-2">
+                <ChristmasGoldenSparkle size={22} className="xmas-bulb-a shrink-0" />
+                <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-[#DC2626] via-[#EF4444] to-[#DC2626] text-white text-[11px] sm:text-xs font-bold tracking-wide shadow-[0_6px_16px_rgba(220,38,38,0.34)]">
+                  <Gift className="w-3.5 h-3.5 text-white shrink-0" />
+                  <span>Special Christmas Update</span>
+                </div>
+                <ChristmasGoldenSparkle size={22} className="xmas-bulb-b shrink-0" />
+              </div>
+
+              <h1
+                className="font-display font-extrabold tracking-tight leading-[1.05]"
+                style={{ fontSize: 'clamp(2.25rem, 5.4vw, 3.85rem)', textWrap: 'balance' }}
+              >
+                <span className="text-[#071B49]">Merry </span>
+                <span className="bg-gradient-to-b from-[#FF8C1A] to-[#F26419] bg-clip-text text-transparent">
+                  Christmas!
+                </span>
+              </h1>
+              <p className="mt-1.5 inline-flex flex-wrap items-center justify-center gap-1 text-[13px] sm:text-[15px] font-bold italic text-[#0B2152] max-w-lg mx-auto leading-relaxed">
+                <span>Build. Create. Innovate this Christmas Season.</span>
+                <Heart
+                  className="w-3.5 h-3.5 text-[#1455D9] fill-[#258BFF] shrink-0"
+                  aria-hidden="true"
+                />
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <h1
+                className="font-display font-bold tracking-tight text-slate-950 dark:text-white leading-[1.08]"
+                style={{ fontSize: 'clamp(2.25rem, 4.8vw, 3.75rem)', textWrap: 'balance' }}
+              >
+                Build something remarkable
+              </h1>
+              <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
+                Bring a new product, online store, internal tool, or entire business portal to life with Selvix AI Builder.
+              </p>
+            </div>
+          )}
 
           {/* Floating Hero Prompt Box */}
-          <form
-            onSubmit={handleHeroSubmit}
-            className="relative rounded-3xl border border-white/80 dark:border-white/15 bg-white/95 dark:bg-[#0B1222]/95 backdrop-blur-xl shadow-[0_24px_64px_-18px_rgba(11,31,74,0.22)] p-4 sm:p-5 text-left space-y-3"
-          >
+          <div className="relative pt-1 pb-2">
+            {isChristmas && (
+              <>
+                <ChristmasCornerRibbon className="absolute -top-4 -right-2 sm:-top-5 sm:-right-4 w-13 sm:w-16 z-20 drop-shadow-[0_4px_10px_rgba(153,27,27,0.3)]" />
+                <ChristmasGiftCluster className="absolute -bottom-1.5 -left-1.5 sm:-bottom-3 sm:-left-4 w-[66px] sm:w-[88px] z-20 drop-shadow-[0_5px_12px_rgba(7,27,73,0.22)]" />
+              </>
+            )}
+            <div
+              className={
+                isChristmas
+                  ? 'xmas-gradient-border rounded-[24px] p-[2px] bg-gradient-to-r from-[#258BFF] via-[#60A5FA]/80 to-[#F28C28] shadow-[0_18px_46px_-14px_rgba(20,85,217,0.22)]'
+                  : ''
+              }
+            >
+              <form
+                onSubmit={handleHeroSubmit}
+                className={`relative text-left space-y-3 backdrop-blur-xl ${
+                  isChristmas
+                    ? 'rounded-[22px] bg-white p-4 sm:p-5'
+                    : 'rounded-3xl border border-white/80 dark:border-white/15 bg-white/95 dark:bg-[#0B1222]/95 shadow-[0_24px_64px_-18px_rgba(11,31,74,0.22)] p-4 sm:p-5'
+                }`}
+              >
             <textarea
               rows={3}
               value={heroPrompt}
@@ -1023,10 +1166,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   ? t('Describe the website or app you want to build...')
                   : typedPlaceholder || t(HERO_TYPING_PROMPTS[0])
               }
-              className="w-full resize-none bg-transparent text-sm sm:text-base text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none leading-relaxed"
+              className={`w-full resize-none bg-transparent text-sm sm:text-base placeholder:text-slate-400 focus:outline-none leading-relaxed ${
+                isChristmas ? 'text-[#071B49]' : 'text-slate-900 dark:text-white'
+              }`}
             />
 
-            <div className="flex items-center justify-between gap-2 pt-1">
+            <div
+              className={`flex items-center justify-between gap-2 pt-1 ${
+                isChristmas ? 'pl-[54px] sm:pl-[70px]' : ''
+              }`}
+            >
               <div className="relative flex items-center gap-2">
                 <button
                   type="button"
@@ -1034,7 +1183,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     setStarterMenuOpen((v) => !v);
                     setModeMenuOpen(false);
                   }}
-                  className="w-9 h-9 rounded-full border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.12] flex items-center justify-center transition-colors cursor-pointer"
+                  className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
+                    isChristmas
+                      ? 'border-slate-200 bg-slate-50 text-[#071B49] hover:bg-slate-100'
+                      : 'border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.12]'
+                  }`}
                   title="Pick a starter prompt"
                   aria-label="Pick a starter prompt"
                 >
@@ -1075,7 +1228,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       setModeMenuOpen((v) => !v);
                       setStarterMenuOpen(false);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                      isChristmas
+                        ? 'bg-[#EFF6FF] border border-[#BFDBFE] text-[#071B49] hover:border-[#258BFF]'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08]'
+                    }`}
                   >
                     <span>{heroMode === 'build' ? 'Build' : 'Plan'}</span>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
@@ -1111,19 +1268,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 <button
                   type="submit"
-                  className="w-9 h-9 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                  className={`w-9 h-9 rounded-full text-white flex items-center justify-center transition-colors cursor-pointer ${
+                    isChristmas
+                      ? 'bg-[#64748B] hover:bg-[#1455D9]'
+                      : 'bg-[#0B1F4A] dark:bg-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200'
+                  }`}
                   aria-label="Start building with prompt"
                 >
                   <ArrowUp className="w-4 h-4" />
                 </button>
               </div>
             </div>
-          </form>
+              </form>
+            </div>
+          </div>
 
           <button
             type="button"
             onClick={() => scrollToSection(solutionsRef)}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800/80 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white transition-colors pt-2 cursor-pointer"
+            className={`inline-flex items-center gap-1.5 text-xs font-semibold transition-colors pt-1 cursor-pointer ${
+              isChristmas
+                ? 'text-[#071B49] hover:text-[#1455D9]'
+                : 'text-slate-800/80 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white'
+            }`}
           >
             <span>Explore what Selvix can build</span>
             <ChevronDown className="w-3.5 h-3.5" />
@@ -2379,14 +2546,44 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
 
       {/* 9. DARK FOOTER (Reference Images 10 & 11) */}
-      <footer className="bg-[#05070D] text-slate-300 border-t border-white/10 pt-14 pb-12 px-4 sm:px-8">
-        <div className="max-w-6xl mx-auto space-y-12">
+      <footer
+        className={`relative overflow-hidden text-slate-300 border-t px-4 sm:px-8 ${
+          isChristmas
+            ? 'bg-gradient-to-b from-[#071B49] via-[#061334] to-[#05070D] border-[#258BFF]/30 pt-3 pb-12'
+            : 'bg-[#05070D] border-white/10 pt-14 pb-12'
+        }`}
+      >
+        {isChristmas && (
+          <>
+            <ChristmasSnowCanvas
+              intensity="subtle"
+              className="pointer-events-none absolute inset-0 w-full h-full opacity-60 z-0"
+            />
+            <ChristmasFairyLightsBar className="relative z-10 max-w-6xl mx-auto mb-9 opacity-90" />
+          </>
+        )}
+        <div className="relative z-10 max-w-6xl mx-auto space-y-12">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-2.5">
-              <BrandLogo size={32} />
-              <span className="font-display font-bold text-base text-white">
-                Selvix AI Builder
-              </span>
+              <div className="relative inline-flex shrink-0">
+                <BrandLogo size={32} />
+                {isChristmas && (
+                  <ChristmasBrandHat
+                    size={22}
+                    className="absolute -top-2.5 -right-2.5 rotate-[14deg] drop-shadow-xs"
+                  />
+                )}
+              </div>
+              <div className="flex flex-col">
+                <span className="font-display font-bold text-base text-white leading-tight">
+                  {isChristmas ? 'SELVIX AI BUILDER' : 'Selvix AI Builder'}
+                </span>
+                {isChristmas && (
+                  <span className="text-[11px] text-blue-200/80">
+                    Innovating Today, Building Tomorrow.
+                  </span>
+                )}
+              </div>
             </div>
             <div data-no-translate="true" className="text-xs text-slate-400 font-mono">
               {domainConfig.studioDomain} · {domainConfig.supportEmail}

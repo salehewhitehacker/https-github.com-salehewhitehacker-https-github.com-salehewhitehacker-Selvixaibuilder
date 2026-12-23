@@ -458,12 +458,17 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
                 (table_name = 'in_app_notifications' AND column_name = 'id') OR
                 (table_name = 'user_notification_states' AND column_name = 'id') OR
                 (table_name = 'notification_settings' AND column_name = 'sound_enabled') OR
-                (table_name = 'notification_media_assets' AND column_name = 'base64_data')
+                (table_name = 'notification_media_assets' AND column_name = 'base64_data') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'docs_url') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'terms_url') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'pricing_url') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'provider_rules_url') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'credentials_url')
               )) AS col_cnt`
       );
       const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
       const colCount = checkRes.rows[0]?.col_cnt ?? 0;
-      if (tblCount >= 20 && colCount >= 14) {
+      if (tblCount >= 20 && colCount >= 19) {
         global._dbSchemaVerified = true;
         return;
       }
@@ -481,6 +486,17 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS preview_image TEXT;
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT false;
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
+
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS docs_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS terms_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS pricing_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS provider_rules_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS credentials_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS created_by_label TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS created_by_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS limitations_text TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS uses_credits BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS supports_environment BOOLEAN NOT NULL DEFAULT false;
 
         ALTER TABLE IF EXISTS ai_system_settings ADD COLUMN IF NOT EXISTS watermark_target_url TEXT;
 

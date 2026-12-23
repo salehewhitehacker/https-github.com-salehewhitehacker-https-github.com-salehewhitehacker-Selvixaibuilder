@@ -12,7 +12,9 @@
     "start": "node server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.cjs",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "db:migrate": "tsx scripts/db-migrate.ts",
+    "db:migrate:status": "tsx scripts/db-migrate.ts --status --verify-catalog"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
