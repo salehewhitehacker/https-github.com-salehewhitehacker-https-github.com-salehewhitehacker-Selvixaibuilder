@@ -284,6 +284,14 @@ command -v curl >/dev/null 2>&1 || fail "curl is not installed on this VPS."
 detect_process_manager
 log "Detected process manager: $DETECTED_PM"
 
+# Ensure non-interactive SSH shells can locate Bun, Node.js (nvm), and global binaries
+[[ -d "$HOME/.bun/bin" ]] && export PATH="$HOME/.bun/bin:$PATH"
+[[ -d "/usr/local/bin" ]] && export PATH="/usr/local/bin:$PATH"
+if [[ -d "$HOME/.nvm/versions/node" ]]; then
+  LATEST_NVM_BIN="$(find "$HOME/.nvm/versions/node" -maxdepth 2 -type d -name bin 2>/dev/null | sort -V | tail -n 1 || true)"
+  [[ -n "$LATEST_NVM_BIN" ]] && export PATH="$LATEST_NVM_BIN:$PATH"
+fi
+
 RUNTIME_BIN=""
 RUNTIME_KIND=""
 if command -v bun >/dev/null 2>&1; then
@@ -309,13 +317,13 @@ BRANCH="${DEPLOY_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}"
 [[ -n "$BRANCH" && "$BRANCH" != "HEAD" ]] || fail "Git is in detached HEAD state. Set DEPLOY_BRANCH=main."
 log "Branch: $BRANCH"
 
-if ! git diff --quiet || ! git diff --cached --quiet; then
+if ! git diff --quiet -- . ':!.env' || ! git diff --cached --quiet -- . ':!.env'; then
   git status --short >&2
   fail "Uncommitted changes detected in tracked files. Commit or stash before deploying."
 fi
 
 if [[ -f ".env" ]] && git ls-files --error-unmatch ".env" >/dev/null 2>&1; then
-  warn ".env is tracked in Git! Untrack it separately with 'git rm --cached .env'."
+  warn ".env is tracked in Git! Untrack it separately with 'git rm --cached .env'. Existing VPS .env is backed up and SHA-256 verified before/after pull."
 fi
 
 # ------------------------------------------------------------------------------
