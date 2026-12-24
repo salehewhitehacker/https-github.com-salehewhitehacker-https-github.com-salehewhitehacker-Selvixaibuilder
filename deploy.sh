@@ -147,16 +147,25 @@ read_env_port() {
 detect_process_manager() {
   if [[ "$PROCESS_MANAGER" != "auto" ]]; then
     DETECTED_PM="$PROCESS_MANAGER"
+    if [[ "$DETECTED_PM" == "systemd" && "$SERVICE_NAME" != *.service ]]; then
+      SERVICE_NAME="${SERVICE_NAME}.service"
+    fi
     return 0
   fi
   if command -v pm2 >/dev/null 2>&1 && pm2 describe "$PM2_APP_NAME" >/dev/null 2>&1; then
     DETECTED_PM="pm2"
-  elif command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files "$SERVICE_NAME" >/dev/null 2>&1; then
+  elif command -v systemctl >/dev/null 2>&1 && { systemctl list-unit-files "$SERVICE_NAME" >/dev/null 2>&1 || systemctl list-unit-files "${SERVICE_NAME}.service" >/dev/null 2>&1; }; then
     DETECTED_PM="systemd"
+    if [[ "$SERVICE_NAME" != *.service ]]; then
+      SERVICE_NAME="${SERVICE_NAME}.service"
+    fi
   elif command -v docker >/dev/null 2>&1 && [[ -f "$APP_DIR/docker-compose.yml" || -f "$APP_DIR/compose.yml" ]]; then
     DETECTED_PM="docker"
   else
     DETECTED_PM="systemd"
+    if [[ "$SERVICE_NAME" != *.service ]]; then
+      SERVICE_NAME="${SERVICE_NAME}.service"
+    fi
   fi
 }
 

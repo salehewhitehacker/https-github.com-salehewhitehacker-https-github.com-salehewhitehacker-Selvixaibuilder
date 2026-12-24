@@ -186,7 +186,11 @@ jobs:
           fi
 
           if [ -n "$VPS_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$VPS_KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+            if [ "$VPS_PORT" = "22" ]; then
+              printf '%s\n' "$VPS_KNOWN_HOSTS" | tr -d '\r' | sed -E 's/^\[([^]]+)\]:22([[:space:]])/\1\2/' > ~/.ssh/known_hosts
+            else
+              printf '%s\n' "$VPS_KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+            fi
           else
             echo "::warning::VPS_KNOWN_HOSTS secret is not set; fetching host key dynamically via ssh-keyscan. Pin VPS_KNOWN_HOSTS in GitHub Secrets for strict MITM protection."
             ssh-keyscan -T 15 -p "$VPS_PORT" -H "$VPS_HOST" > ~/.ssh/known_hosts 2>/dev/null || true

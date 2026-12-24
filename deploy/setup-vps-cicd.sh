@@ -20,6 +20,9 @@ DOMAIN="${DOMAIN:-builder.selvixtech.online}"
 SSH_PORT="${SSH_PORT:-22}"
 KEY_PATH="${KEY_PATH:-$HOME/.ssh/github_actions_selvix}"
 DEPLOY_USER="$(whoami)"
+if [[ "$SERVICE_NAME" != *.service ]]; then
+  SERVICE_NAME="${SERVICE_NAME}.service"
+fi
 
 echo "================================================================"
 echo " SELVIX AI BUILDER — One-Time CI/CD Setup (Safe / Non-Destructive)"

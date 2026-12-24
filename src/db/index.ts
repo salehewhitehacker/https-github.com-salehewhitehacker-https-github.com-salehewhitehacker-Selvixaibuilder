@@ -334,8 +334,11 @@ function tryFallbackToBuiltInCloudSql(err: unknown): boolean {
   global._dbSchemaRetryAfter = undefined;
   global._dbSchemaPromise = undefined;
 
+  const fallbackReason = isAuthFailedError(err)
+    ? 'configured DATABASE_URL authentication failed'
+    : 'configured DATABASE_URL host was unreachable from this network';
   console.info(
-    '[PostgreSQL] Connected via built-in Cloud SQL for this AI Studio preview (configured DATABASE_URL host was unreachable from this network; production deployments still use DATABASE_URL).'
+    `[PostgreSQL] Connected via built-in Cloud SQL for this AI Studio preview (${fallbackReason}; production deployments still use DATABASE_URL).`
   );
   oldPool.end().catch(() => {});
   return true;
@@ -414,9 +417,11 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
     return global._dbSchemaPromise;
   }
 
-  global._dbSchemaPromise = (async () => {
+  const poolAtStart = activePool;
+  let schemaPromise: Promise<void> | undefined;
+  schemaPromise = (async () => {
     try {
-      const checkRes = await activePool.query<{ tbl_cnt: number; col_cnt: number }>(
+      const checkRes = await poolAtStart.query<{ tbl_cnt: number; col_cnt: number }>(
         `SELECT
            (SELECT count(*)::int FROM information_schema.tables
             WHERE table_schema = 'public'
@@ -474,7 +479,7 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
       }
 
       // Ensure chat/history & additive PalmPesa payment columns exist even on incremental updates
-      await activePool.query(`
+      await poolAtStart.query(`
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS link_access TEXT NOT NULL DEFAULT 'view';
@@ -853,11 +858,18 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
       }
       const schemaSql = fs.readFileSync(schemaPath, 'utf8');
       if (schemaSql.trim()) {
-        await activePool.query(schemaSql);
-        global._dbSchemaVerified = true;
-        console.log('[PostgreSQL] Applied supabase/schema.sql to database.');
+        await poolAtStart.query(schemaSql);
+        if (poolAtStart === activePool) {
+          global._dbSchemaVerified = true;
+          console.log('[PostgreSQL] Applied supabase/schema.sql to database.');
+        }
       }
     } catch (err) {
+      // Another request already swapped activePool to the built-in Cloud SQL fallback
+      // while this query was in flight on the previous pool; ignore the stale error.
+      if (poolAtStart !== activePool) {
+        return;
+      }
       if (tryFallbackToBuiltInCloudSql(err)) {
         return;
       }
@@ -877,11 +889,14 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
       }
       console.warn('[PostgreSQL Schema Check]', formatPostgresConnectionError(err));
     } finally {
-      global._dbSchemaPromise = undefined;
+      if (global._dbSchemaPromise === schemaPromise) {
+        global._dbSchemaPromise = undefined;
+      }
     }
   })();
 
-  return global._dbSchemaPromise;
+  global._dbSchemaPromise = schemaPromise;
+  return schemaPromise;
 }
 
 /**
