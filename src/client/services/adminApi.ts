@@ -101,11 +101,83 @@ export async function syncWorkspaceUser(params: {
   return data;
 }
 
+export interface AdminMfaChallengeResponse {
+  token?: string;
+  user?: AdminSessionInfo;
+  requiresTwoFactor?: boolean;
+  requiresMfa?: boolean;
+  challengeId?: string;
+  requireBoth?: boolean;
+  expiresInSeconds?: number;
+  resendCooldownSeconds?: number;
+  channels?: {
+    whatsapp: {
+      required: boolean;
+      maskedDestination: string | null;
+      sent: boolean;
+      hasBackup: boolean;
+    };
+    email: {
+      required: boolean;
+      maskedDestination: string | null;
+      sent: boolean;
+      hasBackup: boolean;
+    };
+  };
+  message?: string;
+}
+
+export interface AdminMfaSettingsDTO {
+  whatsappOtpEnabled: boolean;
+  emailOtpEnabled: boolean;
+  requireBothChannels: boolean;
+  otpExpiryMinutes: number;
+  resendCooldownSec: number;
+  primaryWhatsappConfigured: boolean;
+  primaryWhatsappMasked: string | null;
+  backupWhatsappConfigured: boolean;
+  backupWhatsappMasked: string | null;
+  backupEmailConfigured: boolean;
+  backupEmailMasked: string | null;
+  loginAlertWhatsappEnabled: boolean;
+  loginAlertEmailEnabled: boolean;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface NextSmsConfigStatusDTO {
+  configured: boolean;
+  baseUrlValid: boolean;
+  hasAuthCredentials: boolean;
+  authMode: 'bearer' | 'basic' | 'none';
+  hasSender: boolean;
+  hasAuthTemplate: boolean;
+  templateLanguage: string;
+  includeButtonParam: boolean;
+  callbackTokenConfigured: boolean;
+  testMode: boolean;
+  hasTestPath: boolean;
+}
+
+export interface OtpDeliveryLogDTO {
+  id: number;
+  challengeId: string | null;
+  provider: string;
+  providerMessageId: string | null;
+  destinationMasked: string;
+  purpose: string;
+  status: string;
+  isTest: boolean;
+  errorCode: string | null;
+  errorSummary: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export async function getAdminAuthStatus(): Promise<{
   needsBootstrap: boolean;
   twoFactorEnabled: boolean;
-  configuredUsername: string;
-  ownerEmailHint: string;
+  mfaConfigured?: boolean;
 }> {
   const res = await fetch('/api/admin/auth/status');
   const data = await res.json().catch(() => ({}));
@@ -132,12 +204,7 @@ export async function loginAdminWithPassword(params: {
   username: string;
   password: string;
   totpCode?: string;
-}): Promise<{
-  token?: string;
-  user?: AdminSessionInfo;
-  requiresTwoFactor?: boolean;
-  message?: string;
-}> {
+}): Promise<AdminMfaChallengeResponse> {
   const res = await fetch('/api/admin/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -145,6 +212,113 @@ export async function loginAdminWithPassword(params: {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Admin login failed.');
+  return data;
+}
+
+export async function verifyAdminMfa(params: {
+  challengeId: string;
+  whatsappCode?: string;
+  emailCode?: string;
+}): Promise<{ token: string; user: AdminSessionInfo }> {
+  const res = await fetch('/api/admin/auth/mfa/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'MFA verification failed.');
+  return data;
+}
+
+export async function resendAdminMfa(
+  challengeId: string
+): Promise<AdminMfaChallengeResponse> {
+  const res = await fetch('/api/admin/auth/mfa/resend', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ challengeId }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to resend verification codes.');
+  return data;
+}
+
+export async function fetchAdminMfaSettings(token: string): Promise<{
+  settings: AdminMfaSettingsDTO;
+  nextsms: NextSmsConfigStatusDTO;
+}> {
+  const res = await fetch('/api/admin/auth/mfa/settings', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load MFA settings.');
+  return data;
+}
+
+export async function updateAdminMfaSettings(
+  token: string,
+  payload: {
+    whatsappOtpEnabled?: boolean;
+    emailOtpEnabled?: boolean;
+    requireBothChannels?: boolean;
+    otpExpiryMinutes?: number;
+    resendCooldownSec?: number;
+    primaryWhatsapp?: string | null;
+    backupWhatsapp?: string | null;
+    backupEmail?: string | null;
+    loginAlertWhatsappEnabled?: boolean;
+    loginAlertEmailEnabled?: boolean;
+  }
+): Promise<{ settings: AdminMfaSettingsDTO; nextsms: NextSmsConfigStatusDTO }> {
+  const res = await fetch('/api/admin/auth/mfa/settings', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save MFA settings.');
+  return data;
+}
+
+export async function testNextSmsDispatch(
+  token: string,
+  phone?: string
+): Promise<{
+  ok: boolean;
+  status: string;
+  maskedPhone: string;
+  providerMessageId: string | null;
+  errorCode: string | null;
+  errorSummary: string | null;
+  isTest: boolean;
+}> {
+  const res = await fetch('/api/admin/auth/mfa/test-nextsms', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ phone: phone || undefined }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && data.ok === undefined) {
+    throw new Error(data.error || 'NextSMS test request failed.');
+  }
+  return data;
+}
+
+export async function fetchOtpDeliveryLogs(
+  token: string,
+  limit = 30
+): Promise<{ logs: OtpDeliveryLogDTO[] }> {
+  const res = await fetch(`/api/admin/auth/mfa/delivery-logs?limit=${limit}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load OTP delivery logs.');
   return data;
 }
 

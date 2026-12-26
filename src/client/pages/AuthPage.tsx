@@ -15,6 +15,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  MessageSquare,
 } from 'lucide-react';
 import { auth, formatFirebaseAuthError, googleAuthProvider } from '../../lib/firebase.ts';
 import {
@@ -31,9 +32,13 @@ import {
   loginWithEmailPassword,
   registerWithEmailPassword,
   requestPasswordResetOtp,
+  requestWhatsAppLoginOtp,
+  requestWhatsAppRegisterOtp,
   verifyFirebaseUserSession,
   verifyGoogleOAuthUserSession,
   verifyPasswordResetOtp,
+  verifyWhatsAppLoginOtp,
+  verifyWhatsAppRegisterOtp,
   type GoogleOAuthConfigResponse,
   type VerifiedPublicUserDTO,
 } from '../services/platformApi.ts';
@@ -111,7 +116,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 }) => {
   const { t } = useLanguage();
   const [mode, setMode] = useState<'signup' | 'login'>(initialMode);
-  const [step, setStep] = useState<'email' | 'password' | 'otp-reset'>('email');
+  const [step, setStep] = useState<'email' | 'password' | 'otp-reset' | 'whatsapp-phone' | 'whatsapp-otp'>('email');
 
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
@@ -122,6 +127,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [otpCooldown, setOtpCooldown] = useState(0);
+
+  // Optional WhatsApp OTP state (via NextSMS API v2)
+  const [waPhone, setWaPhone] = useState('');
+  const [waMaskedPhone, setWaMaskedPhone] = useState('');
+  const [waOtpCode, setWaOtpCode] = useState('');
+  const [waExpiresSec, setWaExpiresSec] = useState(0);
+  const [waBusy, setWaBusy] = useState(false);
 
   const [busyProvider, setBusyProvider] = useState<AuthProviderId | null>(null);
   const [resetSent, setResetSent] = useState<string | null>(null);
@@ -854,30 +866,248 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </>
           )}
 
-          {/* Progressive Email / Password / 6-Digit OTP Form */}
+          {/* Progressive Email / Password / 6-Digit OTP / WhatsApp OTP Form */}
           {step === 'email' ? (
-            <form onSubmit={handleEmailStepContinue} className="space-y-3">
+            <div className="space-y-3">
+              <form onSubmit={handleEmailStepContinue} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="Email"
+                    autoComplete="email"
+                    className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0B57D0]"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={busyProvider !== null}
+                  className="w-full h-11 rounded-xl bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  Continue
+                </button>
+              </form>
+
+              <button
+                type="button"
+                disabled={busyProvider !== null}
+                onClick={() => {
+                  setError(null);
+                  setResetSent(null);
+                  setStep('whatsapp-phone');
+                }}
+                className="w-full h-11 px-4 rounded-xl border border-emerald-300/80 dark:border-emerald-700/50 bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <MessageSquare className="w-4 h-4 shrink-0" />
+                <span>Continue with WhatsApp OTP</span>
+              </button>
+            </div>
+          ) : step === 'whatsapp-phone' ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (waBusy) return;
+                setError(null);
+                setResetSent(null);
+                setWaBusy(true);
+                try {
+                  const res =
+                    mode === 'signup'
+                      ? await requestWhatsAppRegisterOtp({
+                          phone: waPhone.trim(),
+                          fullName: fullName.trim() || undefined,
+                          email: email.trim() || undefined,
+                        })
+                      : await requestWhatsAppLoginOtp(waPhone.trim());
+                  setWaMaskedPhone(res.maskedPhone);
+                  setWaExpiresSec(res.expiresInSeconds || 300);
+                  setOtpCooldown(res.resendCooldownSeconds || 60);
+                  setWaOtpCode('');
+                  setResetSent(res.message);
+                  setStep('whatsapp-otp');
+                } catch (err) {
+                  setError(
+                    err instanceof Error ? err.message : 'Imeshindikana kutuma WhatsApp OTP.'
+                  );
+                } finally {
+                  setWaBusy(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  {mode === 'signup' ? 'Jisajili kwa WhatsApp OTP' : 'Ingia kwa WhatsApp OTP'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('email');
+                    setError(null);
+                    setResetSent(null);
+                  }}
+                  className="text-[#0B57D0] dark:text-[#60A5FA] font-semibold hover:underline cursor-pointer"
+                >
+                  Tumia Email
+                </button>
+              </div>
+
+              {mode === 'signup' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. Asha Mwangi"
+                    className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              )}
+
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                  Email
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                  Namba ya WhatsApp
                 </label>
                 <input
-                  type="email"
+                  type="tel"
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email"
-                  autoComplete="email"
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0B57D0]"
+                  value={waPhone}
+                  onChange={(e) => setWaPhone(e.target.value)}
+                  placeholder="0750012345"
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
 
               <button
                 type="submit"
-                disabled={busyProvider !== null}
-                className="w-full h-11 rounded-xl bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-[#0B57D0] dark:hover:bg-slate-200 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                disabled={waBusy}
+                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
               >
-                Continue
+                {waBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Tuma Code ya WhatsApp</span>
+              </button>
+            </form>
+          ) : step === 'whatsapp-otp' ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (waBusy) return;
+                setError(null);
+                setWaBusy(true);
+                try {
+                  const res =
+                    mode === 'signup'
+                      ? await verifyWhatsAppRegisterOtp({
+                          phone: waPhone.trim(),
+                          otp: waOtpCode.trim(),
+                        })
+                      : await verifyWhatsAppLoginOtp({
+                          phone: waPhone.trim(),
+                          otp: waOtpCode.trim(),
+                        });
+                  onAuthenticated(res.user, 'email');
+                } catch (err) {
+                  setError(
+                    err instanceof Error ? err.message : 'Code ya OTP si sahihi au imeisha.'
+                  );
+                } finally {
+                  setWaBusy(false);
+                }
+              }}
+              className="space-y-3.5"
+            >
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800/40 bg-emerald-50/60 dark:bg-emerald-950/20 text-xs">
+                <span className="font-mono font-semibold text-emerald-800 dark:text-emerald-300">
+                  {waMaskedPhone || '***'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('whatsapp-phone');
+                    setError(null);
+                    setResetSent(null);
+                  }}
+                  className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline cursor-pointer"
+                >
+                  Badilisha
+                </button>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>6-Digit WhatsApp OTP</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={otpCooldown > 0 || waBusy}
+                    onClick={async () => {
+                      if (otpCooldown > 0 || waBusy) return;
+                      setError(null);
+                      setWaBusy(true);
+                      try {
+                        const res =
+                          mode === 'signup'
+                            ? await requestWhatsAppRegisterOtp({
+                                phone: waPhone.trim(),
+                                fullName: fullName.trim() || undefined,
+                                email: email.trim() || undefined,
+                              })
+                            : await requestWhatsAppLoginOtp(waPhone.trim());
+                        setWaMaskedPhone(res.maskedPhone);
+                        setWaExpiresSec(res.expiresInSeconds || 300);
+                        setOtpCooldown(res.resendCooldownSeconds || 60);
+                        setResetSent(res.message);
+                      } catch (err) {
+                        setError(
+                          err instanceof Error ? err.message : 'Imeshindikana kutuma tena OTP.'
+                        );
+                      } finally {
+                        setWaBusy(false);
+                      }
+                    }}
+                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50 cursor-pointer"
+                  >
+                    {otpCooldown > 0 ? `Tuma tena (${otpCooldown}s)` : 'Tuma tena OTP'}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="\d{6}"
+                  maxLength={6}
+                  required
+                  value={waOtpCode}
+                  onChange={(e) => setWaOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="••••••"
+                  className="w-full h-12 px-3.5 rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-slate-50/70 dark:bg-[#060B16] text-center font-mono text-xl font-bold tracking-[0.45em] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                {waExpiresSec > 0 && (
+                  <p className="text-[11px] text-slate-500 mt-1 text-center">
+                    Code inaisha muda wake ndani ya dakika {Math.ceil(waExpiresSec / 60)}.
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={waBusy}
+                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {waBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Thibitisha &amp; {mode === 'signup' ? 'Unda Akaunti' : 'Ingia'}</span>
               </button>
             </form>
           ) : step === 'password' ? (

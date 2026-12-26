@@ -27,6 +27,8 @@ import { publicCatalogRouter } from './src/server/routes/publicCatalogRoutes.ts'
 import { referralRouter } from './src/server/routes/referralRoutes.ts';
 import { runtimeRouter } from './src/server/routes/runtimeRoutes.ts';
 import { uploadRouter } from './src/server/routes/uploadRoutes.ts';
+import { whatsappAuthRouter } from './src/server/routes/whatsappAuthRoutes.ts';
+import { nextsmsRouter } from './src/server/routes/nextsmsRoutes.ts';
 import { getEffectiveGeminiRuntimeConfig } from './src/server/services/admin/platformCatalogService.ts';
 
 const isRunningCjsBundle =
@@ -129,6 +131,8 @@ async function startServer() {
     });
   });
 
+  app.use('/api/auth/whatsapp', express.json({ limit: '1mb' }), whatsappAuthRouter);
+  app.use('/api/webhooks/nextsms', express.json({ limit: '1mb' }), nextsmsRouter);
   app.use('/api/auth', express.json({ limit: '16mb' }), publicAuthRouter);
   app.use('/api/public', publicCatalogRouter);
   app.use('/api/preview', previewRouter);

@@ -640,6 +640,133 @@ export async function sendPasswordChangedEmail(params: {
   });
 }
 
+export async function sendAdminMfaOtpEmail(params: {
+  toEmail: string;
+  otpCode: string;
+  expiresMinutes: number;
+  ipAddress?: string | null;
+  dualChannel?: boolean;
+}): Promise<EmailSendResult> {
+  const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(params.toEmail);
+  const ttl = Math.max(1, Math.min(30, params.expiresMinutes || 5));
+  const digits = params.otpCode.replace(/\D/g, '').slice(0, 6).split('');
+  const safeIp = escapeHtml(params.ipAddress || 'unknown');
+
+  const digitBoxesHtml = digits
+    .map(
+      (d) =>
+        `<td style="padding:0 4px;">
+          <div style="width:40px;height:48px;line-height:48px;text-align:center;border-radius:10px;background:#22211E;border:1px solid #3F3E39;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;font-weight:700;color:#FFFFFF;">${escapeHtml(d)}</div>
+        </td>`
+    )
+    .join('');
+
+  const heading = 'Admin Security Verification Code';
+  const noteText = params.dualChannel
+    ? 'Code hii ni ya EMAIL pekee. Utaitumia pamoja na code tofauti iliyotumwa WhatsApp.'
+    : 'Tumia code hii kukamilisha kuingia kwenye Admin Console.';
+
+  const html = renderSelvixBrandedEmailHtml({
+    preheader: `Admin verification code (expires in ${ttl} min)`,
+    heading,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+    bodyHtml: `
+      <p style="margin:0 0 12px;">Jaribio la kuingia kwenye <strong>Selvix Admin Console</strong> limeanza.</p>
+      <p style="margin:0 0 16px;font-size:13px;color:#D6D3D1;">${escapeHtml(noteText)}</p>
+      <div style="margin:18px 0;padding:18px 16px;border-radius:14px;background:#1F1E1B;border:1px solid #33312D;text-align:center;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#93C5FD;margin-bottom:12px;">Admin Email OTP</div>
+        <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto 12px;">
+          <tr>${digitBoxesHtml}</tr>
+        </table>
+        <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:22px;font-weight:700;letter-spacing:4px;color:#FFFFFF;">${escapeHtml(params.otpCode)}</div>
+      </div>
+      <p style="margin:0 0 8px;font-size:12px;color:#A8A29E;">IP ya ombi: <strong>${safeIp}</strong> · Muda wa mwisho: <strong>dakika ${ttl}</strong>.</p>
+      <p style="margin:0;font-size:12px;color:#F87171;">Usimpe mtu yeyote code hii. Kama si wewe uliyejaribu kuingia, badilisha nenosiri lako mara moja.</p>
+    `,
+  });
+
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Admin verification code: ${params.otpCode}\n\n${noteText}\n\nIP: ${params.ipAddress || 'unknown'}\nExpires in ${ttl} minutes.\nNever share this code with anyone.`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
+
+  return deliverEmail({
+    toEmail: params.toEmail,
+    subject: 'Selvix Admin Security Code',
+    text,
+    html,
+    unsubscribeUrl,
+    isTransactional: true,
+  });
+}
+
+export async function sendSecurityLoginAlertEmail(params: {
+  toEmail: string;
+  label: string;
+  authMethod: string;
+  ipAddress?: string | null;
+  deviceSummary?: string | null;
+  suspicious?: boolean;
+}): Promise<EmailSendResult> {
+  const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(params.toEmail);
+  const heading = params.suspicious
+    ? 'Tahadhari ya Usalama: Jaribio la Kuingia'
+    : 'Taarifa ya Kuingia Kwenye Akaunti';
+  const safeIp = escapeHtml(params.ipAddress || 'unknown');
+  const safeDevice = escapeHtml(params.deviceSummary || 'Unknown device');
+  const safeMethod = escapeHtml(params.authMethod);
+  const safeLabel = escapeHtml(params.label);
+  const timeIso = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+
+  const html = renderSelvixBrandedEmailHtml({
+    preheader: heading,
+    heading,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+    bodyHtml: `
+      <p style="margin:0 0 12px;">Kumefanyika tukio la kuingia kwenye <strong>${safeLabel}</strong>:</p>
+      <div style="margin:14px 0;padding:14px 16px;border-radius:12px;background:#1F1E1B;border:1px solid ${params.suspicious ? '#7F1D1D' : '#33312D'};font-size:13px;color:#E7E5E4;">
+        <div><strong>Njia:</strong> ${safeMethod}</div>
+        <div><strong>IP Address:</strong> ${safeIp}</div>
+        <div><strong>Kifaa:</strong> ${safeDevice}</div>
+        <div><strong>Muda:</strong> ${escapeHtml(timeIso)}</div>
+      </div>
+      <p style="margin:0;font-size:12px;color:#A8A29E;">Kama hukuwa wewe, tafadhali badilisha nenosiri lako na uwasiliane na timu ya usalama mara moja.</p>
+    `,
+  });
+
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Tukio la kuingia kwenye ${params.label}\nNjia: ${params.authMethod}\nIP: ${params.ipAddress || 'unknown'}\nKifaa: ${params.deviceSummary || 'Unknown device'}\nMuda: ${timeIso}`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
+
+  return deliverEmail({
+    toEmail: params.toEmail,
+    subject: heading,
+    text,
+    html,
+    unsubscribeUrl,
+    isTransactional: true,
+  });
+}
+
 export async function sendProjectInviteVerificationEmail(params: {
   toEmail: string;
   inviteeName: string;

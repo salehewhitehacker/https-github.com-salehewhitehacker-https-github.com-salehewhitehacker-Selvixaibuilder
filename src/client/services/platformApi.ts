@@ -855,6 +855,86 @@ export async function verifyPasswordResetOtp(payload: {
   };
 }
 
+export interface WhatsAppOtpRequestResult {
+  ok: boolean;
+  maskedPhone: string;
+  expiresInSeconds: number;
+  resendCooldownSeconds: number;
+  message: string;
+}
+
+export async function requestWhatsAppRegisterOtp(payload: {
+  phone: string;
+  fullName?: string;
+  email?: string;
+}): Promise<WhatsAppOtpRequestResult> {
+  const res = await fetch('/api/auth/whatsapp/register/request-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Imeshindikana kutuma OTP ya WhatsApp.');
+  }
+  return data;
+}
+
+export async function verifyWhatsAppRegisterOtp(payload: {
+  phone: string;
+  otp: string;
+}): Promise<{ user: VerifiedPublicUserDTO; token: string }> {
+  const res = await fetch('/api/auth/whatsapp/register/verify-otp', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user || !data.token) {
+    throw new Error(data.error || 'Code ya OTP si sahihi au imeisha muda wake.');
+  }
+  setPublicSessionToken(data.token);
+  return {
+    user: data.user as VerifiedPublicUserDTO,
+    token: data.token as string,
+  };
+}
+
+export async function requestWhatsAppLoginOtp(phone: string): Promise<WhatsAppOtpRequestResult> {
+  const res = await fetch('/api/auth/whatsapp/login/request-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Imeshindikana kutuma OTP ya WhatsApp.');
+  }
+  return data;
+}
+
+export async function verifyWhatsAppLoginOtp(payload: {
+  phone: string;
+  otp: string;
+}): Promise<{ user: VerifiedPublicUserDTO; token: string }> {
+  const res = await fetch('/api/auth/whatsapp/login/verify-otp', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user || !data.token) {
+    throw new Error(data.error || 'Code ya OTP si sahihi au imeisha muda wake.');
+  }
+  setPublicSessionToken(data.token);
+  return {
+    user: data.user as VerifiedPublicUserDTO,
+    token: data.token as string,
+  };
+}
+
 export async function fetchPublicAuthSession(): Promise<{
   user: VerifiedPublicUserDTO;
   token: string;

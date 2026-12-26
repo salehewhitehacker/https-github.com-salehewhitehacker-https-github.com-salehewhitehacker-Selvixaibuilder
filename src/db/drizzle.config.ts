@@ -29,7 +29,7 @@ export default defineConfig({
   out: './drizzle',
   dialect: 'postgresql',
   schemaFilter: ['public'],
-  tablesFilter: ['*', '!user_roles'],
+  tablesFilter: ['*', '!user_roles', '!user_roles_id_seq'],
   dbCredentials: databaseUrl
     ? {
         url: databaseUrl,

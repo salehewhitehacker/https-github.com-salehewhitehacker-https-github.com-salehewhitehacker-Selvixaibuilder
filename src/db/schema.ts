@@ -861,6 +861,10 @@ export const userAuthAccounts = pgTable(
     githubUsername: text('github_username'),
     avatarUrl: text('avatar_url'),
     emailVerified: boolean('email_verified').notNull().default(false),
+    phoneNormalized: text('phone_normalized'),
+    phoneMasked: text('phone_masked'),
+    phoneVerified: boolean('phone_verified').notNull().default(false),
+    whatsappOtpEnabled: boolean('whatsapp_otp_enabled').notNull().default(false),
     welcomeEmailSentAt: timestamp('welcome_email_sent_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -1450,4 +1454,104 @@ export const projectCheckpoints = pgTable(
   ]
 );
 
+// =========================================================================
+// NEXTSMS API v2 — WHATSAPP OTP, DUAL-CHANNEL ADMIN MFA & DELIVERY LOGS
+// =========================================================================
 
+export const otpChallenges = pgTable(
+  'otp_challenges',
+  {
+    id: text('id').primaryKey(),
+    challengeGroupId: text('challenge_group_id').notNull(),
+    userUid: text('user_uid'),
+    purpose: text('purpose').notNull(), // user_register | user_login | user_reset | admin_login | admin_setup
+    channel: text('channel').notNull(), // whatsapp | email
+    destinationHash: text('destination_hash').notNull(),
+    destinationMasked: text('destination_masked').notNull(),
+    otpHash: text('otp_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    metadataJson: jsonb('metadata_json').$type<Record<string, unknown>>().notNull().default({}),
+    ipAddress: text('ip_address'),
+    userAgent: text('user_agent'),
+    expiresAt: timestamp('expires_at').notNull(),
+    usedAt: timestamp('used_at'),
+    invalidatedAt: timestamp('invalidated_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('otp_challenges_system_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const otpDeliveryLogs = pgTable(
+  'otp_delivery_logs',
+  {
+    id: serial('id').primaryKey(),
+    challengeId: text('challenge_id'),
+    provider: text('provider').notNull(), // nextsms_whatsapp | email
+    providerMessageId: text('provider_message_id'),
+    destinationMasked: text('destination_masked').notNull(),
+    purpose: text('purpose').notNull(),
+    status: text('status').notNull().default('queued'), // queued | sent | delivered | read | failed | test_mode
+    isTest: boolean('is_test').notNull().default(false),
+    errorCode: text('error_code'),
+    errorSummary: text('error_summary'),
+    callbackPayloadJson: jsonb('callback_payload_json').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('otp_delivery_logs_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+    pgPolicy('otp_delivery_logs_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const adminMfaSettings = pgTable(
+  'admin_mfa_settings',
+  {
+    id: text('id').primaryKey(), // 'default'
+    whatsappOtpEnabled: boolean('whatsapp_otp_enabled').notNull().default(false),
+    emailOtpEnabled: boolean('email_otp_enabled').notNull().default(true),
+    requireBothChannels: boolean('require_both_channels').notNull().default(true),
+    otpExpiryMinutes: integer('otp_expiry_minutes').notNull().default(5),
+    resendCooldownSec: integer('resend_cooldown_sec').notNull().default(60),
+    primaryWhatsappEncrypted: text('primary_whatsapp_encrypted'),
+    primaryWhatsappMasked: text('primary_whatsapp_masked'),
+    backupWhatsappEncrypted: text('backup_whatsapp_encrypted'),
+    backupWhatsappMasked: text('backup_whatsapp_masked'),
+    backupEmailEncrypted: text('backup_email_encrypted'),
+    backupEmailMasked: text('backup_email_masked'),
+    loginAlertWhatsappEnabled: boolean('login_alert_whatsapp_enabled').notNull().default(true),
+    loginAlertEmailEnabled: boolean('login_alert_email_enabled').notNull().default(true),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('admin_mfa_settings_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])`,
+    }),
+    pgPolicy('admin_mfa_settings_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+    }),
+  ]
+);

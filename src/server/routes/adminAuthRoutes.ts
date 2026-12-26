@@ -20,8 +20,10 @@ import {
   users,
 } from '../../db/schema.ts';
 import {
+  sendAdminMfaOtpEmail,
   sendPasswordChangedEmail,
   sendPasswordResetOtpEmail,
+  sendSecurityLoginAlertEmail,
   sendWelcomeEmail,
 } from '../services/emailService.ts';
 import {
@@ -29,7 +31,29 @@ import {
   verifyUnsubscribeToken,
 } from '../services/admin/emailPlatformConfigService.ts';
 import { ensureWelcomeNotificationForUser } from '../services/admin/notificationService.ts';
-import { recordSecurityEvent } from '../services/admin/enterpriseTelemetryService.ts';
+import { parseUserAgent, recordSecurityEvent } from '../services/admin/enterpriseTelemetryService.ts';
+import {
+  getNextSmsConfigStatus,
+  listRecentOtpDeliveryLogs,
+  maskEmailAddress,
+  maskPhoneNumber,
+  normalizePhoneNumber,
+  recordOtpDeliveryLog,
+  sendWhatsAppAuthTemplate,
+  sendWhatsAppSecurityAlert,
+} from '../services/nextsmsService.ts';
+import {
+  createOtpChallenge,
+  generateChallengeGroupId,
+  generateDistinctOtpPair,
+  generateNumericOtp,
+  getAdminMfaDestinationsDecrypted,
+  getAdminMfaSettings,
+  getChallengeGroupRows,
+  invalidateChallengeGroup,
+  updateAdminMfaSettings,
+  verifyAdminMfaChallengeGroup,
+} from '../services/otpService.ts';
 import {
   issueGitHubStateToken,
   issueGoogleStateToken,
@@ -3647,11 +3671,11 @@ adminAuthRouter.get('/status', async (_req, res) => {
       return rows[0] ?? null;
     });
 
+    const mfaSettings = await getAdminMfaSettings();
     res.json({
       needsBootstrap: !envPasscodeConfigured && !credRow,
       twoFactorEnabled: Boolean(credRow?.twoFactorEnabled),
-      configuredUsername: process.env.ADMIN_USERNAME?.trim() || credRow?.username || 'admin',
-      ownerEmailHint: DEFAULT_OWNER_EMAIL,
+      mfaConfigured: Boolean(mfaSettings.whatsappOtpEnabled || mfaSettings.emailOtpEnabled),
     });
   } catch (err) {
     if (isDatabaseUnavailableError(err)) {
@@ -3707,7 +3731,7 @@ adminAuthRouter.post('/bootstrap', async (req, res) => {
         ipAddress
       );
       res.status(403).json({
-        error: `Forbidden: Initial Super Admin bootstrap is restricted to platform owner (${DEFAULT_OWNER_EMAIL}).`,
+        error: 'Forbidden: Initial Super Admin bootstrap is restricted to the authorized platform owner.',
       });
       return;
     }
@@ -3922,6 +3946,179 @@ adminAuthRouter.post('/login', async (req, res) => {
 
     const ownerUid = synced.uid;
     const ownerEmail = credRow?.ownerEmail ?? DEFAULT_OWNER_EMAIL;
+    const userAgent = String(req.headers['user-agent'] || '');
+
+    // Dual-channel OTP MFA (WhatsApp via NextSMS + Email OTP simultaneously with distinct codes)
+    const mfaSettings = await getAdminMfaSettings();
+    const mfaDest = await getAdminMfaDestinationsDecrypted();
+    const waActive = Boolean(mfaSettings.whatsappOtpEnabled && mfaDest.primaryWhatsapp);
+    const emailActive = Boolean(mfaSettings.emailOtpEnabled);
+
+    if (waActive || emailActive) {
+      const challengeGroupId = generateChallengeGroupId();
+      const expiryMinutes = mfaSettings.otpExpiryMinutes;
+      const resendCooldownSec = mfaSettings.resendCooldownSec;
+      const requireBoth = Boolean(waActive && emailActive && mfaSettings.requireBothChannels);
+      const pair = generateDistinctOtpPair(6);
+      const targetEmail = (ownerEmail || mfaDest.backupEmail || '').trim().toLowerCase();
+      const targetWa = mfaDest.primaryWhatsapp;
+
+      const meta = {
+        uid: ownerUid,
+        email: ownerEmail,
+        role: synced.role,
+        username,
+        twoFactorVerified: Boolean(credRow?.twoFactorEnabled),
+        requireBoth,
+        waActive,
+        emailActive,
+      };
+
+      const dispatchTasks: Array<Promise<void>> = [];
+      let waSent = false;
+      let waMasked: string | null = null;
+      let emailSent = false;
+      let emailMasked: string | null = null;
+
+      if (waActive && targetWa) {
+        waMasked = maskPhoneNumber(targetWa);
+        const { challengeId: waChallengeId } = await createOtpChallenge({
+          challengeGroupId,
+          userUid: ownerUid,
+          purpose: 'admin_login',
+          channel: 'whatsapp',
+          destinationNormalized: targetWa,
+          destinationMasked: waMasked,
+          otpCode: pair.whatsappCode,
+          expiryMinutes,
+          maxAttempts: 5,
+          metadata: meta,
+          ipAddress,
+          userAgent,
+        });
+        dispatchTasks.push(
+          sendWhatsAppAuthTemplate({
+            toPhone: targetWa,
+            otpCode: pair.whatsappCode,
+            purpose: 'admin_login',
+            challengeId: waChallengeId,
+          }).then(async (result) => {
+            waSent = result.ok;
+            // Fallback to backup WhatsApp if configured and primary failed
+            if (!result.ok && mfaDest.backupWhatsapp && mfaDest.backupWhatsapp !== targetWa) {
+              const backupRes = await sendWhatsAppAuthTemplate({
+                toPhone: mfaDest.backupWhatsapp,
+                otpCode: pair.whatsappCode,
+                purpose: 'admin_login_backup',
+                challengeId: waChallengeId,
+              });
+              if (backupRes.ok) {
+                waSent = true;
+                waMasked = maskPhoneNumber(mfaDest.backupWhatsapp);
+              }
+            }
+          })
+        );
+      }
+
+      if (emailActive && targetEmail) {
+        emailMasked = maskEmailAddress(targetEmail);
+        const { challengeId: emailChallengeId } = await createOtpChallenge({
+          challengeGroupId,
+          userUid: ownerUid,
+          purpose: 'admin_login',
+          channel: 'email',
+          destinationNormalized: targetEmail,
+          destinationMasked: emailMasked,
+          otpCode: pair.emailCode,
+          expiryMinutes,
+          maxAttempts: 5,
+          metadata: meta,
+          ipAddress,
+          userAgent,
+        });
+        dispatchTasks.push(
+          sendAdminMfaOtpEmail({
+            toEmail: targetEmail,
+            otpCode: pair.emailCode,
+            expiresMinutes: expiryMinutes,
+            ipAddress,
+            dualChannel: Boolean(waActive && emailActive),
+          }).then(async (result) => {
+            emailSent = result.sent;
+            await recordOtpDeliveryLog({
+              challengeId: emailChallengeId,
+              provider: 'email',
+              providerMessageId: null,
+              destinationMasked: emailMasked!,
+              purpose: 'admin_login',
+              status: result.sent ? 'sent' : 'failed',
+              errorSummary: result.error ?? null,
+            });
+            // Fallback to backup email if configured and primary failed
+            if (!result.sent && mfaDest.backupEmail && mfaDest.backupEmail !== targetEmail) {
+              const backupRes = await sendAdminMfaOtpEmail({
+                toEmail: mfaDest.backupEmail,
+                otpCode: pair.emailCode,
+                expiresMinutes: expiryMinutes,
+                ipAddress,
+                dualChannel: Boolean(waActive && emailActive),
+              });
+              if (backupRes.sent) {
+                emailSent = true;
+                emailMasked = maskEmailAddress(mfaDest.backupEmail);
+              }
+            }
+          })
+        );
+      }
+
+      await Promise.allSettled(dispatchTasks);
+
+      await recordAuditLog(
+        { uid: ownerUid, email: ownerEmail, role: synced.role },
+        'ADMIN_MFA_CHALLENGE_SENT',
+        'auth',
+        challengeGroupId,
+        {
+          waActive,
+          waSent,
+          emailActive,
+          emailSent,
+          requireBoth,
+        },
+        ipAddress
+      );
+
+      res.status(200).json({
+        requiresMfa: true,
+        challengeId: challengeGroupId,
+        requireBoth,
+        expiresInSeconds: expiryMinutes * 60,
+        resendCooldownSeconds: resendCooldownSec,
+        channels: {
+          whatsapp: {
+            required: waActive,
+            maskedDestination: waMasked,
+            sent: waSent,
+            hasBackup: Boolean(mfaDest.backupWhatsapp),
+          },
+          email: {
+            required: emailActive,
+            maskedDestination: emailMasked,
+            sent: emailSent,
+            hasBackup: Boolean(mfaDest.backupEmail),
+          },
+        },
+        message:
+          waActive && emailActive
+            ? 'Code mbili tofauti zimetumwa kwa wakati mmoja kwenye WhatsApp na Email.'
+            : waActive
+              ? `Code ya usalama imetumwa kwenye WhatsApp (${waMasked}).`
+              : `Code ya usalama imetumwa kwenye Email (${emailMasked}).`,
+      });
+      return;
+    }
 
     const token = await issueAdminSession({
       uid: ownerUid,
@@ -3938,6 +4135,27 @@ adminAuthRouter.post('/login', async (req, res) => {
       { authMethod: 'admin_password', twoFactorVerified: Boolean(credRow?.twoFactorEnabled) },
       ipAddress
     );
+
+    const deviceInfo = parseUserAgent(userAgent);
+    await recordSecurityEvent({
+      userUid: ownerUid,
+      email: ownerEmail,
+      eventType: 'login_success',
+      severity: 'medium',
+      ipAddress,
+      userAgent,
+      details: { authMethod: 'admin_password', mfaUsed: Boolean(credRow?.twoFactorEnabled) },
+    });
+
+    if (mfaSettings.loginAlertEmailEnabled && ownerEmail) {
+      void sendSecurityLoginAlertEmail({
+        toEmail: ownerEmail,
+        label: 'Selvix Admin Console',
+        authMethod: 'Password Login',
+        ipAddress,
+        deviceSummary: `${deviceInfo.browser} / ${deviceInfo.os}`,
+      }).catch(() => undefined);
+    }
 
     res.json({
       token,
@@ -4374,6 +4592,479 @@ adminAuthRouter.post(
     } catch (err) {
       console.error('[Change Password Error]', err);
       res.status(500).json({ error: 'Failed to update admin password.' });
+    }
+  }
+);
+
+// =========================================================================
+// ADMIN DUAL-CHANNEL MFA (WHATSAPP + EMAIL OTP) & NEXTSMS v2 MANAGEMENT
+// =========================================================================
+
+const adminMfaVerifyLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 12,
+  message: 'Majaribio mengi mno ya kuthibitisha OTP ya admin. Subiri dakika 15.',
+});
+
+const adminMfaResendLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 5,
+  message: 'Maombi mengi mno ya kutuma tena OTP. Subiri dakika 15.',
+});
+
+/**
+ * POST /api/admin/auth/mfa/verify
+ * Verifies one or both distinct OTP codes for an active admin login challenge group.
+ */
+adminAuthRouter.post('/mfa/verify', adminMfaVerifyLimiter, async (req: Request, res: Response) => {
+  const ipAddress = extractClientIp(req);
+  const userAgent = String(req.headers['user-agent'] || '');
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const challengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : '';
+  const whatsappCode = typeof body.whatsappCode === 'string' ? body.whatsappCode.trim() : '';
+  const emailCode = typeof body.emailCode === 'string' ? body.emailCode.trim() : '';
+
+  if (!challengeId || (!whatsappCode && !emailCode)) {
+    res.status(400).json({ error: 'Weka challenge ID na code za uthibitisho.' });
+    return;
+  }
+
+  try {
+    const mfaSettings = await getAdminMfaSettings();
+    const activeRows = await getChallengeGroupRows(challengeId);
+    const meta = (activeRows[0]?.metadataJson ?? {}) as Record<string, unknown>;
+    const requireBoth =
+      typeof meta.requireBoth === 'boolean'
+        ? meta.requireBoth
+        : Boolean(mfaSettings.requireBothChannels);
+
+    const verification = await verifyAdminMfaChallengeGroup({
+      challengeGroupId: challengeId,
+      whatsappCode,
+      emailCode,
+      requireBoth,
+    });
+
+    if (!verification.ok) {
+      const uidForAudit = typeof meta.uid === 'string' ? meta.uid : 'anonymous';
+      const emailForAudit = typeof meta.email === 'string' ? meta.email : 'unknown';
+      await recordAuditLog(
+        { uid: uidForAudit, email: emailForAudit, role: 'system_auth' },
+        'ADMIN_MFA_FAILED',
+        'auth',
+        challengeId,
+        { reason: verification.reason },
+        ipAddress
+      );
+      await recordSecurityEvent({
+        userUid: uidForAudit === 'anonymous' ? null : uidForAudit,
+        email: emailForAudit === 'unknown' ? null : emailForAudit,
+        eventType: 'login_failed',
+        severity: verification.reason === 'locked' ? 'critical' : 'high',
+        ipAddress,
+        userAgent,
+        details: { authMethod: 'admin_dual_mfa', reason: verification.reason },
+      });
+
+      const msg =
+        verification.reason === 'expired'
+          ? 'Code za OTP zimeisha muda wake. Omba code mpya.'
+          : verification.reason === 'locked'
+            ? 'Majaribio mengi yamekosewa. Anza kuingia upya.'
+            : requireBoth
+              ? 'Code ya WhatsApp na/au Email si sahihi. Zote mbili zinahitajika.'
+              : 'Code ya uthibitisho si sahihi.';
+      res.status(401).json({ error: msg });
+      return;
+    }
+
+    const vMeta = (verification.metadata ?? {}) as Record<string, unknown>;
+    const ownerUid = typeof vMeta.uid === 'string' ? vMeta.uid : `owner-${DEFAULT_OWNER_EMAIL}`;
+    const ownerEmail = typeof vMeta.email === 'string' ? vMeta.email : DEFAULT_OWNER_EMAIL;
+    const role =
+      vMeta.role === 'super_admin' || vMeta.role === 'admin' || vMeta.role === 'support'
+        ? vMeta.role
+        : 'super_admin';
+
+    const token = await issueAdminSession({
+      uid: ownerUid,
+      role,
+      authMethod: 'admin_password',
+      ipAddress,
+    });
+
+    await recordAuditLog(
+      { uid: ownerUid, email: ownerEmail, role },
+      'ADMIN_MFA_LOGIN_SUCCESS',
+      'auth',
+      challengeId,
+      { matchedChannels: verification.matchedChannels ?? [] },
+      ipAddress
+    );
+
+    const deviceInfo = parseUserAgent(userAgent);
+    await recordSecurityEvent({
+      userUid: ownerUid,
+      email: ownerEmail,
+      eventType: 'login_success',
+      severity: 'low',
+      ipAddress,
+      userAgent,
+      details: {
+        authMethod: 'admin_dual_mfa',
+        channels: verification.matchedChannels ?? [],
+      },
+    });
+
+    const mfaDest = await getAdminMfaDestinationsDecrypted();
+    if (mfaSettings.loginAlertEmailEnabled && ownerEmail) {
+      void sendSecurityLoginAlertEmail({
+        toEmail: ownerEmail,
+        label: 'Selvix Admin Console',
+        authMethod: `MFA (${(verification.matchedChannels ?? []).join(' + ')})`,
+        ipAddress,
+        deviceSummary: `${deviceInfo.browser} / ${deviceInfo.os}`,
+      }).catch(() => undefined);
+    }
+    if (mfaSettings.loginAlertWhatsappEnabled && mfaDest.primaryWhatsapp) {
+      void sendWhatsAppSecurityAlert({
+        toPhone: mfaDest.primaryWhatsapp,
+        purpose: 'admin_login_alert',
+        messageText: `Selvix Admin Alert: Umeingia kwenye Admin Console (${deviceInfo.browser}/${deviceInfo.os}). IP: ${ipAddress}. Kama si wewe, badilisha nenosiri mara moja.`,
+      }).catch(() => undefined);
+    }
+
+    res.status(200).json({
+      token,
+      user: {
+        uid: ownerUid,
+        email: ownerEmail,
+        fullName: 'Selvix Platform Owner',
+        role,
+        authMethod: 'admin_password',
+        twoFactorEnabled: Boolean(vMeta.twoFactorVerified),
+      },
+    });
+  } catch (err) {
+    console.error('[Admin MFA Verify Error]', err);
+    res.status(500).json({ error: 'Imeshindikana kuthibitisha MFA kwa sasa.' });
+  }
+});
+
+/**
+ * POST /api/admin/auth/mfa/resend
+ * Invalidates the previous challenge group and dispatches fresh distinct OTP codes respecting cooldown.
+ */
+adminAuthRouter.post('/mfa/resend', adminMfaResendLimiter, async (req: Request, res: Response) => {
+  const ipAddress = extractClientIp(req);
+  const userAgent = String(req.headers['user-agent'] || '');
+  const challengeId =
+    typeof req.body?.challengeId === 'string' ? req.body.challengeId.trim() : '';
+
+  if (!challengeId) {
+    res.status(400).json({ error: 'Challenge ID inahitajika.' });
+    return;
+  }
+
+  try {
+    const existingRows = await getChallengeGroupRows(challengeId);
+    if (existingRows.length === 0) {
+      res.status(404).json({ error: 'Kipindi cha OTP kimeisha. Tafadhali ingia upya.' });
+      return;
+    }
+
+    const mfaSettings = await getAdminMfaSettings();
+    const lastCreated = existingRows.reduce(
+      (max, r) => (r.createdAt.getTime() > max ? r.createdAt.getTime() : max),
+      0
+    );
+    const elapsedSec = Math.floor((Date.now() - lastCreated) / 1000);
+    if (elapsedSec < mfaSettings.resendCooldownSec) {
+      res.status(429).json({
+        error: `Subiri sekunde ${mfaSettings.resendCooldownSec - elapsedSec} kabla ya kutuma tena OTP.`,
+        retryAfterSec: mfaSettings.resendCooldownSec - elapsedSec,
+      });
+      return;
+    }
+
+    const meta = (existingRows[0].metadataJson ?? {}) as Record<string, unknown>;
+    const ownerUid = typeof meta.uid === 'string' ? meta.uid : `owner-${DEFAULT_OWNER_EMAIL}`;
+    const ownerEmail = typeof meta.email === 'string' ? meta.email : DEFAULT_OWNER_EMAIL;
+    const waActive = Boolean(meta.waActive);
+    const emailActive = Boolean(meta.emailActive);
+    const requireBoth = Boolean(meta.requireBoth);
+    const mfaDest = await getAdminMfaDestinationsDecrypted();
+
+    await invalidateChallengeGroup(challengeId);
+
+    const nextGroupId = generateChallengeGroupId();
+    const pair = generateDistinctOtpPair(6);
+    const tasks: Array<Promise<void>> = [];
+    let waSent = false;
+    let waMasked: string | null = null;
+    let emailSent = false;
+    let emailMasked: string | null = null;
+
+    if (waActive && mfaDest.primaryWhatsapp) {
+      waMasked = maskPhoneNumber(mfaDest.primaryWhatsapp);
+      const { challengeId: waChallengeId } = await createOtpChallenge({
+        challengeGroupId: nextGroupId,
+        userUid: ownerUid,
+        purpose: 'admin_login',
+        channel: 'whatsapp',
+        destinationNormalized: mfaDest.primaryWhatsapp,
+        destinationMasked: waMasked,
+        otpCode: pair.whatsappCode,
+        expiryMinutes: mfaSettings.otpExpiryMinutes,
+        maxAttempts: 5,
+        metadata: meta,
+        ipAddress,
+        userAgent,
+      });
+      tasks.push(
+        sendWhatsAppAuthTemplate({
+          toPhone: mfaDest.primaryWhatsapp,
+          otpCode: pair.whatsappCode,
+          purpose: 'admin_login_resend',
+          challengeId: waChallengeId,
+        }).then((r) => {
+          waSent = r.ok;
+        })
+      );
+    }
+
+    if (emailActive && ownerEmail) {
+      emailMasked = maskEmailAddress(ownerEmail);
+      const { challengeId: emailChallengeId } = await createOtpChallenge({
+        challengeGroupId: nextGroupId,
+        userUid: ownerUid,
+        purpose: 'admin_login',
+        channel: 'email',
+        destinationNormalized: ownerEmail,
+        destinationMasked: emailMasked,
+        otpCode: pair.emailCode,
+        expiryMinutes: mfaSettings.otpExpiryMinutes,
+        maxAttempts: 5,
+        metadata: meta,
+        ipAddress,
+        userAgent,
+      });
+      tasks.push(
+        sendAdminMfaOtpEmail({
+          toEmail: ownerEmail,
+          otpCode: pair.emailCode,
+          expiresMinutes: mfaSettings.otpExpiryMinutes,
+          ipAddress,
+          dualChannel: Boolean(waActive && emailActive),
+        }).then(async (r) => {
+          emailSent = r.sent;
+          await recordOtpDeliveryLog({
+            challengeId: emailChallengeId,
+            provider: 'email',
+            providerMessageId: null,
+            destinationMasked: emailMasked!,
+            purpose: 'admin_login_resend',
+            status: r.sent ? 'sent' : 'failed',
+            errorSummary: r.error ?? null,
+          });
+        })
+      );
+    }
+
+    await Promise.allSettled(tasks);
+
+    res.status(200).json({
+      requiresMfa: true,
+      challengeId: nextGroupId,
+      requireBoth,
+      expiresInSeconds: mfaSettings.otpExpiryMinutes * 60,
+      resendCooldownSeconds: mfaSettings.resendCooldownSec,
+      channels: {
+        whatsapp: {
+          required: waActive,
+          maskedDestination: waMasked,
+          sent: waSent,
+          hasBackup: Boolean(mfaDest.backupWhatsapp),
+        },
+        email: {
+          required: emailActive,
+          maskedDestination: emailMasked,
+          sent: emailSent,
+          hasBackup: Boolean(mfaDest.backupEmail),
+        },
+      },
+      message: 'Code mpya za OTP zimetumwa.',
+    });
+  } catch (err) {
+    console.error('[Admin MFA Resend Error]', err);
+    res.status(500).json({ error: 'Imeshindikana kutuma tena OTP.' });
+  }
+});
+
+/**
+ * GET /api/admin/auth/mfa/settings
+ * Super Admin only: returns masked MFA settings and non-sensitive NextSMS readiness status.
+ */
+adminAuthRouter.get(
+  '/mfa/settings',
+  requireAdminAuth,
+  requireAdminRole(['super_admin']),
+  async (_req: AdminRequest, res: Response) => {
+    try {
+      const settings = await getAdminMfaSettings();
+      const nextsms = getNextSmsConfigStatus();
+      res.status(200).json({ settings, nextsms });
+    } catch (err) {
+      console.error('[Admin MFA Settings Get Error]', err);
+      res.status(500).json({ error: 'Failed to load MFA settings.' });
+    }
+  }
+);
+
+/**
+ * PUT /api/admin/auth/mfa/settings
+ * Super Admin only: updates dual-channel toggles and encrypted backup destinations.
+ */
+adminAuthRouter.put(
+  '/mfa/settings',
+  requireAdminAuth,
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res: Response) => {
+    try {
+      const adminUser = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      const updated = await updateAdminMfaSettings({
+        actorUid: adminUser.uid,
+        whatsappOtpEnabled:
+          typeof body.whatsappOtpEnabled === 'boolean' ? body.whatsappOtpEnabled : undefined,
+        emailOtpEnabled:
+          typeof body.emailOtpEnabled === 'boolean' ? body.emailOtpEnabled : undefined,
+        requireBothChannels:
+          typeof body.requireBothChannels === 'boolean' ? body.requireBothChannels : undefined,
+        otpExpiryMinutes:
+          typeof body.otpExpiryMinutes === 'number' ? body.otpExpiryMinutes : undefined,
+        resendCooldownSec:
+          typeof body.resendCooldownSec === 'number' ? body.resendCooldownSec : undefined,
+        primaryWhatsapp:
+          body.primaryWhatsapp === null || typeof body.primaryWhatsapp === 'string'
+            ? body.primaryWhatsapp
+            : undefined,
+        backupWhatsapp:
+          body.backupWhatsapp === null || typeof body.backupWhatsapp === 'string'
+            ? body.backupWhatsapp
+            : undefined,
+        backupEmail:
+          body.backupEmail === null || typeof body.backupEmail === 'string'
+            ? body.backupEmail
+            : undefined,
+        loginAlertWhatsappEnabled:
+          typeof body.loginAlertWhatsappEnabled === 'boolean'
+            ? body.loginAlertWhatsappEnabled
+            : undefined,
+        loginAlertEmailEnabled:
+          typeof body.loginAlertEmailEnabled === 'boolean'
+            ? body.loginAlertEmailEnabled
+            : undefined,
+      });
+
+      await recordAuditLog(
+        adminUser,
+        'ADMIN_MFA_SETTINGS_UPDATED',
+        'auth',
+        'default',
+        {
+          whatsappOtpEnabled: updated.whatsappOtpEnabled,
+          emailOtpEnabled: updated.emailOtpEnabled,
+          requireBothChannels: updated.requireBothChannels,
+          otpExpiryMinutes: updated.otpExpiryMinutes,
+          primaryWhatsappConfigured: updated.primaryWhatsappConfigured,
+          backupWhatsappConfigured: updated.backupWhatsappConfigured,
+          backupEmailConfigured: updated.backupEmailConfigured,
+        },
+        adminUser.ipAddress
+      );
+
+      res.status(200).json({ settings: updated, nextsms: getNextSmsConfigStatus() });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save MFA settings.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/auth/mfa/test-nextsms
+ * Super Admin only: sends a test WhatsApp Authentication OTP via NextSMS test endpoint.
+ */
+adminAuthRouter.post(
+  '/mfa/test-nextsms',
+  requireAdminAuth,
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res: Response) => {
+    try {
+      const adminUser = req.adminUser!;
+      const rawPhone =
+        typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+      const mfaDest = await getAdminMfaDestinationsDecrypted();
+      const targetPhone = rawPhone ? normalizePhoneNumber(rawPhone) : mfaDest.primaryWhatsapp;
+
+      if (!targetPhone) {
+        res.status(400).json({
+          error: 'Weka namba ya WhatsApp ya majaribio au hifadhi namba kuu kwanza.',
+        });
+        return;
+      }
+
+      const testOtp = generateNumericOtp(6);
+      const result = await sendWhatsAppAuthTemplate({
+        toPhone: targetPhone,
+        otpCode: testOtp,
+        purpose: 'admin_test_nextsms',
+        useTestEndpoint: true,
+      });
+
+      await recordAuditLog(
+        adminUser,
+        'NEXTSMS_TEST_DISPATCH',
+        'auth',
+        maskPhoneNumber(targetPhone),
+        { ok: result.ok, status: result.status, errorCode: result.errorCode },
+        adminUser.ipAddress
+      );
+
+      res.status(result.ok ? 200 : 502).json({
+        ok: result.ok,
+        status: result.status,
+        maskedPhone: maskPhoneNumber(targetPhone),
+        providerMessageId: result.providerMessageId,
+        errorCode: result.errorCode,
+        errorSummary: result.errorSummary,
+        isTest: result.isTest,
+      });
+    } catch (err) {
+      console.error('[NextSMS Test Dispatch Error]', err);
+      res.status(500).json({ error: 'NextSMS test dispatch failed.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/auth/mfa/delivery-logs
+ * Super Admin only: returns recent masked OTP delivery and callback status logs.
+ */
+adminAuthRouter.get(
+  '/mfa/delivery-logs',
+  requireAdminAuth,
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res: Response) => {
+    try {
+      const limit = Number(req.query?.limit || 30);
+      const logs = await listRecentOtpDeliveryLogs(limit);
+      res.status(200).json({ logs });
+    } catch (err) {
+      console.error('[OTP Delivery Logs Error]', err);
+      res.status(500).json({ error: 'Failed to load OTP delivery logs.' });
     }
   }
 );

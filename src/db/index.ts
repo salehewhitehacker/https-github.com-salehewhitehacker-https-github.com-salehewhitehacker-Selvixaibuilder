@@ -335,10 +335,10 @@ function tryFallbackToBuiltInCloudSql(err: unknown): boolean {
   global._dbSchemaPromise = undefined;
 
   const fallbackReason = isAuthFailedError(err)
-    ? 'configured DATABASE_URL authentication failed'
-    : 'configured DATABASE_URL host was unreachable from this network';
+    ? 'external DATABASE_URL rejected login credentials'
+    : 'external DATABASE_URL host was unreachable from preview';
   console.info(
-    `[PostgreSQL] Connected via built-in Cloud SQL for this AI Studio preview (${fallbackReason}; production deployments still use DATABASE_URL).`
+    `[Database] Preview active on built-in Cloud SQL (${fallbackReason}; update DATABASE_URL in Settings > Secrets for production).`
   );
   oldPool.end().catch(() => {});
   return true;
@@ -448,7 +448,10 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
                 'admin_alert_states',
                 'enterprise_role_profiles',
                 'project_memories',
-                'project_checkpoints'
+                'project_checkpoints',
+                'otp_challenges',
+                'otp_delivery_logs',
+                'admin_mfa_settings'
               )) AS tbl_cnt,
            (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
@@ -471,12 +474,14 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
                 (table_name = 'workspace_integrations_catalog' AND column_name = 'terms_url') OR
                 (table_name = 'workspace_integrations_catalog' AND column_name = 'pricing_url') OR
                 (table_name = 'workspace_integrations_catalog' AND column_name = 'provider_rules_url') OR
-                (table_name = 'workspace_integrations_catalog' AND column_name = 'credentials_url')
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'credentials_url') OR
+                (table_name = 'user_auth_accounts' AND column_name = 'phone_normalized') OR
+                (table_name = 'user_auth_accounts' AND column_name = 'phone_verified')
               )) AS col_cnt`
       );
       const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
       const colCount = checkRes.rows[0]?.col_cnt ?? 0;
-      if (tblCount >= 22 && colCount >= 19) {
+      if (tblCount >= 25 && colCount >= 21) {
         global._dbSchemaVerified = true;
         return;
       }
@@ -904,6 +909,97 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
           FOR ALL TO public
           USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)))
           WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+        ALTER TABLE IF EXISTS user_auth_accounts ADD COLUMN IF NOT EXISTS phone_normalized TEXT;
+        ALTER TABLE IF EXISTS user_auth_accounts ADD COLUMN IF NOT EXISTS phone_masked TEXT;
+        ALTER TABLE IF EXISTS user_auth_accounts ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS user_auth_accounts ADD COLUMN IF NOT EXISTS whatsapp_otp_enabled BOOLEAN NOT NULL DEFAULT false;
+        CREATE INDEX IF NOT EXISTS idx_user_auth_accounts_phone_norm ON user_auth_accounts (phone_normalized);
+
+        CREATE TABLE IF NOT EXISTS otp_challenges (
+          id TEXT PRIMARY KEY,
+          challenge_group_id TEXT NOT NULL,
+          user_uid TEXT,
+          purpose TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          destination_hash TEXT NOT NULL,
+          destination_masked TEXT NOT NULL,
+          otp_hash TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          max_attempts INTEGER NOT NULL DEFAULT 5,
+          metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+          ip_address TEXT,
+          user_agent TEXT,
+          expires_at TIMESTAMP NOT NULL,
+          used_at TIMESTAMP,
+          invalidated_at TIMESTAMP,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_otp_challenges_group ON otp_challenges (challenge_group_id);
+        CREATE INDEX IF NOT EXISTS idx_otp_challenges_dest ON otp_challenges (destination_hash, purpose, created_at DESC);
+        ALTER TABLE otp_challenges ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS otp_challenges_system_policy ON otp_challenges;
+        CREATE POLICY otp_challenges_system_policy ON otp_challenges
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+        CREATE TABLE IF NOT EXISTS otp_delivery_logs (
+          id SERIAL PRIMARY KEY,
+          challenge_id TEXT,
+          provider TEXT NOT NULL,
+          provider_message_id TEXT,
+          destination_masked TEXT NOT NULL,
+          purpose TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'queued',
+          is_test BOOLEAN NOT NULL DEFAULT false,
+          error_code TEXT,
+          error_summary TEXT,
+          callback_payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_otp_delivery_logs_created ON otp_delivery_logs (created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_otp_delivery_logs_msgid ON otp_delivery_logs (provider_message_id);
+        ALTER TABLE otp_delivery_logs ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS otp_delivery_logs_select_policy ON otp_delivery_logs;
+        CREATE POLICY otp_delivery_logs_select_policy ON otp_delivery_logs
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+        DROP POLICY IF EXISTS otp_delivery_logs_write_policy ON otp_delivery_logs;
+        CREATE POLICY otp_delivery_logs_write_policy ON otp_delivery_logs
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+
+        CREATE TABLE IF NOT EXISTS admin_mfa_settings (
+          id TEXT PRIMARY KEY,
+          whatsapp_otp_enabled BOOLEAN NOT NULL DEFAULT false,
+          email_otp_enabled BOOLEAN NOT NULL DEFAULT true,
+          require_both_channels BOOLEAN NOT NULL DEFAULT true,
+          otp_expiry_minutes INTEGER NOT NULL DEFAULT 5,
+          resend_cooldown_sec INTEGER NOT NULL DEFAULT 60,
+          primary_whatsapp_encrypted TEXT,
+          primary_whatsapp_masked TEXT,
+          backup_whatsapp_encrypted TEXT,
+          backup_whatsapp_masked TEXT,
+          backup_email_encrypted TEXT,
+          backup_email_masked TEXT,
+          login_alert_whatsapp_enabled BOOLEAN NOT NULL DEFAULT true,
+          login_alert_email_enabled BOOLEAN NOT NULL DEFAULT true,
+          updated_by TEXT,
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        ALTER TABLE admin_mfa_settings ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS admin_mfa_settings_select_policy ON admin_mfa_settings;
+        CREATE POLICY admin_mfa_settings_select_policy ON admin_mfa_settings
+          FOR SELECT TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth']));
+        DROP POLICY IF EXISTS admin_mfa_settings_write_policy ON admin_mfa_settings;
+        CREATE POLICY admin_mfa_settings_write_policy ON admin_mfa_settings
+          FOR ALL TO public
+          USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
+          WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));
       `).catch((ddlErr: unknown) => {
         console.warn('[PostgreSQL Additive Migration]', ddlErr instanceof Error ? ddlErr.message : ddlErr);
       });

@@ -141,6 +141,7 @@ import { AdminSupportCenterPanel } from '../components/admin/AdminSupportCenterP
 import { AdminAIAdminAssistantPanel } from '../components/admin/AdminAIAdminAssistantPanel.tsx';
 import { AdminCouponsPanel } from '../components/admin/AdminCouponsPanel.tsx';
 import { AdminWildcardSslGuidePanel } from '../components/admin/AdminWildcardSslGuidePanel.tsx';
+import { AdminMfaSettingsPanel } from '../components/admin/AdminMfaSettingsPanel.tsx';
 import { SelvixWatermarkBadge } from '../components/SelvixWatermarkBadge.tsx';
 import { setClientWatermarkTargetUrl } from '../services/domainRuntime.ts';
 import { parseLegalMarkdown, renderInlineLegalText } from './LegalPage.tsx';
@@ -8330,6 +8331,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         </div>
                       </div>
                     </div>
+                  )}
+
+                  {isSuperAdmin && (
+                    <AdminMfaSettingsPanel token={token} onNotify={notify} />
                   )}
 
                   {/* Audit Logs Table */}
