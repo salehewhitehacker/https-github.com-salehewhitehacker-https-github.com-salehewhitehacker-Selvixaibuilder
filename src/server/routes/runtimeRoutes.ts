@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import type { ProjectStackId } from '../../shared/types/models.ts';
+import { isUserAdminRole } from '../middleware/adminAuth.ts';
 import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import { validateSandboxRequest } from '../middleware/validateInput.ts';
+import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 import {
   executeProjectInSandbox,
   getRuntimeCapabilities,
@@ -17,8 +19,25 @@ const runtimeLimiter = createRateLimiter({
 
 runtimeRouter.get('/capabilities', async (req, res) => {
   try {
+    const caller = await resolveAuthenticatedPublicUser(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required to inspect runtime capabilities.' });
+      return;
+    }
     const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
     const capabilities = await getRuntimeCapabilities(refresh);
+    const isAdmin = await isUserAdminRole(caller.uid);
+    if (!isAdmin) {
+      res.json({
+        ...capabilities,
+        hostOs: 'managed-sandbox',
+        binaries: capabilities.binaries.map((b) => ({
+          ...b,
+          version: b.available ? 'available' : undefined,
+        })),
+      });
+      return;
+    }
     res.json(capabilities);
   } catch (err: unknown) {
     const message =
@@ -27,8 +46,21 @@ runtimeRouter.get('/capabilities', async (req, res) => {
   }
 });
 
-runtimeRouter.post('/execute', runtimeLimiter, validateSandboxRequest, async (req, res) => {
-  try {
+runtimeRouter.post(
+  '/execute',
+  runtimeLimiter,
+  async (req, res, next) => {
+    const caller = await resolveAuthenticatedPublicUser(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required to run code validation.' });
+      return;
+    }
+    res.locals.runtimeUser = caller;
+    next();
+  },
+  validateSandboxRequest,
+  async (req, res) => {
+    try {
     const { files, action, targetStack } = req.body as {
       files: Array<{ path: string; content: string }>;
       action?: 'validate' | 'run' | 'test';

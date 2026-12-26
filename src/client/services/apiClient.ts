@@ -1,3 +1,4 @@
+import { getPublicAuthBearerHeader } from './sessionTokenStore.ts';
 import type {
   AIBuildRequest,
   AIBuildResponse,
@@ -10,6 +11,11 @@ import type {
   SandboxExecutionResult,
   StackStudioLogosConfigDTO,
 } from '../../shared/types/models.ts';
+
+async function buildApiAuthHeaders(json = false): Promise<Record<string, string>> {
+  const auth = await getPublicAuthBearerHeader();
+  return json ? { 'Content-Type': 'application/json', ...auth } : auth;
+}
 
 export interface HealthResponse {
   ok: boolean;
@@ -106,7 +112,8 @@ export async function generateProjectWithAI(
 ): Promise<AIBuildResponse> {
   const res = await fetch('/api/ai/generate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildApiAuthHeaders(true),
     body: JSON.stringify(payload),
     signal,
   });
@@ -131,7 +138,8 @@ export async function generateProjectWithAIStream(
 ): Promise<AIBuildResponse> {
   const res = await fetch('/api/ai/generate/stream', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildApiAuthHeaders(true),
     body: JSON.stringify(payload),
     signal,
   });
@@ -192,7 +200,8 @@ export async function cancelAIBuildRun(runId: string): Promise<boolean> {
   if (!runId) return false;
   const res = await fetch('/api/ai/cancel', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildApiAuthHeaders(true),
     body: JSON.stringify({ runId }),
   });
   const data = await res.json().catch(() => ({}));
@@ -230,7 +239,11 @@ export async function fetchRuntimeCapabilities(
   refresh = false
 ): Promise<RuntimeCapabilitiesResponseDTO> {
   const res = await fetch(
-    `/api/runtime/capabilities${refresh ? '?refresh=1' : ''}`
+    `/api/runtime/capabilities${refresh ? '?refresh=1' : ''}`,
+    {
+      credentials: 'include',
+      headers: await buildApiAuthHeaders(false),
+    }
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -273,7 +286,8 @@ export async function executeProjectSandboxApi(params: {
 }): Promise<SandboxExecutionResult> {
   const res = await fetch('/api/runtime/execute', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildApiAuthHeaders(true),
     body: JSON.stringify(params),
   });
 
@@ -296,7 +310,8 @@ export async function generateStudioImagesApi(params: {
 }): Promise<{ images: GeneratedMediaItem[]; provider: string }> {
   const res = await fetch('/api/ai/generate-images', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildApiAuthHeaders(true),
     body: JSON.stringify(params),
   });
 

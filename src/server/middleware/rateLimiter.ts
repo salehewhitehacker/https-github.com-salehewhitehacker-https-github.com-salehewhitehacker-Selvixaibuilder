@@ -8,8 +8,11 @@ export function createRateLimiter(options: {
   windowMs: number;
   maxRequests: number;
   message: string;
+  keyGenerator?: (req: Request) => string;
+  maxBuckets?: number;
 }) {
   const buckets = new Map<string, RateBucket>();
+  const maxBuckets = options.maxBuckets ?? 20_000;
 
   // Periodic cleanup to keep memory bounded
   setInterval(() => {
@@ -23,11 +26,20 @@ export function createRateLimiter(options: {
   }, Math.max(options.windowMs, 60_000)).unref();
 
   return (req: Request, res: Response, next: NextFunction): void => {
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const rawIp = (req.ip || req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/, '').trim();
+    const key = options.keyGenerator ? options.keyGenerator(req) : rawIp;
     const now = Date.now();
     const cutoff = now - options.windowMs;
 
-    const bucket = buckets.get(ip) ?? { timestamps: [] };
+    if (!buckets.has(key) && buckets.size >= maxBuckets) {
+      // Evict oldest bucket when map reaches cap to prevent unbounded memory growth
+      const firstKey = buckets.keys().next().value;
+      if (firstKey !== undefined) {
+        buckets.delete(firstKey);
+      }
+    }
+
+    const bucket = buckets.get(key) ?? { timestamps: [] };
     bucket.timestamps = bucket.timestamps.filter((t) => t > cutoff);
 
     if (bucket.timestamps.length >= options.maxRequests) {
@@ -42,7 +54,7 @@ export function createRateLimiter(options: {
     }
 
     bucket.timestamps.push(now);
-    buckets.set(ip, bucket);
+    buckets.set(key, bucket);
     next();
   };
 }

@@ -5,8 +5,11 @@ import {
   logDatabaseUnavailableOnce,
   withRlsContext,
 } from '../../db/index.ts';
-import { paymentTransactions, users } from '../../db/schema.ts';
+import { planConfigs, paymentTransactions, users } from '../../db/schema.ts';
+import { createRateLimiter } from '../middleware/rateLimiter.ts';
+import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 import {
+  DEFAULT_PLAN_SEEDS,
   getDecryptedIntegrationTokens,
   getPublicPaymentMethods,
 } from '../services/admin/platformCatalogService.ts';
@@ -27,6 +30,7 @@ import {
 } from '../services/payments/palmPesaService.ts';
 import {
   COUNTRY_MOBILE_NETWORKS,
+  convertUsdToCountryAmount,
   normalizeCountryCode,
   resolveCountryOption,
 } from '../../shared/config/paymentConfig.ts';
@@ -36,15 +40,15 @@ export const paymentRouter = Router();
 
 const ipGeoCache = new Map<string, { countryCode: string; expiresAt: number }>();
 
+const checkoutLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 15,
+  message: 'Too many checkout attempts. Please wait a few minutes and try again.',
+});
+
 function extractClientIp(req: Request): string {
-  const xff = req.headers['x-forwarded-for'];
-  const raw =
-    typeof xff === 'string'
-      ? xff.split(',')[0].trim()
-      : Array.isArray(xff) && xff[0]
-      ? xff[0].split(',')[0].trim()
-      : req.ip || '';
-  return raw.replace(/^::ffff:/, '').trim();
+  // Rely on Express req.ip (respecting `trust proxy: 1`) instead of raw client-spoofable X-Forwarded-For
+  return (req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '').trim();
 }
 
 function isPublicIpAddress(ip: string): boolean {
@@ -157,8 +161,14 @@ paymentRouter.get('/methods', async (req, res) => {
  * Strictly validates that the requested gateway + method + country is genuinely configured
  * in Admin Panel. Never produces fake completion states when credentials are missing.
  */
-paymentRouter.post('/checkout', async (req, res) => {
+paymentRouter.post('/checkout', checkoutLimiter, async (req, res) => {
   try {
+    const caller = await resolveAuthenticatedPublicUser(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Please sign in before starting a payment checkout.' });
+      return;
+    }
+
     const body = (req.body ?? {}) as {
       userUid?: string;
       userEmail?: string;
@@ -175,11 +185,8 @@ paymentRouter.post('/checkout', async (req, res) => {
       phoneNumber?: string;
     };
 
-    const userUid = typeof body.userUid === 'string' && body.userUid.trim() ? body.userUid.trim() : '';
-    if (!userUid) {
-      res.status(401).json({ error: 'Please sign in before starting a payment checkout.' });
-      return;
-    }
+    // Always bind checkout strictly to the authenticated session identity
+    const userUid = caller.uid;
 
     const detected = await detectCustomerCountry(req);
     const countryCode = normalizeCountryCode(body.countryCode || detected.countryCode);
@@ -190,20 +197,57 @@ paymentRouter.post('/checkout', async (req, res) => {
         : 'card';
     const provider = typeof body.provider === 'string' ? body.provider.trim().toLowerCase() : '';
     const currency = countryOption.currency;
-    const amount =
+    const requestedAmount =
       typeof body.amount === 'number' && Number.isFinite(body.amount)
         ? Math.max(0, Math.round(body.amount))
         : 0;
     const planTier =
       typeof body.planTier === 'string' && body.planTier.trim() ? body.planTier.trim() : 'Pay-As-You-Go';
-    const creditsAdded =
+    const requestedCredits =
       typeof body.creditsAdded === 'number' && Number.isFinite(body.creditsAdded)
         ? Math.max(0, Math.round(body.creditsAdded))
         : 25;
     const phoneNumber = typeof body.phoneNumber === 'string' ? body.phoneNumber.trim().slice(0, 30) : null;
 
+    // Server-side authoritative pricing lookup against PostgreSQL plan_configs (fallback to DEFAULT_PLAN_SEEDS)
+    const dbPlan = await withRlsContext('system', 'system_auth', async (tx) => {
+      const rows = await tx
+        .select()
+        .from(planConfigs)
+        .where(eq(planConfigs.id, planTier))
+        .limit(1);
+      return rows[0] ?? null;
+    }).catch(() => null);
+    const fallbackPlan = DEFAULT_PLAN_SEEDS.find(
+      (p) => p.id.toLowerCase() === planTier.toLowerCase()
+    );
+    const authoritativeTiers = Array.isArray(dbPlan?.tiersJson)
+      ? dbPlan.tiersJson
+      : fallbackPlan?.tiers ?? [];
+    const matchedTier =
+      authoritativeTiers.find(
+        (t) => Number(t.credits) === requestedCredits && Number(t.monthlyUsd) > 0
+      ) ?? null;
+
+    if (!matchedTier) {
+      res.status(400).json({
+        error: 'Selected plan tier or credit package is invalid. Please refresh pricing and try again.',
+      });
+      return;
+    }
+
+    const creditsAdded = Number(matchedTier.credits);
+    const amount = convertUsdToCountryAmount(Number(matchedTier.monthlyUsd), countryOption);
+
     if (amount <= 0) {
       res.status(400).json({ error: 'Invalid payment amount.' });
+      return;
+    }
+
+    if (requestedAmount > 0 && Math.abs(requestedAmount - amount) > 1) {
+      res.status(400).json({
+        error: `Price verification mismatch for ${planTier} (+${creditsAdded} credits). Please refresh pricing and retry.`,
+      });
       return;
     }
 
@@ -215,8 +259,8 @@ paymentRouter.post('/checkout', async (req, res) => {
 
     const domainCfg = await getEffectiveDomainConfig();
     const userEmail =
-      typeof body.userEmail === 'string' && body.userEmail.includes('@')
-        ? body.userEmail.trim().toLowerCase()
+      caller.email && caller.email.includes('@')
+        ? caller.email.trim().toLowerCase()
         : `guest@${domainCfg.studioDomain}`;
     const market = countryOption.region === 'east_africa' ? 'local_tz' : 'international';
     const reference = `SLX-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;

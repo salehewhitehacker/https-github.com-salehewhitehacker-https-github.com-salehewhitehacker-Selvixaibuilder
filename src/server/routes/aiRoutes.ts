@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import { validateAIBuildRequest } from '../middleware/validateInput.ts';
+import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 import {
   cancelActiveExecution,
   DuplicateExecutionError,
@@ -20,8 +21,14 @@ export const aiRouter = Router();
 
 const aiRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  maxRequests: 30,
+  maxRequests: 20,
   message: 'AI generation rate limit reached. Please wait a few minutes before sending more requests.',
+});
+
+const aiDailyIpLimiter = createRateLimiter({
+  windowMs: 24 * 60 * 60 * 1000,
+  maxRequests: 80,
+  message: 'Daily AI generation limit reached for this network. Please try again tomorrow.',
 });
 
 function mapAIErrorResponse(err: unknown): { status: number; error: string; code: string } {
@@ -101,15 +108,28 @@ aiRouter.get('/providers', async (_req, res) => {
   }
 });
 
-aiRouter.post('/generate', aiRateLimiter, validateAIBuildRequest, async (req, res) => {
+const requireAiAuth = async (
+  req: Parameters<Parameters<typeof aiRouter.post>[1]>[0],
+  res: Parameters<Parameters<typeof aiRouter.post>[1]>[1],
+  next: Parameters<Parameters<typeof aiRouter.post>[1]>[2]
+): Promise<void> => {
+  const caller = await resolveAuthenticatedPublicUser(req);
+  if (!caller) {
+    res.status(401).json({ error: 'Please sign in before running AI builds.' });
+    return;
+  }
+  res.locals.aiCaller = caller;
+  next();
+};
+
+aiRouter.post('/generate', aiRateLimiter, aiDailyIpLimiter, requireAiAuth, validateAIBuildRequest, async (req, res) => {
   try {
-    const payload = req.body as AIBuildRequest;
+    const caller = res.locals.aiCaller as { uid: string };
+    const payload: AIBuildRequest = { ...(req.body as AIBuildRequest), userId: caller.uid };
     const result = await runAIBuilder(payload);
-    if (payload.userId) {
-      qualifyAndRewardReferral(payload.userId).catch((err) => {
-        console.warn('[Referral Qualify Warning]', err instanceof Error ? err.message : err);
-      });
-    }
+    qualifyAndRewardReferral(caller.uid).catch((err) => {
+      console.warn('[Referral Qualify Warning]', err instanceof Error ? err.message : err);
+    });
     res.json(result);
   } catch (err: unknown) {
     const mapped = mapAIErrorResponse(err);
@@ -121,8 +141,9 @@ aiRouter.post('/generate', aiRateLimiter, validateAIBuildRequest, async (req, re
 });
 
 // Real-time Server-Sent Events (SSE) execution stream for genuine 8-stage build progress
-aiRouter.post('/generate/stream', aiRateLimiter, validateAIBuildRequest, async (req, res) => {
-  const payload = req.body as AIBuildRequest;
+aiRouter.post('/generate/stream', aiRateLimiter, aiDailyIpLimiter, requireAiAuth, validateAIBuildRequest, async (req, res) => {
+  const caller = res.locals.aiCaller as { uid: string };
+  const payload: AIBuildRequest = { ...(req.body as AIBuildRequest), userId: caller.uid };
   const abortController = new AbortController();
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -148,11 +169,9 @@ aiRouter.post('/generate/stream', aiRateLimiter, validateAIBuildRequest, async (
       onEvent: (evt) => writeSse('step', evt),
     });
 
-    if (payload.userId) {
-      qualifyAndRewardReferral(payload.userId).catch((err) => {
-        console.warn('[Referral Qualify Warning]', err instanceof Error ? err.message : err);
-      });
-    }
+    qualifyAndRewardReferral(caller.uid).catch((err) => {
+      console.warn('[Referral Qualify Warning]', err instanceof Error ? err.message : err);
+    });
 
     writeSse('result', result);
     res.end();
@@ -163,7 +182,12 @@ aiRouter.post('/generate/stream', aiRateLimiter, validateAIBuildRequest, async (
   }
 });
 
-aiRouter.post('/cancel', (req, res) => {
+aiRouter.post('/cancel', async (req, res) => {
+  const caller = await resolveAuthenticatedPublicUser(req);
+  if (!caller) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
   const runId = typeof req.body?.runId === 'string' ? req.body.runId.trim() : '';
   if (!runId || runId.length > 120) {
     res.status(400).json({ error: 'Valid runId is required.' });
@@ -173,8 +197,13 @@ aiRouter.post('/cancel', (req, res) => {
   res.json({ ok: true, runId, cancelled });
 });
 
-aiRouter.post('/generate-images', aiRateLimiter, async (req, res) => {
+aiRouter.post('/generate-images', aiRateLimiter, aiDailyIpLimiter, async (req, res) => {
   try {
+    const caller = await resolveAuthenticatedPublicUser(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Please sign in before generating images.' });
+      return;
+    }
     const body = (req.body ?? {}) as {
       prompt?: string;
       count?: number;

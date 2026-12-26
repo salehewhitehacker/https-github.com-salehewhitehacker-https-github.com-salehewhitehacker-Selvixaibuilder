@@ -51,6 +51,11 @@ export interface DeploymentExecutionResult {
   deployment: PublishedDeploymentDTO | null;
 }
 
+async function buildAuthFetchHeaders(json = false): Promise<Record<string, string>> {
+  const authHeaders = await getPublicAuthBearerHeader();
+  return json ? { 'Content-Type': 'application/json', ...authHeaders } : authHeaders;
+}
+
 export async function fetchWorkspaceAnalytics(params: {
   ownerUid: string;
   projectId?: string;
@@ -66,14 +71,20 @@ export async function fetchWorkspaceAnalytics(params: {
   if (params.from) qs.set('from', params.from);
   if (params.to) qs.set('to', params.to);
 
-  const res = await fetch(`/api/analytics/overview?${qs.toString()}`);
+  const res = await fetch(`/api/analytics/overview?${qs.toString()}`, {
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(false),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to load workspace analytics.');
   return data.overview;
 }
 
 export async function fetchDeploymentInfrastructure(): Promise<DeploymentInfrastructureStatusDTO> {
-  const res = await fetch('/api/deployments/infrastructure');
+  const res = await fetch('/api/deployments/infrastructure', {
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(false),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to inspect Selvix hosting status.');
   return data.infrastructure;
@@ -90,7 +101,8 @@ export async function inspectDeploymentWorkspace(payload: {
     `/api/deployments/workspace/${encodeURIComponent(payload.projectId)}/inspect`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: await buildAuthFetchHeaders(true),
       body: JSON.stringify(payload),
     }
   );
@@ -117,7 +129,8 @@ export async function updateDeploymentBuildConfig(payload: {
   const { projectId, ...rest } = payload;
   const res = await fetch(`/api/deployments/config/${encodeURIComponent(projectId)}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(true),
     body: JSON.stringify(rest),
   });
   const data = await res.json().catch(() => ({}));
@@ -137,7 +150,8 @@ export async function deployProjectNative(payload: {
 }): Promise<DeploymentExecutionResult> {
   const res = await fetch('/api/deployments/publish', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(true),
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
@@ -155,7 +169,8 @@ export async function redeployProjectNative(payload: {
 }): Promise<DeploymentExecutionResult> {
   const res = await fetch('/api/deployments/redeploy', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(true),
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
@@ -170,7 +185,8 @@ export async function rollbackProjectNative(payload: {
 }): Promise<{ run: DeploymentRunDTO; deployment: PublishedDeploymentDTO }> {
   const res = await fetch('/api/deployments/rollback', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(true),
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
@@ -187,7 +203,11 @@ export async function deleteProjectDeploymentNative(params: {
   if (params.runId) qs.set('runId', params.runId);
   const res = await fetch(
     `/api/deployments/${encodeURIComponent(params.projectId)}?${qs.toString()}`,
-    { method: 'DELETE' }
+    {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: await buildAuthFetchHeaders(false),
+    }
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to delete deployment.');
@@ -209,7 +229,10 @@ export async function publishProjectLive(payload: {
 export async function fetchProjectDeployment(
   projectId: string
 ): Promise<PublishedDeploymentDTO | null> {
-  const res = await fetch(`/api/deployments/by-project/${encodeURIComponent(projectId)}`);
+  const res = await fetch(`/api/deployments/by-project/${encodeURIComponent(projectId)}`, {
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(false),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) return null;
   return data.deployment ?? null;
@@ -219,7 +242,10 @@ export async function fetchPublishedDeployments(
   ownerUid?: string
 ): Promise<PublishedDeploymentDTO[]> {
   const qs = ownerUid ? `?ownerUid=${encodeURIComponent(ownerUid)}` : '';
-  const res = await fetch(`/api/deployments/list${qs}`);
+  const res = await fetch(`/api/deployments/list${qs}`, {
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(false),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) return [];
   return data.deployments ?? [];
@@ -233,7 +259,10 @@ export async function checkDeploymentSlugAvailability(params: {
   const qs = new URLSearchParams({ slug: params.slug });
   if (params.projectId) qs.set('projectId', params.projectId);
   if (params.name) qs.set('name', params.name);
-  const res = await fetch(`/api/deployments/slug/check?${qs.toString()}`);
+  const res = await fetch(`/api/deployments/slug/check?${qs.toString()}`, {
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(false),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to check subdomain availability.');
   return data as SlugAvailabilityDTO;
@@ -246,7 +275,8 @@ export async function generateUniqueDeploymentSlug(params: {
 }): Promise<SlugAvailabilityDTO> {
   const res = await fetch('/api/deployments/slug/generate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(true),
     body: JSON.stringify(params),
   });
   const data = await res.json().catch(() => ({}));
@@ -260,7 +290,8 @@ export async function unpublishProjectDeploymentNative(params: {
 }): Promise<{ ok: boolean; deployment: PublishedDeploymentDTO | null }> {
   const res = await fetch(`/api/deployments/${encodeURIComponent(params.projectId)}/unpublish`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(true),
     body: JSON.stringify({ ownerUid: params.ownerUid }),
   });
   const data = await res.json().catch(() => ({}));
@@ -275,7 +306,8 @@ export async function verifyProductionDeploymentUrl(params: {
 }): Promise<ProductionUrlVerificationDTO> {
   const res = await fetch(`/api/deployments/${encodeURIComponent(params.projectId)}/verify-url`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(true),
     body: JSON.stringify({ slug: params.slug, customDomain: params.customDomain || null }),
   });
   const data = await res.json().catch(() => ({}));
@@ -292,7 +324,8 @@ export async function verifyCustomDomainNative(params: {
     `/api/deployments/${encodeURIComponent(params.projectId)}/custom-domain/verify`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: await buildAuthFetchHeaders(true),
       body: JSON.stringify({
         ownerUid: params.ownerUid,
         customDomain: params.customDomain,
@@ -311,7 +344,11 @@ export async function removeCustomDomainNative(params: {
   const qs = new URLSearchParams({ ownerUid: params.ownerUid });
   const res = await fetch(
     `/api/deployments/${encodeURIComponent(params.projectId)}/custom-domain?${qs.toString()}`,
-    { method: 'DELETE' }
+    {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: await buildAuthFetchHeaders(false),
+    }
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to remove custom domain.');
@@ -353,7 +390,8 @@ export async function submitPaymentCheckout(payload: {
 }> {
   const res = await fetch('/api/payments/checkout', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(true),
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
@@ -378,7 +416,10 @@ export async function checkPalmPesaPaymentStatus(
   error?: string;
 }> {
   const qs = userUid ? `?userUid=${encodeURIComponent(userUid)}` : '';
-  const res = await fetch(`/api/payments/palmpesa/status/${encodeURIComponent(orderId)}${qs}`);
+  const res = await fetch(`/api/payments/palmpesa/status/${encodeURIComponent(orderId)}${qs}`, {
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(false),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok && !data.providerStatus) {
     throw new Error(data.error || 'Failed to check Selcom Pay payment status.');
@@ -394,7 +435,10 @@ export async function fetchReferralOfferInfo(): Promise<ReferralSettingsDTO> {
 }
 
 export async function fetchReferralSummary(uid: string): Promise<ReferralSummaryDTO> {
-  const res = await fetch(`/api/referrals/me?uid=${encodeURIComponent(uid)}`);
+  const res = await fetch(`/api/referrals/me?uid=${encodeURIComponent(uid)}`, {
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(false),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to load referral summary.');
   return data;
@@ -407,7 +451,8 @@ export async function claimReferralInviteCode(params: {
 }): Promise<{ ok: boolean; status: string; message: string }> {
   const res = await fetch('/api/referrals/claim', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(true),
     body: JSON.stringify(params),
   });
   const data = await res.json().catch(() => ({}));
@@ -421,7 +466,10 @@ export async function fetchWatermarkEntitlements(
 ): Promise<WatermarkEntitlementDTO> {
   const qs = new URLSearchParams({ uid: uid || '' });
   if (projectId) qs.set('projectId', projectId);
-  const res = await fetch(`/api/auth/entitlements?${qs.toString()}`);
+  const res = await fetch(`/api/auth/entitlements?${qs.toString()}`, {
+    credentials: 'include',
+    headers: await buildAuthFetchHeaders(false),
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.entitlements) {
     throw new Error(data.error || 'Failed to verify watermark entitlements.');

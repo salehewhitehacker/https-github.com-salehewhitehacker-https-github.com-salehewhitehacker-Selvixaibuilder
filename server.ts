@@ -43,8 +43,17 @@ function resolveDistDir(): string {
 
 async function startServer() {
   const app = express();
-  app.set('trust proxy', 1);
+  app.set('trust proxy', isProd ? ['loopback', 'linklocal', 'uniquelocal'] : false);
   app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    if (isProd) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+    }
+    next();
+  });
   app.use(
     compression({
       threshold: 1024,
@@ -60,6 +69,18 @@ async function startServer() {
   // Route wildcard *.selvixtech.online & custom domains directly before studio routes
   // (studio host builder.selvixtech.online, localhost, and *.run.app pass straight through)
   app.use(createHostnameRoutingMiddleware());
+
+  // Enforce strict anti-clickjacking headers on production studio routes only
+  // (preserves AI Studio dev preview iframe and leaves /app/* sandbox CSP untouched)
+  if (isProd) {
+    app.use((req, res, next) => {
+      if (!req.path.startsWith('/app')) {
+        res.setHeader('X-Frame-Options', 'DENY');
+        res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+      }
+      next();
+    });
+  }
 
   const multimodalJsonParser = express.json({ limit: '30mb' });
   app.use('/api/uploads', multimodalJsonParser, uploadRouter);
@@ -93,13 +114,15 @@ async function startServer() {
         process.env.GROQ_API_KEY?.trim()
     );
     const firebaseConfigured = isFirebaseAdminConfigured();
+    if (dbHealth.error) {
+      console.error('[SELVIX Health] Database check error:', dbHealth.error);
+    }
     res.status(200).json({
       ok: true,
       status: dbHealth.connected ? 'healthy' : 'degraded',
       service: 'SELVIX AI BUILDER',
       databaseConfigured: dbHealth.configured,
       databaseConnected: dbHealth.connected,
-      ...(dbHealth.error ? { databaseError: dbHealth.error } : {}),
       aiConfigured,
       firebaseConfigured,
     });

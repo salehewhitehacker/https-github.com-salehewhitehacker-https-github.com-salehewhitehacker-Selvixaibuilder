@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { isDatabaseUnavailableError, logDatabaseUnavailableOnce } from '../../db/index.ts';
+import { createRateLimiter } from '../middleware/rateLimiter.ts';
+import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 import {
   claimReferralInvite,
   ensureReferralSettingsSeeded,
@@ -9,15 +11,14 @@ import {
 
 export const referralRouter = Router();
 
-function extractClientIp(req: {
-  ip?: string;
-  headers: Record<string, string | string[] | undefined>;
-}): string {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.trim()) {
-    return fwd.split(',')[0].trim();
-  }
-  return req.ip || '127.0.0.1';
+const referralClaimLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  maxRequests: 5,
+  message: 'Too many referral claim attempts. Please try again later.',
+});
+
+function extractClientIp(req: { ip?: string; socket?: { remoteAddress?: string } }): string {
+  return (req.ip || req.socket?.remoteAddress || '127.0.0.1').replace(/^::ffff:/, '').trim();
 }
 
 /**
@@ -40,17 +41,17 @@ referralRouter.get('/offer-info', async (_req, res) => {
 });
 
 /**
- * GET /api/referrals/me?uid=...
- * Returns user's unique invite code, live referral counts, earned credits, and history.
+ * GET /api/referrals/me
+ * Returns the signed-in user's unique invite code, live referral counts, earned credits, and history.
  */
 referralRouter.get('/me', async (req, res) => {
   try {
-    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
-    if (!uid) {
-      res.status(400).json({ error: 'User UID is required.' });
+    const caller = await resolveAuthenticatedPublicUser(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required to view referral details.' });
       return;
     }
-    const summary = await getReferralSummaryForUser(uid);
+    const summary = await getReferralSummaryForUser(caller.uid);
     res.json(summary);
   } catch (err) {
     console.error('[Referral Summary Error]', err);
@@ -60,24 +61,27 @@ referralRouter.get('/me', async (req, res) => {
 
 /**
  * POST /api/referrals/claim
- * Attributed when a user visits /invite/:code and signs up / syncs workspace.
+ * Attributed when an authenticated user signs up / syncs workspace after visiting /invite/:code.
  */
-referralRouter.post('/claim', async (req, res) => {
+referralRouter.post('/claim', referralClaimLimiter, async (req, res) => {
   try {
+    const caller = await resolveAuthenticatedPublicUser(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required to claim a referral invite.' });
+      return;
+    }
     const body = (req.body ?? {}) as Record<string, unknown>;
     const code = typeof body.code === 'string' ? body.code.trim() : '';
-    const uid = typeof body.uid === 'string' ? body.uid.trim() : '';
-    const email = typeof body.email === 'string' ? body.email.trim() : '';
 
-    if (!code || !uid || !email) {
-      res.status(400).json({ error: 'code, uid, and email are required.' });
+    if (!code) {
+      res.status(400).json({ error: 'Referral code is required.' });
       return;
     }
 
     const result = await claimReferralInvite({
       code,
-      referredUid: uid,
-      referredEmail: email,
+      referredUid: caller.uid,
+      referredEmail: caller.email,
       ipAddress: extractClientIp(req),
     });
 
@@ -90,16 +94,16 @@ referralRouter.post('/claim', async (req, res) => {
 
 /**
  * POST /api/referrals/qualify
- * Promotes a pending referral to rewarded when the invited user runs AI.
+ * Promotes a pending referral to rewarded when the signed-in invited user runs AI.
  */
-referralRouter.post('/qualify', async (req, res) => {
+referralRouter.post('/qualify', referralClaimLimiter, async (req, res) => {
   try {
-    const uid = typeof req.body?.uid === 'string' ? req.body.uid.trim() : '';
-    if (!uid) {
-      res.status(400).json({ error: 'uid is required.' });
+    const caller = await resolveAuthenticatedPublicUser(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    const result = await qualifyAndRewardReferral(uid);
+    const result = await qualifyAndRewardReferral(caller.uid);
     res.json(result);
   } catch (err) {
     console.error('[Referral Qualify Error]', err);

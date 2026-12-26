@@ -29,11 +29,33 @@ export function isValidPlatformRole(value: unknown): value is PlatformRole {
 }
 
 export function extractClientIp(req: Request): string {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
+  // Rely exclusively on Express req.ip, which respects `app.set('trust proxy', 1)`
+  // so client-supplied X-Forwarded-For headers cannot bypass rate limits.
+  const raw = req.ip || req.socket?.remoteAddress || 'unknown';
+  return raw.replace(/^::ffff:/, '').trim() || 'unknown';
+}
+
+export async function isUserAdminRole(uid: string): Promise<boolean> {
+  if (!uid) return false;
+  try {
+    return await withRlsContext(uid, 'system_auth', async (tx) => {
+      const userRows = await tx
+        .select({ id: users.id, status: users.status })
+        .from(users)
+        .where(eq(users.uid, uid))
+        .limit(1);
+      if (!userRows[0] || userRows[0].status === 'suspended') return false;
+      const roleRows = await tx
+        .select({ role: userRoles.role })
+        .from(userRoles)
+        .where(eq(userRoles.userId, userRows[0].id))
+        .limit(1);
+      const role = roleRows[0]?.role;
+      return role === 'super_admin' || role === 'admin' || role === 'support';
+    });
+  } catch {
+    return false;
   }
-  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 // Strict Login Brute-Force Rate Limiter (5 failed attempts -> 15 min lockout)

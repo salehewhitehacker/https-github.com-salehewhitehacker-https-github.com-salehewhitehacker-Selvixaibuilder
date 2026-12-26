@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { Router, type Request, type Response } from 'express';
-import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import QRCode from 'qrcode';
 import { adminAuth } from '../../lib/firebase-admin.ts';
 import {
@@ -48,6 +48,7 @@ import {
   DEFAULT_OWNER_EMAIL,
   checkLoginRateLimit,
   extractClientIp,
+  isUserAdminRole,
   issueAdminSession,
   recordLoginFailure,
   requireAdminAuth,
@@ -56,8 +57,59 @@ import {
   revokeAdminSession,
   syncUserWithDefaultRole,
 } from '../middleware/adminAuth.ts';
+import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import { recordAuditLog } from '../services/admin/auditService.ts';
 import { getEffectiveDomainConfig } from '../services/deployment/domainManagementService.ts';
+
+const registerIpLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  maxRequests: 5,
+  message: 'Akaunti nyingi zimeundwa kutoka mtandao wako. Tafadhali jaribu tena baada ya saa 1.',
+});
+
+const registerDailyLimiter = createRateLimiter({
+  windowMs: 24 * 60 * 60 * 1000,
+  maxRequests: 10,
+  message: 'Umefika kikomo cha usajili kwa leo. Tafadhali jaribu tena kesho.',
+});
+
+const loginIpLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 25,
+  message: 'Majaribio mengi mno ya kuingia kutoka mtandao wako. Subiri dakika 15.',
+});
+
+const otpRequestIpLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 5,
+  message: 'Maombi mengi mno ya OTP kutoka mtandao wako. Subiri dakika 15.',
+});
+
+const otpRequestEmailLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 3,
+  keyGenerator: (req) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    return `otp-req-email:${email || 'unknown'}`;
+  },
+  message: 'Kama barua pepe hii imesajiliwa, tayari OTP imetumwa hivi karibuni. Subiri dakika 15.',
+});
+
+const otpVerifyIpLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  message: 'Majaribio mengi mno ya kuthibitisha OTP. Subiri dakika 15.',
+});
+
+const otpVerifyEmailLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 6,
+  keyGenerator: (req) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    return `otp-ver-email:${email || 'unknown'}`;
+  },
+  message: 'Majaribio mengi mno ya OTP kwa akaunti hii. Omba OTP mpya baada ya dakika 15.',
+});
 import {
   deleteOwnedUserProject,
   getWatermarkEntitlements,
@@ -1677,9 +1729,18 @@ publicAuthRouter.post('/firebase-verify', async (req, res) => {
  */
 publicAuthRouter.get('/entitlements', async (req, res) => {
   try {
-    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const identity = await resolveAuthenticatedPublicUser(req);
+    if (!identity) {
+      res.status(401).json({ error: 'Authentication required to verify workspace entitlements.' });
+      return;
+    }
+    const requestedUid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const isAdmin = requestedUid && requestedUid !== identity.uid
+      ? await isUserAdminRole(identity.uid)
+      : false;
+    const targetUid = isAdmin ? requestedUid : identity.uid;
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : undefined;
-    const entitlements = await getWatermarkEntitlements(uid, projectId);
+    const entitlements = await getWatermarkEntitlements(targetUid, projectId);
     res.json({ ok: true, entitlements });
   } catch (err) {
     if (isDatabaseUnavailableError(err)) {
@@ -2565,10 +2626,18 @@ publicAuthRouter.get(['/github/callback', '/github/callback/'], handleGitHubOAut
  * POST /api/auth/register
  * Normal Email & Password account creation backed by PostgreSQL + automatic Welcome Email.
  */
-publicAuthRouter.post('/register', async (req, res) => {
+publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, async (req, res) => {
   const ipAddress = extractClientIp(req);
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
+    // Silent bot honeypot rejection
+    if (
+      (typeof body.website === 'string' && body.website.trim().length > 0) ||
+      (typeof body.companyUrl === 'string' && body.companyUrl.trim().length > 0)
+    ) {
+      res.status(400).json({ error: 'Imeshindwa kufungua akaunti. Tafadhali jaribu tena.' });
+      return;
+    }
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
@@ -2604,9 +2673,10 @@ publicAuthRouter.post('/register', async (req, res) => {
     });
 
     if (existingCheck.authRow?.passwordHash || existingCheck.userRow) {
+      recordLoginFailure(rateKey);
       res.status(409).json({
         error:
-          'Akaunti yenye barua pepe hii tayari ipo. Badili kwenda Ingia (Log in) au tumia Umesahau nenosiri.',
+          'Hatuwezi kukamilisha usajili kwa barua pepe hii. Ikiwa tayari una akaunti, tafadhali ingia (Log in) au tumia Umesahau nenosiri.',
       });
       return;
     }
@@ -2718,7 +2788,7 @@ publicAuthRouter.post('/register', async (req, res) => {
  * POST /api/auth/login
  * Verifies email & password against PostgreSQL user_auth_accounts (with Firebase legacy fallback signal).
  */
-publicAuthRouter.post('/login', async (req, res) => {
+publicAuthRouter.post('/login', loginIpLimiter, async (req, res) => {
   const ipAddress = extractClientIp(req);
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -2856,7 +2926,11 @@ publicAuthRouter.post('/login', async (req, res) => {
  * Generates a 6-digit numeric OTP, stores its SHA-256 hash + 15-min expiry in PostgreSQL,
  * and sends it to the user's email.
  */
-publicAuthRouter.post('/forgot-password/request-otp', async (req, res) => {
+publicAuthRouter.post(
+  '/forgot-password/request-otp',
+  otpRequestIpLimiter,
+  otpRequestEmailLimiter,
+  async (req, res) => {
   const ipAddress = extractClientIp(req);
   try {
     const email =
@@ -2902,13 +2976,14 @@ publicAuthRouter.post('/forgot-password/request-otp', async (req, res) => {
     }
 
     if (!userRecord) {
-      // Do not reveal account absence; respond safely
+      // Do not reveal account absence; return the exact same response shape & wording
       res.json({
         ok: true,
-        emailSent: false,
+        emailSent: true,
         emailConfigured: true,
         expiresInMinutes: 15,
-        message: `Kama barua pepe ${email} imesajiliwa, namba ya OTP yenye tarakimu 6 imetumwa.`,
+        message:
+          'Kama barua pepe hii imesajiliwa, namba ya OTP yenye tarakimu 6 imetumwa. Angalia Inbox au Spam.',
       });
       return;
     }
@@ -2939,30 +3014,28 @@ publicAuthRouter.post('/forgot-password/request-otp', async (req, res) => {
       expiresMinutes: 15,
     });
 
-    if (!mailRes.configured) {
-      res.status(503).json({
-        error:
-          'Huduma ya barua pepe (SMTP) haijasanidiwa bado kwenye seva. Tafadhali weka mipangilio ya cPanel Email (SMTP_HOST, SMTP_USER, SMTP_PASS) ili OTP zitumwe.',
-        emailConfigured: false,
-      });
-      return;
-    }
-
-    if (!mailRes.sent) {
-      res.status(502).json({
-        error: `Imeshindwa kutuma OTP kwenda ${email}: ${mailRes.error || 'Angalia mipangilio ya SMTP.'}`,
-        emailConfigured: true,
-      });
-      return;
-    }
-
-    res.json({
+    const genericOtpResponse = {
       ok: true,
       emailSent: true,
       emailConfigured: true,
       expiresInMinutes: 15,
-      message: `Namba ya OTP yenye tarakimu 6 imetumwa kwenda ${email}. Angalia Inbox au Spam.`,
-    });
+      message:
+        'Kama barua pepe hii imesajiliwa, namba ya OTP yenye tarakimu 6 imetumwa. Angalia Inbox au Spam.',
+    };
+
+    if (!mailRes.configured) {
+      console.warn('[Request OTP] Email provider not configured on server.');
+      res.json(genericOtpResponse);
+      return;
+    }
+
+    if (!mailRes.sent) {
+      console.warn('[Request OTP] Email delivery failed (details hidden from client).');
+      res.json(genericOtpResponse);
+      return;
+    }
+
+    res.json(genericOtpResponse);
   } catch (err) {
     console.error('[Request OTP Error]', err);
     res.status(500).json({ error: 'Imeshindwa kuandaa namba ya OTP. Jaribu tena.' });
@@ -2973,7 +3046,11 @@ publicAuthRouter.post('/forgot-password/request-otp', async (req, res) => {
  * POST /api/auth/forgot-password/verify-otp
  * Verifies 6-digit numeric OTP and resets user's password in PostgreSQL (+ Firebase if present).
  */
-publicAuthRouter.post('/forgot-password/verify-otp', async (req, res) => {
+publicAuthRouter.post(
+  '/forgot-password/verify-otp',
+  otpVerifyIpLimiter,
+  otpVerifyEmailLimiter,
+  async (req, res) => {
   const ipAddress = extractClientIp(req);
   try {
     const email =
@@ -3037,13 +3114,31 @@ publicAuthRouter.post('/forgot-password/verify-otp', async (req, res) => {
     }
 
     const candidateHash = hashSessionToken(`svx-otp:${email}:${otpCode}`);
-    if (!constantTimeCompare(candidateHash, latestOtp.otpHash)) {
-      await withRlsContext('system', 'system_auth', async (tx) => {
-        await tx
-          .update(passwordResetOtps)
-          .set({ attempts: latestOtp.attempts + 1 })
-          .where(eq(passwordResetOtps.id, latestOtp.id));
+    // Atomic increment BEFORE checking hash so parallel requests cannot bypass the 5-attempt cap
+    const attemptReservation = await withRlsContext('system', 'system_auth', async (tx) => {
+      const updated = await tx
+        .update(passwordResetOtps)
+        .set({ attempts: sql`${passwordResetOtps.attempts} + 1` })
+        .where(
+          and(
+            eq(passwordResetOtps.id, latestOtp.id),
+            isNull(passwordResetOtps.usedAt),
+            lt(passwordResetOtps.attempts, 5)
+          )
+        )
+        .returning({ attempts: passwordResetOtps.attempts, otpHash: passwordResetOtps.otpHash });
+      return updated[0] ?? null;
+    });
+
+    if (!attemptReservation) {
+      recordLoginFailure(rateKey);
+      res.status(429).json({
+        error: 'Umekosea OTP mara 5. Tafadhali omba namba mpya ya OTP.',
       });
+      return;
+    }
+
+    if (!constantTimeCompare(candidateHash, attemptReservation.otpHash)) {
       recordLoginFailure(rateKey);
       res.status(400).json({ error: 'Namba ya OTP si sahihi. Hakikisha na ujaribu tena.' });
       return;

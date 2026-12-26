@@ -50,6 +50,38 @@ import {
   validateIncomingHostname,
 } from '../services/deployment/vpsInfrastructure.ts';
 import { sendDeploymentLiveEmail } from '../services/emailService.ts';
+import { isUserAdminRole } from '../middleware/adminAuth.ts';
+import { createRateLimiter } from '../middleware/rateLimiter.ts';
+import {
+  resolveAuthenticatedPublicUser,
+  type ResolvedPublicIdentity,
+} from '../services/publicSessionService.ts';
+
+const deployPublishLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 15,
+  message: 'Too many deployment requests. Please wait a few minutes before publishing again.',
+});
+
+async function requireDeploymentUser(
+  req: Request,
+  res: Response
+): Promise<ResolvedPublicIdentity | null> {
+  const caller = await resolveAuthenticatedPublicUser(req);
+  if (!caller) {
+    res.status(401).json({ error: 'Authentication required. Please sign in to manage deployments.' });
+    return null;
+  }
+  return caller;
+}
+
+const PUBLISHED_APP_SANDBOX_CSP = [
+  'sandbox allow-scripts allow-forms allow-popups allow-downloads allow-modals',
+  "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'",
+  "frame-ancestors 'self'",
+  "base-uri 'none'",
+  "form-action 'self' https:",
+].join('; ');
 
 async function notifyOwnerDeploymentLive(params: {
   ownerUid: string;
@@ -157,9 +189,23 @@ async function buildOfflineWorkspaceFallback(params: {
  * GET /api/deployments/infrastructure
  * Returns current Selvix Hosting status (local development mode vs connected Linux VPS + Docker + Nginx + Cloudflare).
  */
-deploymentRouter.get('/infrastructure', async (_req, res) => {
+deploymentRouter.get('/infrastructure', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const status = await getDeploymentInfrastructureStatus();
+    const isAdmin = await isUserAdminRole(caller.uid);
+    if (!isAdmin) {
+      res.json({
+        infrastructure: {
+          ...status,
+          noticeMessage: status.vpsConfigured
+            ? `Connected to Selvix hosting node for *.${status.hostingBaseDomain} deployments.`
+            : status.noticeMessage,
+        },
+      });
+      return;
+    }
     res.json({ infrastructure: status });
   } catch (err) {
     console.error('[Deployment Infrastructure Error]', err);
@@ -173,11 +219,10 @@ deploymentRouter.get('/infrastructure', async (_req, res) => {
  */
 deploymentRouter.get('/workspace/:projectId', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const projectId = req.params.projectId.trim().slice(0, 120);
-    const ownerUid =
-      typeof req.query.ownerUid === 'string' && req.query.ownerUid.trim()
-        ? req.query.ownerUid.trim().slice(0, 120)
-        : 'local-user';
+    const ownerUid = caller.uid;
     const fallbackName =
       typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 120) : undefined;
     const fallbackSlug =
@@ -237,6 +282,8 @@ deploymentRouter.get('/workspace/:projectId', async (req, res) => {
  */
 deploymentRouter.post('/workspace/:projectId/inspect', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const projectId = req.params.projectId.trim().slice(0, 120);
     const body = (req.body ?? {}) as {
       ownerUid?: string;
@@ -244,10 +291,7 @@ deploymentRouter.post('/workspace/:projectId/inspect', async (req, res) => {
       slug?: string;
       files?: Array<{ path: string; content: string }>;
     };
-    const ownerUid =
-      typeof body.ownerUid === 'string' && body.ownerUid.trim()
-        ? body.ownerUid.trim().slice(0, 120)
-        : 'local-user';
+    const ownerUid = caller.uid;
 
     const data = await getProjectDeploymentDashboardData({
       projectId,
@@ -310,6 +354,8 @@ deploymentRouter.post('/workspace/:projectId/inspect', async (req, res) => {
  */
 deploymentRouter.patch('/config/:projectId', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const projectId = req.params.projectId.trim().slice(0, 120);
     const body = (req.body ?? {}) as {
       ownerUid?: string;
@@ -326,12 +372,9 @@ deploymentRouter.patch('/config/:projectId', async (req, res) => {
       envVarKeys?: Array<{ key: string; isSecret: boolean }>;
     };
 
-    const ownerUid =
-      typeof body.ownerUid === 'string' && body.ownerUid.trim()
-        ? body.ownerUid.trim().slice(0, 120)
-        : '';
-    if (!projectId || !ownerUid) {
-      res.status(400).json({ error: 'Project ID and owner UID are required.' });
+    const ownerUid = caller.uid;
+    if (!projectId) {
+      res.status(400).json({ error: 'Project ID is required.' });
       return;
     }
 
@@ -373,8 +416,10 @@ deploymentRouter.patch('/config/:projectId', async (req, res) => {
  * POST /api/deployments/publish
  * Native 8-step Selvix deployment workflow (zero Vercel / Netlify integrations).
  */
-deploymentRouter.post('/publish', async (req, res) => {
+deploymentRouter.post('/publish', deployPublishLimiter, async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       projectId?: string;
       ownerUid?: string;
@@ -390,10 +435,7 @@ deploymentRouter.post('/publish', async (req, res) => {
       typeof body.projectId === 'string' && body.projectId.trim()
         ? body.projectId.trim().slice(0, 120)
         : '';
-    const ownerUid =
-      typeof body.ownerUid === 'string' && body.ownerUid.trim()
-        ? body.ownerUid.trim().slice(0, 120)
-        : 'local-user';
+    const ownerUid = caller.uid;
     const title =
       typeof body.title === 'string' && body.title.trim()
         ? body.title.trim().slice(0, 100)
@@ -460,8 +502,10 @@ deploymentRouter.post('/publish', async (req, res) => {
  * POST /api/deployments/redeploy
  * Triggers a clean rebuild & redeploy using the latest files or stored project snapshot.
  */
-deploymentRouter.post('/redeploy', async (req, res) => {
+deploymentRouter.post('/redeploy', deployPublishLimiter, async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       projectId?: string;
       ownerUid?: string;
@@ -475,10 +519,7 @@ deploymentRouter.post('/redeploy', async (req, res) => {
       typeof body.projectId === 'string' && body.projectId.trim()
         ? body.projectId.trim().slice(0, 120)
         : '';
-    const ownerUid =
-      typeof body.ownerUid === 'string' && body.ownerUid.trim()
-        ? body.ownerUid.trim().slice(0, 120)
-        : 'local-user';
+    const ownerUid = caller.uid;
 
     if (!projectId) {
       res.status(400).json({ error: 'Project ID is required to redeploy.' });
@@ -534,17 +575,19 @@ deploymentRouter.post('/redeploy', async (req, res) => {
  */
 deploymentRouter.post('/rollback', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       projectId?: string;
       ownerUid?: string;
       runId?: string;
     };
     const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
-    const ownerUid = typeof body.ownerUid === 'string' ? body.ownerUid.trim() : '';
+    const ownerUid = caller.uid;
     const runId = typeof body.runId === 'string' ? body.runId.trim() : '';
 
-    if (!projectId || !ownerUid || !runId) {
-      res.status(400).json({ error: 'Project ID, owner UID, and target run ID are required.' });
+    if (!projectId || !runId) {
+      res.status(400).json({ error: 'Project ID and target run ID are required.' });
       return;
     }
 
@@ -582,18 +625,17 @@ deploymentRouter.post('/rollback', async (req, res) => {
  */
 deploymentRouter.delete('/:projectId', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const projectId = req.params.projectId.trim().slice(0, 120);
-    const ownerUid =
-      (typeof req.query.ownerUid === 'string' && req.query.ownerUid.trim()) ||
-      (typeof req.body?.ownerUid === 'string' && req.body.ownerUid.trim()) ||
-      '';
+    const ownerUid = caller.uid;
     const runId =
       typeof req.query.runId === 'string' && req.query.runId.trim()
         ? req.query.runId.trim()
         : undefined;
 
-    if (!projectId || !ownerUid) {
-      res.status(400).json({ error: 'Project ID and owner UID are required to delete deployment.' });
+    if (!projectId) {
+      res.status(400).json({ error: 'Project ID is required to delete deployment.' });
       return;
     }
 
@@ -628,15 +670,25 @@ deploymentRouter.delete('/:projectId', async (req, res) => {
  */
 deploymentRouter.get('/by-project/:projectId', async (req, res) => {
   try {
-    const projectId = req.params.projectId;
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
+    const projectId = req.params.projectId.trim().slice(0, 120);
+    const isAdmin = await isUserAdminRole(caller.uid);
     const domainCfg = await getEffectiveDomainConfig();
     const baseDomain = domainCfg.publishDomain;
 
-    const deployment = await withRlsContext('public', 'system_analytics', async (tx) => {
+    const deployment = await withRlsContext(caller.uid, 'system_analytics', async (tx) => {
       const rows = await tx
         .select()
         .from(publishedDeployments)
-        .where(eq(publishedDeployments.projectId, projectId))
+        .where(
+          isAdmin
+            ? eq(publishedDeployments.projectId, projectId)
+            : and(
+                eq(publishedDeployments.projectId, projectId),
+                eq(publishedDeployments.ownerUid, caller.uid)
+              )
+        )
         .orderBy(desc(publishedDeployments.updatedAt));
       return rows[0] ? toPublishedDto(rows[0], baseDomain) : null;
     });
@@ -657,28 +709,27 @@ deploymentRouter.get('/by-project/:projectId', async (req, res) => {
  */
 deploymentRouter.get('/list', async (req, res) => {
   try {
-    const ownerUid =
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
+    const requestedOwner =
       typeof req.query.ownerUid === 'string' && req.query.ownerUid.trim()
         ? req.query.ownerUid.trim()
-        : '';
+        : caller.uid;
+    const isAdmin = await isUserAdminRole(caller.uid);
+    const targetOwnerUid = isAdmin ? requestedOwner : caller.uid;
     const domainCfg = await getEffectiveDomainConfig();
     const baseDomain = domainCfg.publishDomain;
 
     const deployments = await withRlsContext(
-      ownerUid || 'public',
+      caller.uid,
       'system_analytics',
       async (tx) => {
-        const rows = ownerUid
-          ? await tx
-              .select()
-              .from(publishedDeployments)
-              .where(eq(publishedDeployments.ownerUid, ownerUid))
-              .orderBy(desc(publishedDeployments.updatedAt))
-          : await tx
-              .select()
-              .from(publishedDeployments)
-              .orderBy(desc(publishedDeployments.updatedAt))
-              .limit(25);
+        const rows = await tx
+          .select()
+          .from(publishedDeployments)
+          .where(eq(publishedDeployments.ownerUid, targetOwnerUid))
+          .orderBy(desc(publishedDeployments.updatedAt))
+          .limit(50);
         return rows.map((row) => toPublishedDto(row, baseDomain));
       }
     );
@@ -780,9 +831,7 @@ publicAppRouter.get('/:slug', async (req, res) => {
     }
 
     const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : 'browser';
-    const fwd = req.headers['x-forwarded-for'];
-    const clientIp =
-      typeof fwd === 'string' && fwd.trim() ? fwd.split(',')[0].trim() : req.ip || '127.0.0.1';
+    const clientIp = (req.ip || req.socket?.remoteAddress || '127.0.0.1').replace(/^::ffff:/, '').trim();
     const visitorHash = hashVisitorId(clientIp, ua);
     const referrer = typeof req.headers.referer === 'string' ? req.headers.referer : '';
 
@@ -814,6 +863,13 @@ publicAppRouter.get('/:slug', async (req, res) => {
 
     const watermarkTargetUrl = await getEffectiveWatermarkTargetUrl(domainCfg.studioUrl);
 
+    // Isolate user-published /app/:slug pages into an opaque origin (no allow-same-origin)
+    // so arbitrary JS inside a published site cannot access cookies, localStorage, or /api/auth/session.
+    res.setHeader('Content-Security-Policy', PUBLISHED_APP_SANDBOX_CSP);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
     res.type('html').send(
       buildProductionHtmlShell({
         title: deployment.title,
@@ -837,6 +893,8 @@ publicAppRouter.get('/:slug', async (req, res) => {
 // Check subdomain availability & generate unique alternatives
 deploymentRouter.get('/slug/check', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const slug = typeof req.query.slug === 'string' ? req.query.slug : '';
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
     const fallbackName = typeof req.query.name === 'string' ? req.query.name : undefined;
@@ -851,6 +909,8 @@ deploymentRouter.get('/slug/check', async (req, res) => {
 
 deploymentRouter.post('/slug/generate', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as { slug?: string; name?: string; projectId?: string };
     const result = await checkSlugAvailabilityForProject({
       slug: body.slug || body.name || 'selvix-app',
@@ -868,10 +928,12 @@ deploymentRouter.post('/slug/generate', async (req, res) => {
 // Unpublish active deployment without erasing build history
 deploymentRouter.post('/:projectId/unpublish', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const projectId = String(req.params.projectId || '').trim();
-    const ownerUid = typeof req.body?.ownerUid === 'string' ? req.body.ownerUid.trim() : '';
-    if (!projectId || !ownerUid) {
-      res.status(400).json({ error: 'projectId and ownerUid are required.' });
+    const ownerUid = caller.uid;
+    if (!projectId) {
+      res.status(400).json({ error: 'projectId is required.' });
       return;
     }
     const result = await unpublishProjectDeployment({ projectId, ownerUid });
@@ -885,6 +947,8 @@ deploymentRouter.post('/:projectId/unpublish', async (req, res) => {
 // Real HTTP/HTTPS + DNS + SSL reachability check (never fabricates "Published")
 deploymentRouter.post('/:projectId/verify-url', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const slug = typeof req.body?.slug === 'string' ? req.body.slug.trim() : '';
     const customDomain =
       typeof req.body?.customDomain === 'string' ? req.body.customDomain.trim() : null;
@@ -904,12 +968,14 @@ deploymentRouter.post('/:projectId/verify-url', async (req, res) => {
 // Verify custom domain ownership (TXT + DNS) and prevent cross-project conflicts
 deploymentRouter.post('/:projectId/custom-domain/verify', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const projectId = String(req.params.projectId || '').trim();
-    const ownerUid = typeof req.body?.ownerUid === 'string' ? req.body.ownerUid.trim() : '';
+    const ownerUid = caller.uid;
     const customDomain =
       typeof req.body?.customDomain === 'string' ? req.body.customDomain.trim() : '';
-    if (!projectId || !ownerUid || !customDomain) {
-      res.status(400).json({ error: 'projectId, ownerUid, and customDomain are required.' });
+    if (!projectId || !customDomain) {
+      res.status(400).json({ error: 'projectId and customDomain are required.' });
       return;
     }
     const result = await verifyCustomDomainForProject({ projectId, ownerUid, customDomain });
@@ -923,10 +989,12 @@ deploymentRouter.post('/:projectId/custom-domain/verify', async (req, res) => {
 
 deploymentRouter.delete('/:projectId/custom-domain', async (req, res) => {
   try {
+    const caller = await requireDeploymentUser(req, res);
+    if (!caller) return;
     const projectId = String(req.params.projectId || '').trim();
-    const ownerUid = typeof req.query.ownerUid === 'string' ? req.query.ownerUid.trim() : '';
-    if (!projectId || !ownerUid) {
-      res.status(400).json({ error: 'projectId and ownerUid are required.' });
+    const ownerUid = caller.uid;
+    if (!projectId) {
+      res.status(400).json({ error: 'projectId is required.' });
       return;
     }
     const result = await removeCustomDomainForProject({ projectId, ownerUid });
@@ -1094,6 +1162,8 @@ export function createHostnameRoutingMiddleware() {
 
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
       res.setHeader('X-Selvix-Deployment', deployment.slug);
       res.type('html').send(
         buildProductionHtmlShell({
