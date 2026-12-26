@@ -18,21 +18,26 @@ const rawCfg = defaultFirebaseConfig as {
   firestoreDatabaseId?: string;
 };
 
+const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim();
+const envDatabaseId = (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim();
+const isSameAppletProject = !envProjectId || envProjectId === rawCfg.projectId;
+
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim() || rawCfg.apiKey,
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || rawCfg.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() || rawCfg.projectId,
+  projectId: envProjectId || rawCfg.projectId,
   storageBucket:
     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || rawCfg.storageBucket,
   messagingSenderId:
     import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() ||
     rawCfg.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim() || rawCfg.appId,
+  appId:
+    isSameAppletProject && !envDatabaseId && rawCfg.appId
+      ? rawCfg.appId
+      : import.meta.env.VITE_FIREBASE_APP_ID?.trim() || rawCfg.appId,
 };
 
-const firestoreDatabaseId =
-  (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim() ||
-  rawCfg.firestoreDatabaseId?.trim();
+const firestoreDatabaseId = envDatabaseId || rawCfg.firestoreDatabaseId?.trim();
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 
@@ -94,13 +99,43 @@ async function verifyFirestoreConfigViaRest(): Promise<'valid' | 'invalid' | 'un
   }
 }
 
-async function testConnection(retried = false): Promise<void> {
+function waitForVisibleTab(): Promise<void> {
+  if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const onChange = () => {
+      if (document.visibilityState === 'visible') {
+        document.removeEventListener('visibilitychange', onChange);
+        resolve();
+      }
+    };
+    document.addEventListener('visibilitychange', onChange);
+  });
+}
+
+async function testConnection(): Promise<void> {
   if (typeof window === 'undefined') return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   if (!firebaseConfig.projectId || !firebaseConfig.apiKey || !firebaseConfig.appId) {
     console.error('Please check your Firebase configuration.');
     return;
   }
+
+  await waitForVisibleTab();
+  // Let initial bundle hydration and API bootstrap finish before opening a Firestore watch probe.
+  await new Promise((resolve) => window.setTimeout(resolve, 1500));
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+  const restStatus = await verifyFirestoreConfigViaRest();
+  if (restStatus === 'invalid') {
+    console.error('Please check your Firebase configuration.');
+    return;
+  }
+  if (restStatus === 'unreachable') {
+    return;
+  }
+
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -108,20 +143,8 @@ async function testConnection(retried = false): Promise<void> {
       // Any server-side response such as permission-denied confirms Firestore is reachable.
       return;
     }
-    if (!retried) {
-      await new Promise((resolve) => window.setTimeout(resolve, 2500));
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      await testConnection(true);
-      return;
-    }
-    const restStatus = await verifyFirestoreConfigViaRest();
-    if (restStatus === 'invalid') {
-      console.error('Please check your Firebase configuration.');
-    } else if (restStatus === 'valid') {
-      console.warn(
-        'Cloud Firestore streaming connection timed out transiently, but the database endpoint is reachable and configured correctly.'
-      );
-    }
+    // REST already confirmed the project, database ID, and API key are valid;
+    // avoid logging a misleading configuration error on transient WebChannel delays.
   }
 }
 
