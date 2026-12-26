@@ -6,8 +6,12 @@ import type {
   AIExecutionStreamEvent,
   AIFileMutation,
   AIImplementationPlan,
+  AutonomousIntelligenceSnapshot,
+  GeneratedFile,
   GeneratedMediaItem,
+  ParallelTaskSummary,
   SandboxExecutionResult,
+  SelfHealingAttempt,
   ToolStepSummary,
 } from '../../../shared/types/models.ts';
 import { detectProjectStack } from '../../../shared/runtime/stackCatalog.ts';
@@ -42,6 +46,24 @@ import {
   summarizeConversationHistory,
   type ProviderModelCandidate,
 } from './taskOrchestrator.ts';
+import {
+  analyzeDeepThinking,
+  buildCompletionReport,
+  buildModelRoutingSummary,
+  buildScopeChecklist,
+  detectApprovalRequirements,
+  formatDesignSystemDirective,
+  runComprehensiveSecurityAudit,
+  runProjectQualityAudit,
+  runRealRouteAndLinkCheck,
+  selectDesignSystem,
+} from './intelligenceEngines.ts';
+import {
+  formatMemoryForPrompt,
+  getProjectMemory,
+  reconcileAndPersistProjectMemory,
+  saveProjectCheckpoint,
+} from './projectMemoryService.ts';
 
 export interface AIBuildExecutionOptions {
   runId?: string;
@@ -532,10 +554,32 @@ export async function runMultiAgentAIBuilder(
       request.existingFiles ?? []
     );
 
+    // Load persistent long-term project memory (if authenticated saved project)
+    const projectMemory =
+      request.projectId && request.userId
+        ? await getProjectMemory(request.projectId, request.userId)
+        : null;
+
+    // Deep Thinking Engine — minimal for simple edits, deep for complex builds
+    const deepThinking = analyzeDeepThinking({
+      request,
+      complexity: strategy.complexity,
+      executionMode: strategy.executionMode,
+      existingFiles: request.existingFiles ?? [],
+      memory: projectMemory,
+    });
+
+    // Intelligent UI/UX Design System selection (persisted & reused across turns)
+    const activeDesignSystem = selectDesignSystem(
+      request.prompt,
+      request.existingFiles ?? [],
+      projectMemory?.designSystem
+    );
+
     emit('inspecting_files', 'done', selectedContext.retrievalReason, {
-      detail: structureCache.cacheHit
-        ? `Reused cached project structure (${structureCache.summary})`
-        : structureCache.summary,
+      detail: `${structureCache.cacheHit ? 'Cached structure' : structureCache.summary}${
+        projectMemory ? ' · Loaded project memory' : ''
+      } · Depth: ${deepThinking.planningDepth}`,
       agent: 'Main Orchestrator',
       executionMode: strategy.executionMode,
     });
@@ -552,6 +596,16 @@ export async function runMultiAgentAIBuilder(
 
     if (historySummary.summaryNote) {
       promptPayload = `${historySummary.summaryNote}\n\n${promptPayload}`;
+    }
+    const memoryPrompt = formatMemoryForPrompt(projectMemory);
+    if (memoryPrompt) {
+      promptPayload = `${memoryPrompt}\n\n${promptPayload}`;
+    }
+    if (request.mode === 'build' || request.mode === 'plan') {
+      promptPayload += `\n\n${formatDesignSystemDirective(activeDesignSystem)}`;
+      if (!deepThinking.skippedHeavyPlanning) {
+        promptPayload += `\n\nDEEP THINKING BRIEF:\n- Complexity: ${deepThinking.complexityScore}/10 (${deepThinking.planningDepth})\n- Explicit requirements: ${deepThinking.explicitRequirements.join('; ')}\n- Implicit requirements: ${deepThinking.implicitRequirements.join('; ')}\n- Risks to avoid: ${deepThinking.risks.join('; ')}`;
+      }
     }
     if (selectedContext.omittedPaths.length > 0) {
       promptPayload += `\n\nOTHER PROJECT FILES (preserved untouched — do NOT delete or rewrite):\n${selectedContext.omittedPaths
@@ -969,8 +1023,12 @@ export async function runMultiAgentAIBuilder(
       });
     }
 
-    // Security Agent static audit (zero extra LLM latency!)
+    // Security Agent full static audit (zero extra LLM latency!)
     let reviewWarnings: string[] = [];
+    const postMutationFiles = mergeVirtualFiles(request.existingFiles ?? [], sanitizedFiles);
+    const securityAudit = runComprehensiveSecurityAudit(
+      sanitizedFiles.length > 0 ? postMutationFiles : request.existingFiles ?? []
+    );
     if (!strategy.skipReview && sanitizedFiles.length > 0) {
       emit('security_check', 'active', 'Security Agent reviewing code for unsafe patterns & secrets...', {
         agent: 'Security Agent',
@@ -978,28 +1036,31 @@ export async function runMultiAgentAIBuilder(
       });
       const reviewStart = Date.now();
       const review = runStaticCodeReview(sanitizedFiles);
-      reviewWarnings = review.warnings;
+      const deepFindings = securityAudit.findings.map(
+        (f) => `${f.file}${f.line ? `:${f.line}` : ''} [${f.severity.toUpperCase()}] ${f.message}`
+      );
+      reviewWarnings = Array.from(new Set([...review.warnings, ...deepFindings])).slice(0, 20);
       metrics.recordAgentDuration('Security Agent', Date.now() - reviewStart);
       toolSteps.push({
         tool: 'Security Agent',
-        detail: review.passed
-          ? 'Static security & secret hygiene check passed'
-          : `Flagged ${review.warnings.length} security notice(s)`,
+        detail: !securityAudit.blocksDeploy && reviewWarnings.length === 0
+          ? `Security audit passed (score ${securityAudit.score}/100)`
+          : `Flagged ${securityAudit.counts.critical} critical, ${securityAudit.counts.high} high finding(s)`,
         status: 'done',
       });
       emit(
         'security_check',
-        review.passed ? 'done' : 'error',
-        review.passed
-          ? 'Security check passed (no secrets or unsafe patterns detected).'
-          : `Security Agent flagged ${review.warnings.length} warning(s) to review.`,
+        reviewWarnings.length === 0 ? 'done' : 'error',
+        reviewWarnings.length === 0
+          ? `Security check passed (score ${securityAudit.score}/100).`
+          : `Security Agent flagged ${reviewWarnings.length} finding(s) (${securityAudit.counts.critical} critical).`,
         {
           agent: 'Security Agent',
           executionMode: strategy.executionMode,
         }
       );
     } else if (request.mode === 'build' || request.mode === 'fix') {
-      emit('security_check', 'skipped', 'No sensitive backend/auth changes requiring security scan.', {
+      emit('security_check', 'skipped', 'No sensitive backend/auth changes requiring deep security scan.', {
         agent: 'Security Agent',
         executionMode: strategy.executionMode,
       });
@@ -1044,118 +1105,165 @@ export async function runMultiAgentAIBuilder(
         }
       );
 
-      // STAGE 6: Debugging Agent (ONLY invoked when validation actually fails!)
+      // STAGE 6: Bounded Self-Healing Loop (max 2 repair attempts — prevents endless retry loops!)
+      const selfHealingAttempts: SelfHealingAttempt[] = [];
+      let selfHealingNeedsHuman = false;
+      let selfHealingEscalationReason: string | undefined;
+
       if (!validation.success && geminiClient) {
-        emit('fixing_errors', 'active', 'Debugging Agent repairing detected validation errors...', {
-          agent: 'Debugging Agent',
-          executionMode: strategy.executionMode,
-        });
-        const debugStart = Date.now();
-        const errorLines = [
-          ...validation.diagnostics
-            .filter((d) => d.severity === 'error')
-            .slice(0, 8)
-            .map(
-              (d) =>
-                `${d.file || 'project'}${d.line ? `:${d.line}` : ''} [${d.tool}] — ${d.message}`
-            ),
-          validation.stderr ? validation.stderr.slice(0, 1200) : '',
-        ]
-          .filter(Boolean)
-          .join('\n');
-
-        // Send only failing/changed files to keep repair fast & token-efficient
-        const errorFiles = selectRelevantFiles({
-          files: candidateFiles,
-          prompt: changedPaths.join(' '),
-          errorContext: errorLines,
-          complexity: 'simple',
-        });
-
-        try {
-          const repairPrompt = `Agent (Debugging Agent): The generated ${resolvedCandidateStack} code failed validation (${validation.commandRun}) with these errors:\n${errorLines}\n\nFix ONLY the broken file(s) with minimal diffs so validation passes cleanly.\n\nFILES:\n${errorFiles.files
-            .map((f) => `--- FILE: ${f.path} ---\n${f.content}\n--- END FILE ---`)
-            .join('\n\n')}`;
-
-          const { result: fixRes } = await runWithExponentialBackoff(
-            'Debugging Agent',
-            async () =>
-              geminiClient.models.generateContent({
-                model: debuggerModel,
-                contents: repairPrompt,
-                config: {
-                  systemInstruction: studioSystemInstruction,
-                  responseMimeType: 'application/json',
-                  responseSchema: BUILDER_RESPONSE_SCHEMA,
-                },
-              }),
-            {
-              maxRetries: 1,
-              baseDelayMs: 500,
-              maxDelayMs: 2000,
-              timeoutMs: 35_000,
-              onRetry: () => metrics.recordRetry(1),
-            },
-            abortController.signal
-          );
-
-          const fixDur = Date.now() - debugStart;
-          metrics.recordAgentDuration('Debugging Agent', fixDur);
-          metrics.recordModelCall({
-            model: debuggerModel,
-            durationMs: fixDur,
-            promptTokens: fixRes.usageMetadata?.promptTokenCount ?? 0,
-            completionTokens: fixRes.usageMetadata?.candidatesTokenCount ?? 0,
-            totalTokens: fixRes.usageMetadata?.totalTokenCount ?? 0,
-          });
-          void recordAiUsageLog({
-            provider: 'gemini',
-            model: debuggerModel,
-            agentRole: 'debugger',
-            userUid: request.userId ?? null,
-            projectId: request.projectId ?? null,
-            requestType: 'repair',
-            status: 'success',
-            latencyMs: fixDur,
-            inputTokens: fixRes.usageMetadata?.promptTokenCount ?? 0,
-            outputTokens: fixRes.usageMetadata?.candidatesTokenCount ?? 0,
-            totalTokens: fixRes.usageMetadata?.totalTokenCount ?? 0,
-          });
-
-          const fixParsed = parseJsonModelText((fixRes.text ?? '').trim());
-          const fixMutations = sanitizeMutations(fixParsed.files ?? []);
-          if (fixMutations.length > 0) {
-            const mergedMap = new Map(sanitizedFiles.map((f) => [f.path, f]));
-            for (const fm of fixMutations) {
-              mergedMap.set(fm.path, fm);
-            }
-            sanitizedFiles = Array.from(mergedMap.values());
-            autoFixed = true;
-
-            candidateFiles = mergeVirtualFiles(request.existingFiles ?? [], sanitizedFiles);
-            const reValStart = Date.now();
-            validation = await executeProjectInSandbox({
-              files: candidateFiles,
-              action: 'validate',
-              preferredStack: resolvedCandidateStack,
-              changedPaths: fixMutations.map((m) => m.path),
-            });
-            metrics.recordValidationDuration(Date.now() - reValStart);
-            finalValidation = validation;
-          }
-
+        const MAX_HEAL_ATTEMPTS = 2;
+        for (let healIdx = 1; healIdx <= MAX_HEAL_ATTEMPTS; healIdx++) {
+          if (validation.success) break;
           emit(
             'fixing_errors',
-            validation.success ? 'done' : 'error',
-            validation.success
-              ? `Errors repaired and re-validated cleanly (${fixDur}ms).`
-              : 'Repair pass completed with remaining diagnostics.',
-            { agent: 'Debugging Agent', executionMode: strategy.executionMode }
+            'active',
+            `Debugging Agent self-healing pass ${healIdx}/${MAX_HEAL_ATTEMPTS}...`,
+            {
+              agent: 'Debugging Agent',
+              executionMode: strategy.executionMode,
+            }
           );
-        } catch (debugErr) {
-          if (abortController.signal.aborted) throw debugErr;
-          emit('fixing_errors', 'skipped', 'Could not complete automatic repair; returning best-effort output.', {
+          const debugStart = Date.now();
+          const diagErrors = validation.diagnostics.filter((d) => d.severity === 'error');
+          const affectedFiles = Array.from(
+            new Set(diagErrors.map((d) => d.file).filter((p): p is string => Boolean(p)))
+          ).slice(0, 10);
+
+          const errorLines = [
+            ...diagErrors
+              .slice(0, 8)
+              .map(
+                (d) =>
+                  `${d.file || 'project'}${d.line ? `:${d.line}` : ''} [${d.tool}] — ${d.message}`
+              ),
+            validation.stderr ? validation.stderr.slice(0, 1200) : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+          const errorFiles = selectRelevantFiles({
+            files: candidateFiles,
+            prompt: [...affectedFiles, ...changedPaths].join(' '),
+            errorContext: errorLines,
+            complexity: healIdx === 1 ? 'simple' : 'medium',
+          });
+
+          try {
+            const repairPrompt = `Agent (Debugging Agent, Self-Healing Attempt ${healIdx}/${MAX_HEAL_ATTEMPTS}): The ${resolvedCandidateStack} code failed validation (${validation.commandRun}) with these errors:\n${errorLines}\n\nFix ONLY the broken file(s) with minimal diffs so validation passes cleanly. Do not remove working features.\n\nFILES:\n${errorFiles.files
+              .map((f) => `--- FILE: ${f.path} ---\n${f.content}\n--- END FILE ---`)
+              .join('\n\n')}`;
+
+            const { result: fixRes } = await runWithExponentialBackoff(
+              `Debugging Agent (pass ${healIdx})`,
+              async () =>
+                geminiClient.models.generateContent({
+                  model: debuggerModel,
+                  contents: repairPrompt,
+                  config: {
+                    systemInstruction: studioSystemInstruction,
+                    responseMimeType: 'application/json',
+                    responseSchema: BUILDER_RESPONSE_SCHEMA,
+                  },
+                }),
+              {
+                maxRetries: 1,
+                baseDelayMs: 500,
+                maxDelayMs: 2000,
+                timeoutMs: 35_000,
+                onRetry: () => metrics.recordRetry(1),
+              },
+              abortController.signal
+            );
+
+            const fixDur = Date.now() - debugStart;
+            metrics.recordAgentDuration('Debugging Agent', fixDur);
+            metrics.recordModelCall({
+              model: debuggerModel,
+              durationMs: fixDur,
+              promptTokens: fixRes.usageMetadata?.promptTokenCount ?? 0,
+              completionTokens: fixRes.usageMetadata?.candidatesTokenCount ?? 0,
+              totalTokens: fixRes.usageMetadata?.totalTokenCount ?? 0,
+            });
+            void recordAiUsageLog({
+              provider: 'gemini',
+              model: debuggerModel,
+              agentRole: 'debugger',
+              userUid: request.userId ?? null,
+              projectId: request.projectId ?? null,
+              requestType: 'repair',
+              status: 'success',
+              latencyMs: fixDur,
+              inputTokens: fixRes.usageMetadata?.promptTokenCount ?? 0,
+              outputTokens: fixRes.usageMetadata?.candidatesTokenCount ?? 0,
+              totalTokens: fixRes.usageMetadata?.totalTokenCount ?? 0,
+            });
+
+            const fixParsed = parseJsonModelText((fixRes.text ?? '').trim());
+            const fixMutations = sanitizeMutations(fixParsed.files ?? []);
+            const patchedPaths = fixMutations.map((m) => m.path);
+
+            if (fixMutations.length > 0) {
+              const mergedMap = new Map(sanitizedFiles.map((f) => [f.path, f]));
+              for (const fm of fixMutations) {
+                mergedMap.set(fm.path, fm);
+              }
+              sanitizedFiles = Array.from(mergedMap.values());
+              autoFixed = true;
+
+              candidateFiles = mergeVirtualFiles(request.existingFiles ?? [], sanitizedFiles);
+              const reValStart = Date.now();
+              validation = await executeProjectInSandbox({
+                files: candidateFiles,
+                action: 'validate',
+                preferredStack: resolvedCandidateStack,
+                changedPaths: patchedPaths,
+              });
+              metrics.recordValidationDuration(Date.now() - reValStart);
+              finalValidation = validation;
+            }
+
+            selfHealingAttempts.push({
+              attempt: healIdx,
+              errorSummary: errorLines.slice(0, 220),
+              affectedFiles,
+              filesPatched: patchedPaths,
+              resolved: validation.success,
+              durationMs: fixDur,
+            });
+
+            if (validation.success) {
+              emit(
+                'fixing_errors',
+                'done',
+                `Errors repaired and re-validated cleanly on attempt ${healIdx} (${fixDur}ms).`,
+                { agent: 'Debugging Agent', executionMode: strategy.executionMode }
+              );
+              break;
+            }
+
+            if (fixMutations.length === 0) {
+              selfHealingNeedsHuman = true;
+              selfHealingEscalationReason =
+                'Automatic repair produced no actionable file patches; manual review requested.';
+              break;
+            }
+          } catch (debugErr) {
+            if (abortController.signal.aborted) throw debugErr;
+            selfHealingNeedsHuman = true;
+            selfHealingEscalationReason =
+              'Automatic repair encountered an engine error before validation could pass.';
+            break;
+          }
+        }
+
+        if (!validation.success) {
+          selfHealingNeedsHuman = true;
+          selfHealingEscalationReason =
+            selfHealingEscalationReason ||
+            `Issue persisted after ${MAX_HEAL_ATTEMPTS} bounded self-healing attempts. Review remaining diagnostics to resolve manually.`;
+          emit('fixing_errors', 'error', selfHealingEscalationReason, {
             agent: 'Debugging Agent',
+            executionMode: strategy.executionMode,
           });
         }
       } else {
@@ -1163,6 +1271,12 @@ export async function runMultiAgentAIBuilder(
           agent: 'Debugging Agent',
         });
       }
+      // Attach healing metadata on res.locals-equivalent scope via closure variables below
+      (abortController as unknown as { _healReport?: typeof selfHealingAttempts })._healReport =
+        selfHealingAttempts;
+      (abortController as unknown as { _healHuman?: boolean })._healHuman = selfHealingNeedsHuman;
+      (abortController as unknown as { _healReason?: string })._healReason =
+        selfHealingEscalationReason;
     } else {
       emit('validating', 'skipped', 'No code mutations to validate.', { agent: 'Testing Agent' });
       emit('fixing_errors', 'skipped', 'No errors to repair.', { agent: 'Debugging Agent' });
@@ -1252,6 +1366,150 @@ export async function runMultiAgentAIBuilder(
         ? normalizedPlanSpec.implementationSteps.map((s) => s.title)
         : normalizedPlanList;
 
+    // Build full autonomous intelligence report against final workspace files
+    const healAttempts =
+      ((abortController as unknown as { _healReport?: SelfHealingAttempt[] })._healReport) ?? [];
+    const healNeedsHuman = Boolean(
+      (abortController as unknown as { _healHuman?: boolean })._healHuman
+    );
+    const healReason = (abortController as unknown as { _healReason?: string })._healReason;
+
+    const finalSecurityAudit = runComprehensiveSecurityAudit(finalCandidateFiles);
+    const browserCheck = runRealRouteAndLinkCheck(finalCandidateFiles);
+    const qualityAudit = runProjectQualityAudit({
+      files: finalCandidateFiles,
+      securityAudit: finalSecurityAudit,
+      browserCheck,
+      validation: finalValidation,
+    });
+    const requirementsChecklist = buildScopeChecklist({
+      prompt: request.prompt,
+      files: finalCandidateFiles,
+      previous: projectMemory?.requirementsChecklist,
+    });
+    const approvalsRequired = detectApprovalRequirements(
+      request.prompt,
+      finalCandidateFiles,
+      request.mode
+    );
+    const modelRouting = buildModelRoutingSummary({
+      geminiReady: Boolean(cfg.apiKey),
+      externalCoderReady: Boolean(cfg.deepseekApiKey || cfg.openrouterApiKey || cfg.groqApiKey),
+      multiAgentEnabled: cfg.multiAgentEnabled,
+    });
+    const parallelTasks: ParallelTaskSummary[] = strategy.subtasks.map((st, idx) => ({
+      taskId: st.id,
+      ownerAgent: st.agent,
+      dependsOn: idx === 0 ? [] : [strategy.subtasks[idx - 1].id],
+      targetPaths: st.targetPaths,
+      conflictDetected: false,
+      status: 'completed',
+    }));
+    const completionReport = buildCompletionReport({
+      files: finalCandidateFiles,
+      checklist: requirementsChecklist,
+      securityAudit: finalSecurityAudit,
+      browserCheck,
+      validation: finalValidation,
+    });
+
+    // Automatic server-side checkpoint whenever files changed on a saved project
+    let checkpointId: string | undefined;
+    let memoryUpdated = false;
+    if (request.projectId && request.userId) {
+      if (sanitizedFiles.length > 0 && request.mode !== 'chat' && request.mode !== 'plan') {
+        const toRecord = (list: Array<{ path: string; content: string }>): Record<string, GeneratedFile> => {
+          const out: Record<string, GeneratedFile> = {};
+          for (const f of list) {
+            out[f.path] = {
+              path: f.path,
+              content: f.content,
+              language: 'typescript',
+              updatedAt: new Date().toISOString(),
+            };
+          }
+          return out;
+        };
+        const chk = await saveProjectCheckpoint({
+          projectId: request.projectId,
+          ownerUid: request.userId,
+          label: `${request.mode === 'fix' ? 'Self-Heal Fix' : 'AI Build'}: ${request.prompt.slice(0, 60)}`,
+          source: request.mode === 'fix' ? 'recovery' : 'ai',
+          files: toRecord(finalCandidateFiles),
+          previousFiles: toRecord(request.existingFiles ?? []),
+          validationPassed: finalValidation ? finalValidation.success : null,
+        });
+        checkpointId = chk?.id;
+      }
+
+      const openBug =
+        hasRemainingErrors && finalValidation
+          ? {
+              summary:
+                finalValidation.diagnostics.find((d) => d.severity === 'error')?.message ||
+                'Validation errors remained after build.',
+              affectedFiles: finalValidation.diagnostics
+                .filter((d) => d.severity === 'error' && d.file)
+                .map((d) => d.file!)
+                .slice(0, 6),
+              source: 'self_healing' as const,
+            }
+          : undefined;
+
+      const updatedMemory = await reconcileAndPersistProjectMemory({
+        projectId: request.projectId,
+        ownerUid: request.userId,
+        techStack: finalDetectedStack,
+        files: finalCandidateFiles,
+        designSystem: activeDesignSystem,
+        checklist: requirementsChecklist,
+        newDecision:
+          !deepThinking.skippedHeavyPlanning ? deepThinking.selectedStrategy.slice(0, 180) : undefined,
+        userRequirement: request.mode === 'build' || request.mode === 'plan' ? request.prompt.slice(0, 180) : undefined,
+        buildEntry: {
+          runId: slot.runId,
+          timestamp: new Date().toISOString(),
+          mode: request.mode,
+          summary: request.prompt.slice(0, 120),
+          filesChanged: sanitizedFiles.length,
+          validationPassed: finalValidation ? finalValidation.success : true,
+          autoHealed: autoFixed,
+          tokensUsed: metricsSnapshot.totalTokens,
+          estimatedCostUsd: metricsSnapshot.estimatedCostUsd,
+          durationMs: metricsSnapshot.totalDurationMs,
+        },
+        openBug,
+      });
+      memoryUpdated = Boolean(updatedMemory);
+    }
+
+    const intelligence: AutonomousIntelligenceSnapshot = {
+      deepThinking,
+      designSystem: activeDesignSystem,
+      securityAudit: finalSecurityAudit,
+      qualityAudit,
+      browserCheck,
+      selfHealing: {
+        triggered: healAttempts.length > 0,
+        maxAttempts: 2,
+        attempts: healAttempts,
+        resolved: !hasRemainingErrors && (healAttempts.length === 0 || Boolean(finalValidation?.success)),
+        needsHumanAssistance: healNeedsHuman,
+        escalationReason: healReason,
+      },
+      requirementsChecklist,
+      modelRouting,
+      parallelTasks,
+      approvalsRequired,
+      completionReport,
+      checkpointId,
+      memoryUpdated,
+      costNotice:
+        metricsSnapshot.totalTokens > 18_000
+          ? `This build used ${metricsSnapshot.totalTokens.toLocaleString()} tokens (~$${metricsSnapshot.estimatedCostUsd.toFixed(4)}). Consider splitting large requests into focused phases.`
+          : undefined,
+    };
+
     return {
       runId: slot.runId,
       assistantMessage: finalMessage,
@@ -1274,6 +1532,7 @@ export async function runMultiAgentAIBuilder(
       executionEvents,
       executionMetrics: metricsSnapshot,
       reviewWarnings: reviewWarnings.length > 0 ? reviewWarnings : undefined,
+      intelligence,
       agentPipeline: {
         architectModel: 'SELVIX Architect',
         coderModel: 'SELVIX AI',

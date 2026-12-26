@@ -42,14 +42,15 @@ const targetFirestoreDatabaseId =
     : undefined;
 
 export const db = (() => {
+  const firestoreSettings =
+    typeof window !== 'undefined'
+      ? {
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 20 },
+        }
+      : {};
   try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalAutoDetectLongPolling: true,
-      },
-      targetFirestoreDatabaseId
-    );
+    return initializeFirestore(app, firestoreSettings, targetFirestoreDatabaseId);
   } catch {
     return targetFirestoreDatabaseId
       ? getFirestore(app, targetFirestoreDatabaseId)
@@ -64,6 +65,33 @@ function isOfflineOrUnavailableError(error: unknown): boolean {
   const code = (error as { code?: string })?.code ?? '';
   const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   return code === 'unavailable' || msg.includes('the client is offline');
+}
+
+async function verifyFirestoreConfigViaRest(): Promise<'valid' | 'invalid' | 'unreachable'> {
+  if (!firebaseConfig.projectId || !firebaseConfig.apiKey) return 'invalid';
+  const dbSegment = encodeURIComponent(targetFirestoreDatabaseId || '(default)');
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firebaseConfig.projectId
+  )}/databases/${dbSegment}/documents/test/connection?key=${encodeURIComponent(
+    firebaseConfig.apiKey
+  )}`;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    // 200 or 403 (PERMISSION_DENIED) confirms the database exists and API key is accepted.
+    if (res.ok || res.status === 403) return 'valid';
+    // 400/401/404 indicates invalid API key, wrong project, or missing database ID.
+    if (res.status === 400 || res.status === 401 || res.status === 404) return 'invalid';
+    return 'unreachable';
+  } catch {
+    return 'unreachable';
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 }
 
 async function testConnection(retried = false): Promise<void> {
@@ -86,7 +114,14 @@ async function testConnection(retried = false): Promise<void> {
       await testConnection(true);
       return;
     }
-    console.error('Please check your Firebase configuration.');
+    const restStatus = await verifyFirestoreConfigViaRest();
+    if (restStatus === 'invalid') {
+      console.error('Please check your Firebase configuration.');
+    } else if (restStatus === 'valid') {
+      console.warn(
+        'Cloud Firestore streaming connection timed out transiently, but the database endpoint is reachable and configured correctly.'
+      );
+    }
   }
 }
 

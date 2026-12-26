@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Brain,
   Check,
   ChevronDown,
   Code2,
@@ -35,6 +36,7 @@ import type {
   AIUsageRecord,
   AIWorkspaceMode,
   AppRoute,
+  AutonomousIntelligenceSnapshot,
   CollaboratorRole,
   ConversationMessage,
   DatabaseTargetId,
@@ -67,6 +69,7 @@ import { fetchWatermarkEntitlements } from '../services/platformApi.ts';
 import { exportProjectAsZip, exportUniversalWebBundle } from '../services/zipExporter.ts';
 import { AIChatPanel, type ChatComposerMode } from '../features/chat/AIChatPanel.tsx';
 import { CodeEditorPanel } from '../features/editor/CodeEditorPanel.tsx';
+import { AutonomousInsightsDrawer } from '../features/intelligence/AutonomousInsightsDrawer.tsx';
 import { LivePreviewPanel } from '../features/preview/LivePreviewPanel.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
@@ -198,6 +201,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   const [deployOpen, setDeployOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [stackModalOpen, setStackModalOpen] = useState(false);
+  const [intelligenceOpen, setIntelligenceOpen] = useState(false);
+  const [latestIntelligence, setLatestIntelligence] =
+    useState<AutonomousIntelligenceSnapshot | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
@@ -325,6 +331,10 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           },
           controller.signal
         );
+
+        if (result.intelligence) {
+          setLatestIntelligence(result.intelligence);
+        }
 
         if (mode !== 'chat') {
           setSelectedElement(null);
@@ -866,6 +876,22 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
 
           <button
             type="button"
+            onClick={() => setIntelligenceOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+            title="Autonomous Intelligence: Memory, Scope, Quality, Security & Checkpoints"
+          >
+            <Brain
+              className={`w-3.5 h-3.5 ${
+                latestIntelligence?.securityAudit.blocksDeploy
+                  ? 'text-rose-600'
+                  : 'text-[#1455D9] dark:text-[#60A5FA]'
+              }`}
+            />
+            <span className="hidden md:inline">Intelligence</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShareOpen(true)}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
             title="Share project & assign Owner, Admin, Can edit roles"
@@ -1229,6 +1255,28 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         onSelectStack={(nextStack) => onUpdateProjectStack?.(project.id, nextStack, undefined)}
         onSelectDatabase={(nextDb) => onUpdateProjectStack?.(project.id, undefined, nextDb)}
         onClose={() => setStackModalOpen(false)}
+      />
+
+      <AutonomousInsightsDrawer
+        open={intelligenceOpen}
+        projectId={project.id}
+        projectName={project.name}
+        files={project.files}
+        latestSnapshot={latestIntelligence}
+        onClose={() => setIntelligenceOpen(false)}
+        onRestoreFiles={(restoredFiles, label) => {
+          const mutations = [
+            ...Object.values(restoredFiles).map((f) => ({
+              path: f.path,
+              action: (project.files[f.path] ? 'update' : 'create') as 'update' | 'create',
+              content: f.content,
+            })),
+            ...Object.keys(project.files)
+              .filter((p) => !restoredFiles[p])
+              .map((p) => ({ path: p, action: 'delete' as const, content: '' })),
+          ];
+          onUpdateFiles(project.id, mutations, label, 'manual');
+        }}
       />
     </div>
   );

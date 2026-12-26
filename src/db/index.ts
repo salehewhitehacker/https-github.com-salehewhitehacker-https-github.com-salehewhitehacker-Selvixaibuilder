@@ -446,7 +446,9 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
                 'platform_feature_flags',
                 'database_backup_logs',
                 'admin_alert_states',
-                'enterprise_role_profiles'
+                'enterprise_role_profiles',
+                'project_memories',
+                'project_checkpoints'
               )) AS tbl_cnt,
            (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
@@ -474,7 +476,7 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
       );
       const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
       const colCount = checkRes.rows[0]?.col_cnt ?? 0;
-      if (tblCount >= 20 && colCount >= 19) {
+      if (tblCount >= 22 && colCount >= 19) {
         global._dbSchemaVerified = true;
         return;
       }
@@ -842,6 +844,66 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
           FOR ALL TO public
           USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
           WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));
+
+        CREATE TABLE IF NOT EXISTS project_memories (
+          project_id TEXT PRIMARY KEY,
+          owner_uid TEXT NOT NULL,
+          architecture_summary TEXT NOT NULL DEFAULT '',
+          tech_stack TEXT NOT NULL DEFAULT 'react-vite',
+          file_structure_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          design_system_json JSONB,
+          implementation_decisions_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          completed_features_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          pending_features_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          requirements_checklist_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          known_bugs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          user_requirements_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          build_history_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          resource_summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+          last_inspected_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_memories_owner_uid ON project_memories (owner_uid);
+
+        ALTER TABLE project_memories ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS project_memories_select_policy ON project_memories;
+        CREATE POLICY project_memories_select_policy ON project_memories
+          FOR SELECT TO public
+          USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
+        DROP POLICY IF EXISTS project_memories_write_policy ON project_memories;
+        CREATE POLICY project_memories_write_policy ON project_memories
+          FOR ALL TO public
+          USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)))
+          WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
+
+        CREATE TABLE IF NOT EXISTS project_checkpoints (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          owner_uid TEXT NOT NULL,
+          label TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'ai',
+          summary TEXT NOT NULL DEFAULT '',
+          files_count INTEGER NOT NULL DEFAULT 0,
+          added_files_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          modified_files_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          deleted_files_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+          files_snapshot_json JSONB NOT NULL,
+          validation_passed BOOLEAN,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_checkpoints_project_id ON project_checkpoints (project_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_project_checkpoints_owner_uid ON project_checkpoints (owner_uid);
+
+        ALTER TABLE project_checkpoints ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS project_checkpoints_select_policy ON project_checkpoints;
+        CREATE POLICY project_checkpoints_select_policy ON project_checkpoints
+          FOR SELECT TO public
+          USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
+        DROP POLICY IF EXISTS project_checkpoints_write_policy ON project_checkpoints;
+        CREATE POLICY project_checkpoints_write_policy ON project_checkpoints
+          FOR ALL TO public
+          USING ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)))
+          WITH CHECK ((current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true)));
       `).catch((ddlErr: unknown) => {
         console.warn('[PostgreSQL Additive Migration]', ddlErr instanceof Error ? ddlErr.message : ddlErr);
       });

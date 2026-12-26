@@ -1383,3 +1383,71 @@ export const enterpriseRoleProfiles = pgTable(
   ]
 );
 
+export const projectMemories = pgTable(
+  'project_memories',
+  {
+    projectId: text('project_id').primaryKey(),
+    ownerUid: text('owner_uid').notNull(),
+    architectureSummary: text('architecture_summary').notNull().default(''),
+    techStack: text('tech_stack').notNull().default('react-vite'),
+    fileStructureJson: jsonb('file_structure_json').$type<string[]>().notNull().default([]),
+    designSystemJson: jsonb('design_system_json').$type<Record<string, unknown> | null>(),
+    implementationDecisionsJson: jsonb('implementation_decisions_json').$type<string[]>().notNull().default([]),
+    completedFeaturesJson: jsonb('completed_features_json').$type<string[]>().notNull().default([]),
+    pendingFeaturesJson: jsonb('pending_features_json').$type<string[]>().notNull().default([]),
+    requirementsChecklistJson: jsonb('requirements_checklist_json').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    knownBugsJson: jsonb('known_bugs_json').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    userRequirementsJson: jsonb('user_requirements_json').$type<string[]>().notNull().default([]),
+    buildHistoryJson: jsonb('build_history_json').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    resourceSummaryJson: jsonb('resource_summary_json').$type<Record<string, unknown>>().notNull().default({}),
+    lastInspectedAt: timestamp('last_inspected_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('project_memories_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('project_memories_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+      withCheck: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+  ]
+);
+
+export const projectCheckpoints = pgTable(
+  'project_checkpoints',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    ownerUid: text('owner_uid').notNull(),
+    label: text('label').notNull(),
+    source: text('source').notNull().default('ai'), // ai | manual | pre_restore | recovery
+    summary: text('summary').notNull().default(''),
+    filesCount: integer('files_count').notNull().default(0),
+    addedFilesJson: jsonb('added_files_json').$type<string[]>().notNull().default([]),
+    modifiedFilesJson: jsonb('modified_files_json').$type<string[]>().notNull().default([]),
+    deletedFilesJson: jsonb('deleted_files_json').$type<string[]>().notNull().default([]),
+    filesSnapshotJson: jsonb('files_snapshot_json').$type<Record<string, GeneratedFile>>().notNull(),
+    validationPassed: boolean('validation_passed'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('project_checkpoints_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+    pgPolicy('project_checkpoints_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+      withCheck: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth'])) OR (owner_uid = current_setting('app.current_uid', true))`,
+    }),
+  ]
+);
+
+

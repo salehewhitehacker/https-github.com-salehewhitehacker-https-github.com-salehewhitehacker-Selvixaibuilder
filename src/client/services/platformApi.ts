@@ -1183,3 +1183,142 @@ export async function deleteUserCustomIntegrationApi(integrationId: string): Pro
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to remove custom integration.');
 }
+
+// --- Autonomous Intelligence: Memory, Audits, Security Gate & Server Checkpoints ---
+
+import type {
+  ApprovalRequirement,
+  BrowserCheckReport,
+  CompletionReportDTO,
+  DesignSystemProfile,
+  ModelRoutingRoleEntry,
+  ProjectCheckpointSummary,
+  ProjectMemoryDTO,
+  QualityAuditReport,
+  RequirementChecklistItem,
+  SecurityAuditReport,
+} from '../../shared/types/models.ts';
+
+export interface ProjectAuditResponseDTO {
+  securityAudit: SecurityAuditReport;
+  browserCheck: BrowserCheckReport;
+  qualityAudit: QualityAuditReport;
+  requirementsChecklist: RequirementChecklistItem[];
+  designSystem: DesignSystemProfile;
+  approvalsRequired: ApprovalRequirement[];
+  modelRouting: ModelRoutingRoleEntry[];
+  completionReport: CompletionReportDTO;
+  memory: ProjectMemoryDTO | null;
+}
+
+export async function fetchProjectMemoryApi(projectId: string): Promise<ProjectMemoryDTO | null> {
+  const headers = await getPublicAuthBearerHeader();
+  const res = await fetch(`/api/intelligence/projects/${encodeURIComponent(projectId)}/memory`, {
+    credentials: 'include',
+    headers,
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => ({}));
+  return (data.memory as ProjectMemoryDTO | null) ?? null;
+}
+
+export async function runProjectAuditApi(params: {
+  projectId: string;
+  files: Array<{ path: string; content: string }>;
+  prompt?: string;
+}): Promise<ProjectAuditResponseDTO> {
+  const authHeader = await getPublicAuthBearerHeader();
+  const res = await fetch(`/api/intelligence/projects/${encodeURIComponent(params.projectId)}/audit`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...authHeader },
+    body: JSON.stringify({ files: params.files, prompt: params.prompt, persistMemory: true }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to run project audit.');
+  return data as ProjectAuditResponseDTO;
+}
+
+export async function updateRequirementStatusApi(params: {
+  projectId: string;
+  requirementId: string;
+  status: 'implemented' | 'partial' | 'pending';
+}): Promise<ProjectMemoryDTO | null> {
+  const authHeader = await getPublicAuthBearerHeader();
+  const res = await fetch(
+    `/api/intelligence/projects/${encodeURIComponent(params.projectId)}/requirements`,
+    {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...authHeader },
+      body: JSON.stringify({ requirementId: params.requirementId, status: params.status }),
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update requirement.');
+  return (data.memory as ProjectMemoryDTO | null) ?? null;
+}
+
+export async function fetchProjectCheckpointsApi(
+  projectId: string
+): Promise<ProjectCheckpointSummary[]> {
+  const headers = await getPublicAuthBearerHeader();
+  const res = await fetch(
+    `/api/intelligence/projects/${encodeURIComponent(projectId)}/checkpoints`,
+    { credentials: 'include', headers }
+  );
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => ({}));
+  return (data.checkpoints as ProjectCheckpointSummary[]) ?? [];
+}
+
+export async function createProjectCheckpointApi(params: {
+  projectId: string;
+  label?: string;
+  files: Array<{ path: string; content: string }>;
+}): Promise<ProjectCheckpointSummary> {
+  const authHeader = await getPublicAuthBearerHeader();
+  const res = await fetch(
+    `/api/intelligence/projects/${encodeURIComponent(params.projectId)}/checkpoints`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...authHeader },
+      body: JSON.stringify({ label: params.label, files: params.files, source: 'manual' }),
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.checkpoint) {
+    throw new Error(data.error || 'Failed to create checkpoint backup.');
+  }
+  return data.checkpoint as ProjectCheckpointSummary;
+}
+
+export async function restoreProjectCheckpointApi(params: {
+  projectId: string;
+  checkpointId: string;
+  currentFiles: Array<{ path: string; content: string }>;
+}): Promise<{
+  restoredCheckpoint: ProjectCheckpointSummary;
+  safetyBackup: ProjectCheckpointSummary | null;
+  files: Record<string, GeneratedFile>;
+}> {
+  const authHeader = await getPublicAuthBearerHeader();
+  const res = await fetch(
+    `/api/intelligence/projects/${encodeURIComponent(params.projectId)}/checkpoints/${encodeURIComponent(
+      params.checkpointId
+    )}/restore`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...authHeader },
+      body: JSON.stringify({ currentFiles: params.currentFiles }),
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.files) {
+    throw new Error(data.error || 'Failed to restore checkpoint.');
+  }
+  return data;
+}
+

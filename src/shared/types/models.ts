@@ -1,3 +1,6 @@
+import type { AutonomousIntelligenceSnapshot } from './intelligence.ts';
+export * from './intelligence.ts';
+
 export type FileLanguage =
   | 'typescript'
   | 'tsx'
@@ -485,6 +488,7 @@ export interface AIBuildResponse {
   executionEvents?: AIExecutionStreamEvent[];
   executionMetrics?: AIExecutionMetrics;
   reviewWarnings?: string[];
+  intelligence?: AutonomousIntelligenceSnapshot;
   agentPipeline?: {
     architectModel: string;
     coderModel: string;

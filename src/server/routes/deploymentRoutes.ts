@@ -22,6 +22,7 @@ import {
   getEffectiveWatermarkTargetUrl,
   shouldShowWatermarkForUser,
 } from '../services/admin/platformCatalogService.ts';
+import { runComprehensiveSecurityAudit } from '../services/ai/intelligenceEngines.ts';
 import type { NextFunction, Request, Response } from 'express';
 import {
   buildProductionHtmlShell,
@@ -444,6 +445,23 @@ deploymentRouter.post('/publish', deployPublishLimiter, async (req, res) => {
     if (!projectId) {
       res.status(400).json({ error: 'Project ID is required to deploy.' });
       return;
+    }
+
+    if (Array.isArray(body.files) && body.files.length > 0) {
+      const securityAudit = runComprehensiveSecurityAudit(
+        body.files.filter(
+          (f): f is { path: string; content: string } =>
+            Boolean(f && typeof f.path === 'string' && typeof f.content === 'string')
+        )
+      );
+      if (securityAudit.blocksDeploy) {
+        res.status(409).json({
+          error: `Deployment blocked: ${securityAudit.counts.critical} unresolved critical security vulnerability(ies) found. Fix them before publishing.`,
+          code: 'SECURITY_GATE_BLOCKED',
+          securityAudit,
+        });
+        return;
+      }
     }
 
     const result = await executeSelvixDeployment({

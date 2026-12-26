@@ -17,6 +17,7 @@ import {
   publicAppRouter,
 } from './src/server/routes/deploymentRoutes.ts';
 import { integrationsRouter } from './src/server/routes/integrationsRoutes.ts';
+import { intelligenceRouter } from './src/server/routes/intelligenceRoutes.ts';
 import { mediaRouter } from './src/server/routes/mediaRoutes.ts';
 import { notificationsRouter } from './src/server/routes/notificationRoutes.ts';
 import { palmPesaCallbackHandler, paymentRouter } from './src/server/routes/paymentRoutes.ts';
@@ -135,6 +136,7 @@ async function startServer() {
   app.use('/api/analytics', analyticsRouter);
   app.use('/api/deployments', express.json({ limit: '12mb' }), deploymentRouter);
   app.use('/api/integrations', express.json({ limit: '6mb' }), integrationsRouter);
+  app.use('/api/intelligence', express.json({ limit: '12mb' }), intelligenceRouter);
   app.use('/api/projects', express.json({ limit: '12mb' }), projectSharingRouter);
   app.use('/api/media', mediaRouter);
   app.use('/api/notifications', express.json({ limit: '1mb' }), notificationsRouter);
