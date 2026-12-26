@@ -334,8 +334,11 @@ function tryFallbackToBuiltInCloudSql(err: unknown): boolean {
   global._dbSchemaRetryAfter = undefined;
   global._dbSchemaPromise = undefined;
 
+  const fallbackReason = isAuthFailedError(err)
+    ? 'configured DATABASE_URL authentication failed'
+    : 'configured DATABASE_URL host was unreachable from this network';
   console.info(
-    '[PostgreSQL] Connected via built-in Cloud SQL for this AI Studio preview (configured DATABASE_URL host was unreachable from this network; production deployments still use DATABASE_URL).'
+    `[PostgreSQL] Connected via built-in Cloud SQL for this AI Studio preview (${fallbackReason}; production deployments still use DATABASE_URL).`
   );
   oldPool.end().catch(() => {});
   return true;
@@ -414,9 +417,11 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
     return global._dbSchemaPromise;
   }
 
-  global._dbSchemaPromise = (async () => {
+  const poolAtStart = activePool;
+  let schemaPromise: Promise<void> | undefined;
+  schemaPromise = (async () => {
     try {
-      const checkRes = await activePool.query<{ tbl_cnt: number; col_cnt: number }>(
+      const checkRes = await poolAtStart.query<{ tbl_cnt: number; col_cnt: number }>(
         `SELECT
            (SELECT count(*)::int FROM information_schema.tables
             WHERE table_schema = 'public'
@@ -458,18 +463,23 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
                 (table_name = 'in_app_notifications' AND column_name = 'id') OR
                 (table_name = 'user_notification_states' AND column_name = 'id') OR
                 (table_name = 'notification_settings' AND column_name = 'sound_enabled') OR
-                (table_name = 'notification_media_assets' AND column_name = 'base64_data')
+                (table_name = 'notification_media_assets' AND column_name = 'base64_data') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'docs_url') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'terms_url') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'pricing_url') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'provider_rules_url') OR
+                (table_name = 'workspace_integrations_catalog' AND column_name = 'credentials_url')
               )) AS col_cnt`
       );
       const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
       const colCount = checkRes.rows[0]?.col_cnt ?? 0;
-      if (tblCount >= 20 && colCount >= 14) {
+      if (tblCount >= 20 && colCount >= 19) {
         global._dbSchemaVerified = true;
         return;
       }
 
       // Ensure chat/history & additive PalmPesa payment columns exist even on incremental updates
-      await activePool.query(`
+      await poolAtStart.query(`
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private';
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS link_access TEXT NOT NULL DEFAULT 'view';
@@ -481,6 +491,17 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS preview_image TEXT;
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT false;
         ALTER TABLE IF EXISTS user_projects ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
+
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS docs_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS terms_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS pricing_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS provider_rules_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS credentials_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS created_by_label TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS created_by_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS limitations_text TEXT NOT NULL DEFAULT '';
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS uses_credits BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE IF EXISTS workspace_integrations_catalog ADD COLUMN IF NOT EXISTS supports_environment BOOLEAN NOT NULL DEFAULT false;
 
         ALTER TABLE IF EXISTS ai_system_settings ADD COLUMN IF NOT EXISTS watermark_target_url TEXT;
 
@@ -837,11 +858,18 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
       }
       const schemaSql = fs.readFileSync(schemaPath, 'utf8');
       if (schemaSql.trim()) {
-        await activePool.query(schemaSql);
-        global._dbSchemaVerified = true;
-        console.log('[PostgreSQL] Applied supabase/schema.sql to database.');
+        await poolAtStart.query(schemaSql);
+        if (poolAtStart === activePool) {
+          global._dbSchemaVerified = true;
+          console.log('[PostgreSQL] Applied supabase/schema.sql to database.');
+        }
       }
     } catch (err) {
+      // Another request already swapped activePool to the built-in Cloud SQL fallback
+      // while this query was in flight on the previous pool; ignore the stale error.
+      if (poolAtStart !== activePool) {
+        return;
+      }
       if (tryFallbackToBuiltInCloudSql(err)) {
         return;
       }
@@ -861,11 +889,14 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
       }
       console.warn('[PostgreSQL Schema Check]', formatPostgresConnectionError(err));
     } finally {
-      global._dbSchemaPromise = undefined;
+      if (global._dbSchemaPromise === schemaPromise) {
+        global._dbSchemaPromise = undefined;
+      }
     }
   })();
 
-  return global._dbSchemaPromise;
+  global._dbSchemaPromise = schemaPromise;
+  return schemaPromise;
 }
 
 /**

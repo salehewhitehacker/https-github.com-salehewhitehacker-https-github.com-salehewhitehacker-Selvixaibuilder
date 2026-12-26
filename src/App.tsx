@@ -42,6 +42,7 @@ import {
   setClientWatermarkTargetUrl,
 } from './client/services/domainRuntime.ts';
 import { useTheme } from './client/hooks/useTheme.ts';
+import { useSeasonalTheme } from './client/hooks/useSeasonalTheme.tsx';
 import { useProjects } from './client/hooks/useProjects.ts';
 import { checkServerHealth } from './client/services/apiClient.ts';
 import {
@@ -225,6 +226,7 @@ export default function App() {
     dashboardBackground,
     setDashboardBackground,
   } = useTheme();
+  const { isChristmas } = useSeasonalTheme();
   const {
     projects,
     activeProject,
@@ -1715,17 +1717,31 @@ export default function App() {
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         {route === 'dashboard' && (
-          <div className="lg:hidden flex items-center justify-between px-4 h-12 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] shrink-0">
+          <div
+            className={`lg:hidden flex items-center justify-between px-4 shrink-0 ${
+              isChristmas
+                ? 'h-14 bg-white text-[#071B49] border-b border-slate-100 shadow-[0_1px_6px_rgba(7,27,73,0.06)]'
+                : 'h-12 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14]'
+            }`}
+          >
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="p-1.5 rounded-lg text-slate-700 dark:text-slate-200"
+              className={`p-1.5 rounded-lg cursor-pointer ${
+                isChristmas ? 'text-[#071B49] hover:bg-slate-100' : 'text-slate-700 dark:text-slate-200'
+              }`}
               aria-label="Open navigation"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className={isChristmas ? 'w-6 h-6 stroke-[2.2]' : 'w-5 h-5'} />
             </button>
             <div className="flex items-center gap-2">
-              <BrandLogo size={22} className="shrink-0" />
-              <span className="font-display text-xs font-bold tracking-wider">
+              <BrandLogo size={isChristmas ? 28 : 22} className="shrink-0" />
+              <span
+                className={`font-display tracking-wider ${
+                  isChristmas
+                    ? 'text-[15px] font-extrabold text-[#071B49]'
+                    : 'text-xs font-bold'
+                }`}
+              >
                 SELVIX AI BUILDER
               </span>
             </div>
@@ -1735,12 +1751,20 @@ export default function App() {
                 setNotificationsOpen(true);
                 void refreshUserNotifications(false);
               }}
-              className="relative p-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10"
+              className={`relative p-1.5 rounded-lg cursor-pointer ${
+                isChristmas
+                  ? 'text-[#071B49] hover:bg-slate-100'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10'
+              }`}
               aria-label="Open notifications"
             >
-              <Bell className="w-5 h-5" />
+              <Bell className={isChristmas ? 'w-6 h-6 stroke-[2]' : 'w-5 h-5'} />
               {unreadNotificationsCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                <span
+                  className={`absolute -top-0.5 -right-0.5 rounded-full bg-[#DC2626] text-white font-bold flex items-center justify-center tabular-nums ring-2 ring-white ${
+                    isChristmas ? 'min-w-[18px] h-[18px] px-1 text-[10px]' : 'min-w-[16px] h-4 px-1 text-[9px]'
+                  }`}
+                >
                   {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                 </span>
               )}

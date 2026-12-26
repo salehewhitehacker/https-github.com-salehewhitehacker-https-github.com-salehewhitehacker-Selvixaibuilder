@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { Type } from '@google/genai';
 import { isDatabaseUnavailableError, logDatabaseUnavailableOnce } from '../../db/index.ts';
 import { getLanguageMeta, isSupportedLanguageCode } from '../../shared/i18n/languages.ts';
+import { computeSeasonalThemeStatus } from '../../shared/config/seasonalThemes.ts';
 import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import {
   getEffectiveGeminiRuntimeConfig,
@@ -63,6 +64,12 @@ publicCatalogRouter.get('/domains', async (_req, res) => {
     console.error('[Public Domains Error]', err);
     res.status(500).json({ error: 'Failed to load domain configuration.' });
   }
+});
+
+// Authoritative server calendar date check for seasonal themes (Africa/Dar_es_Salaam)
+publicCatalogRouter.get('/seasonal-theme', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json(computeSeasonalThemeStatus(new Date()));
 });
 
 publicCatalogRouter.get('/legal', async (_req, res) => {

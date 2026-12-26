@@ -640,6 +640,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   });
   const [savingIntegrations, setSavingIntegrations] = useState(false);
   const [savingAllApis, setSavingAllApis] = useState(false);
+  const [togglingGatewayKey, setTogglingGatewayKey] = useState<string | null>(null);
   const [transactionsList, setTransactionsList] = useState<PaymentTransactionDTO[]>([]);
   const [revenueSummary, setRevenueSummary] = useState<PaymentRevenueSummaryDTO>({
     today: { tzs: 0, usd: 0, usdEquivalent: 0, count: 0 },
@@ -1529,6 +1530,60 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const syncGatewayFlagsFromSummary = (intCfg: IntegrationConfigSummary) => {
+    setIntForm((prev) => ({
+      ...prev,
+      palmpesaEnabled: Boolean(intCfg.palmpesaEnabled),
+      azampayEnabled: Boolean(intCfg.azampayEnabled),
+      selcomEnabled: Boolean(intCfg.selcomEnabled),
+      flutterwaveEnabled: Boolean(intCfg.flutterwaveEnabled),
+      stripeEnabled: Boolean(intCfg.stripeEnabled),
+      paypalEnabled: Boolean(intCfg.paypalEnabled),
+      whatsappEnabled: Boolean(intCfg.whatsappEnabled),
+      whatsappMerchantPhone: intCfg.whatsappMerchantPhone || prev.whatsappMerchantPhone,
+      gatewayRules: intCfg.gatewayRules
+        ? {
+            palmpesa: {
+              ...(intCfg.gatewayRules.palmpesa ?? DEFAULT_GATEWAY_RULES.palmpesa),
+              supportedCountries: [
+                ...(intCfg.gatewayRules.palmpesa?.supportedCountries ?? ['TZ']),
+              ],
+            },
+            azampay: {
+              ...(intCfg.gatewayRules.azampay ?? DEFAULT_GATEWAY_RULES.azampay),
+              supportedCountries: [
+                ...(intCfg.gatewayRules.azampay?.supportedCountries ?? ['TZ']),
+              ],
+            },
+            selcom: {
+              ...(intCfg.gatewayRules.selcom ?? DEFAULT_GATEWAY_RULES.selcom),
+              supportedCountries: [
+                ...(intCfg.gatewayRules.selcom?.supportedCountries ?? ['TZ']),
+              ],
+            },
+            flutterwave: {
+              ...(intCfg.gatewayRules.flutterwave ?? DEFAULT_GATEWAY_RULES.flutterwave),
+              supportedCountries: [
+                ...(intCfg.gatewayRules.flutterwave?.supportedCountries ?? ['TZ', 'KE', 'UG']),
+              ],
+            },
+            stripe: {
+              ...(intCfg.gatewayRules.stripe ?? DEFAULT_GATEWAY_RULES.stripe),
+              supportedCountries: [
+                ...(intCfg.gatewayRules.stripe?.supportedCountries ?? ['*']),
+              ],
+            },
+            paypal: {
+              ...(intCfg.gatewayRules.paypal ?? DEFAULT_GATEWAY_RULES.paypal),
+              supportedCountries: [
+                ...(intCfg.gatewayRules.paypal?.supportedCountries ?? ['*']),
+              ],
+            },
+          }
+        : prev.gatewayRules,
+    }));
+  };
+
   const updateGatewayRule = (
     gatewayId: PaymentGatewayId,
     patch: Partial<GatewayCapabilityConfig>
@@ -1543,6 +1598,139 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         },
       },
     }));
+  };
+
+  const handleToggleGatewayEnabled = async (
+    gatewayId: PaymentGatewayId,
+    nextEnabled: boolean
+  ) => {
+    if (!isSuperAdmin) {
+      notify('err', 'Only Super Admin can change payment gateway settings.');
+      return;
+    }
+    const enabledField =
+      gatewayId === 'palmpesa'
+        ? 'palmpesaEnabled'
+        : gatewayId === 'azampay'
+        ? 'azampayEnabled'
+        : gatewayId === 'selcom'
+        ? 'selcomEnabled'
+        : gatewayId === 'flutterwave'
+        ? 'flutterwaveEnabled'
+        : gatewayId === 'stripe'
+        ? 'stripeEnabled'
+        : 'paypalEnabled';
+    const prevEnabled = intForm[enabledField];
+    const prevRule = intForm.gatewayRules[gatewayId];
+    const nextRule = { ...prevRule, enabled: nextEnabled };
+    const label = GATEWAY_METADATA[gatewayId]?.label || gatewayId;
+
+    setIntForm((prev) => ({
+      ...prev,
+      [enabledField]: nextEnabled,
+      gatewayRules: {
+        ...prev.gatewayRules,
+        [gatewayId]: nextRule,
+      },
+    }));
+    setTogglingGatewayKey(`${gatewayId}:enabled`);
+    try {
+      const updated = await updateAdminIntegrations(token, {
+        [enabledField]: nextEnabled,
+        gatewayRules: { [gatewayId]: nextRule },
+      });
+      setIntegrations(updated);
+      syncGatewayFlagsFromSummary(updated);
+      notify(
+        'ok',
+        nextEnabled
+          ? `${label} turned ON and saved.`
+          : `${label} turned OFF and saved.`
+      );
+      onCatalogUpdated();
+    } catch (err) {
+      setIntForm((prev) => ({
+        ...prev,
+        [enabledField]: prevEnabled,
+        gatewayRules: {
+          ...prev.gatewayRules,
+          [gatewayId]: prevRule,
+        },
+      }));
+      notify(
+        'err',
+        err instanceof Error ? err.message : `Failed to update ${label}.`
+      );
+    } finally {
+      setTogglingGatewayKey(null);
+    }
+  };
+
+  const handleToggleGatewayCapability = async (
+    gatewayId: PaymentGatewayId,
+    field: 'supportsMobileMoney' | 'supportsCard',
+    nextVal: boolean
+  ) => {
+    if (!isSuperAdmin) {
+      notify('err', 'Only Super Admin can change payment gateway settings.');
+      return;
+    }
+    const prevRule = intForm.gatewayRules[gatewayId];
+    const nextRule = { ...prevRule, [field]: nextVal };
+    const label = GATEWAY_METADATA[gatewayId]?.label || gatewayId;
+    const fieldLabel = field === 'supportsMobileMoney' ? 'Mobile Money' : 'Card';
+
+    updateGatewayRule(gatewayId, { [field]: nextVal });
+    setTogglingGatewayKey(`${gatewayId}:${field}`);
+    try {
+      const updated = await updateAdminIntegrations(token, {
+        gatewayRules: { [gatewayId]: nextRule },
+      });
+      setIntegrations(updated);
+      syncGatewayFlagsFromSummary(updated);
+      notify('ok', `${label} · ${fieldLabel} ${nextVal ? 'enabled' : 'disabled'}.`);
+      onCatalogUpdated();
+    } catch (err) {
+      updateGatewayRule(gatewayId, { [field]: prevRule[field] });
+      notify(
+        'err',
+        err instanceof Error ? err.message : `Failed to update ${label} ${fieldLabel}.`
+      );
+    } finally {
+      setTogglingGatewayKey(null);
+    }
+  };
+
+  const handleToggleWhatsappEnabled = async (nextEnabled: boolean) => {
+    if (!isSuperAdmin) {
+      notify('err', 'Only Super Admin can change payment gateway settings.');
+      return;
+    }
+    const prevEnabled = intForm.whatsappEnabled;
+    setIntForm((prev) => ({ ...prev, whatsappEnabled: nextEnabled }));
+    setTogglingGatewayKey('whatsapp:enabled');
+    try {
+      const updated = await updateAdminIntegrations(token, {
+        whatsappEnabled: nextEnabled,
+      });
+      setIntegrations(updated);
+      syncGatewayFlagsFromSummary(updated);
+      notify(
+        'ok',
+        nextEnabled
+          ? 'WhatsApp Manual Checkout turned ON.'
+          : 'WhatsApp Manual Checkout turned OFF.'
+      );
+      onCatalogUpdated();
+    } catch (err) {
+      setIntForm((prev) => ({ ...prev, whatsappEnabled: prevEnabled }));
+      notify(
+        'err',
+        err instanceof Error ? err.message : 'Failed to update WhatsApp checkout setting.'
+      );
+    } finally {
+      setTogglingGatewayKey(null);
+    }
   };
 
   const buildIntegrationsPayload = (): Record<string, unknown> => {
@@ -1639,6 +1827,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     try {
       const updated = await updateAdminIntegrations(token, buildIntegrationsPayload());
       setIntegrations(updated);
+      syncGatewayFlagsFromSummary(updated);
       resetSecretInputs();
       notify('ok', 'Payment gateways, hosting tokens & platform settings saved.');
       onCatalogUpdated();
@@ -1677,6 +1866,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       ]);
       setAiConfig(updatedAi);
       setIntegrations(updatedInt);
+      syncGatewayFlagsFromSummary(updatedInt);
       resetSecretInputs();
       notify('ok', 'All AI, Payment, Hosting, OAuth & Platform APIs saved securely.');
       onCatalogUpdated();
@@ -5859,15 +6049,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'Selcom Pay (Mobile Money · PalmPesa API v2)',
                           envVar: 'PALMPESA_API_TOKEN',
                           enabled: intForm.palmpesaEnabled,
-                          onToggle: (v: boolean) =>
-                            setIntForm((f) => ({
-                              ...f,
-                              palmpesaEnabled: v,
-                              gatewayRules: {
-                                ...f.gatewayRules,
-                                palmpesa: { ...f.gatewayRules.palmpesa, enabled: v },
-                              },
-                            })),
+                          onToggle: (v: boolean) => handleToggleGatewayEnabled('palmpesa', v),
                           hasKey: Boolean(integrations?.hasPalmpesaKey),
                           unreadable: Boolean(integrations?.unreadableKeys?.palmpesa),
                           masked: integrations?.maskedPalmpesaKey || 'Not set',
@@ -5882,15 +6064,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'AzamPay (Tanzania)',
                           envVar: 'AZAMPAY_API_KEY',
                           enabled: intForm.azampayEnabled,
-                          onToggle: (v: boolean) =>
-                            setIntForm((f) => ({
-                              ...f,
-                              azampayEnabled: v,
-                              gatewayRules: {
-                                ...f.gatewayRules,
-                                azampay: { ...f.gatewayRules.azampay, enabled: v },
-                              },
-                            })),
+                          onToggle: (v: boolean) => handleToggleGatewayEnabled('azampay', v),
                           hasKey: Boolean(integrations?.hasAzampayKey),
                           unreadable: Boolean(integrations?.unreadableKeys?.azampay),
                           masked: integrations?.maskedAzampayKey || 'Not set',
@@ -5905,15 +6079,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'Selcom Direct (Legacy — Off)',
                           envVar: 'SELCOM_API_KEY',
                           enabled: intForm.selcomEnabled,
-                          onToggle: (v: boolean) =>
-                            setIntForm((f) => ({
-                              ...f,
-                              selcomEnabled: v,
-                              gatewayRules: {
-                                ...f.gatewayRules,
-                                selcom: { ...f.gatewayRules.selcom, enabled: v },
-                              },
-                            })),
+                          onToggle: (v: boolean) => handleToggleGatewayEnabled('selcom', v),
                           hasKey: Boolean(integrations?.hasSelcomKey),
                           unreadable: Boolean(integrations?.unreadableKeys?.selcom),
                           masked: integrations?.maskedSelcomKey || 'Not set',
@@ -5928,15 +6094,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'Flutterwave (East Africa)',
                           envVar: 'FLUTTERWAVE_SECRET_KEY',
                           enabled: intForm.flutterwaveEnabled,
-                          onToggle: (v: boolean) =>
-                            setIntForm((f) => ({
-                              ...f,
-                              flutterwaveEnabled: v,
-                              gatewayRules: {
-                                ...f.gatewayRules,
-                                flutterwave: { ...f.gatewayRules.flutterwave, enabled: v },
-                              },
-                            })),
+                          onToggle: (v: boolean) => handleToggleGatewayEnabled('flutterwave', v),
                           hasKey: Boolean(integrations?.hasFlutterwaveKey),
                           unreadable: Boolean(integrations?.unreadableKeys?.flutterwave),
                           masked: integrations?.maskedFlutterwaveKey || 'Not set',
@@ -5952,15 +6110,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'Stripe (Visa / Mastercard)',
                           envVar: 'STRIPE_SECRET_KEY',
                           enabled: intForm.stripeEnabled,
-                          onToggle: (v: boolean) =>
-                            setIntForm((f) => ({
-                              ...f,
-                              stripeEnabled: v,
-                              gatewayRules: {
-                                ...f.gatewayRules,
-                                stripe: { ...f.gatewayRules.stripe, enabled: v },
-                              },
-                            })),
+                          onToggle: (v: boolean) => handleToggleGatewayEnabled('stripe', v),
                           hasKey: Boolean(integrations?.hasStripeKey),
                           unreadable: Boolean(integrations?.unreadableKeys?.stripe),
                           masked: integrations?.maskedStripeKey || 'Not set',
@@ -5976,15 +6126,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           title: 'PayPal (International)',
                           envVar: 'PAYPAL_CLIENT_SECRET',
                           enabled: intForm.paypalEnabled,
-                          onToggle: (v: boolean) =>
-                            setIntForm((f) => ({
-                              ...f,
-                              paypalEnabled: v,
-                              gatewayRules: {
-                                ...f.gatewayRules,
-                                paypal: { ...f.gatewayRules.paypal, enabled: v },
-                              },
-                            })),
+                          onToggle: (v: boolean) => handleToggleGatewayEnabled('paypal', v),
                           hasKey: Boolean(integrations?.hasPaypalKey),
                           unreadable: Boolean(integrations?.unreadableKeys?.paypal),
                           masked: integrations?.maskedPaypalKey || 'Not set',
@@ -6009,15 +6151,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 : 'border-slate-200 dark:border-white/10'
                             }`}
                           >
-                            <label className="flex items-center justify-between text-xs font-bold">
-                              <span>{gw.title}</span>
-                              <input
-                                type="checkbox"
-                                disabled={!isSuperAdmin}
-                                checked={gw.enabled}
-                                onChange={(e) => gw.onToggle(e.target.checked)}
-                                className="accent-orange-500"
-                              />
+                            <label className="flex items-center justify-between gap-2 text-xs font-bold cursor-pointer">
+                              <span className="truncate">{gw.title}</span>
+                              <span className="inline-flex items-center gap-1.5 shrink-0">
+                                {togglingGatewayKey === `${gwId}:enabled` && (
+                                  <Loader2 className="w-3 h-3 animate-spin text-orange-500" />
+                                )}
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                                    !gw.enabled
+                                      ? 'bg-slate-200 dark:bg-white/10 text-slate-500 dark:text-slate-400'
+                                      : gw.hasKey
+                                      ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                  }`}
+                                >
+                                  {!gw.enabled ? 'Off' : gw.hasKey ? 'Active' : 'Needs Token'}
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  disabled={!isSuperAdmin || togglingGatewayKey === `${gwId}:enabled`}
+                                  checked={gw.enabled}
+                                  onChange={(e) => gw.onToggle(e.target.checked)}
+                                  className="w-4 h-4 accent-orange-500 cursor-pointer disabled:cursor-not-allowed"
+                                />
+                              </span>
                             </label>
                             <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
                               <span>{gw.envVar}</span>
@@ -6075,24 +6233,37 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                                   <input
                                     type="checkbox"
-                                    disabled={!isSuperAdmin}
+                                    disabled={
+                                      !isSuperAdmin ||
+                                      togglingGatewayKey === `${gwId}:supportsMobileMoney`
+                                    }
                                     checked={gwRule.supportsMobileMoney}
                                     onChange={(e) =>
-                                      updateGatewayRule(gwId, { supportsMobileMoney: e.target.checked })
+                                      handleToggleGatewayCapability(
+                                        gwId,
+                                        'supportsMobileMoney',
+                                        e.target.checked
+                                      )
                                     }
-                                    className="accent-orange-500"
+                                    className="w-3.5 h-3.5 accent-orange-500 cursor-pointer disabled:cursor-not-allowed"
                                   />
                                   <span>Mobile Money</span>
                                 </label>
                                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                                   <input
                                     type="checkbox"
-                                    disabled={!isSuperAdmin}
+                                    disabled={
+                                      !isSuperAdmin || togglingGatewayKey === `${gwId}:supportsCard`
+                                    }
                                     checked={gwRule.supportsCard}
                                     onChange={(e) =>
-                                      updateGatewayRule(gwId, { supportsCard: e.target.checked })
+                                      handleToggleGatewayCapability(
+                                        gwId,
+                                        'supportsCard',
+                                        e.target.checked
+                                      )
                                     }
-                                    className="accent-[#0B57D0]"
+                                    className="w-3.5 h-3.5 accent-[#0B57D0] cursor-pointer disabled:cursor-not-allowed"
                                   />
                                   <span>Card</span>
                                 </label>
@@ -6130,17 +6301,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       })}
 
                       <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5">
-                        <label className="flex items-center justify-between text-xs font-bold">
+                        <label className="flex items-center justify-between gap-2 text-xs font-bold cursor-pointer">
                           <span>WhatsApp Manual Checkout</span>
-                          <input
-                            type="checkbox"
-                            disabled={!isSuperAdmin}
-                            checked={intForm.whatsappEnabled}
-                            onChange={(e) =>
-                              setIntForm((f) => ({ ...f, whatsappEnabled: e.target.checked }))
-                            }
-                            className="accent-emerald-600"
-                          />
+                          <span className="inline-flex items-center gap-1.5 shrink-0">
+                            {togglingGatewayKey === 'whatsapp:enabled' && (
+                              <Loader2 className="w-3 h-3 animate-spin text-emerald-600" />
+                            )}
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                                intForm.whatsappEnabled
+                                  ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-slate-200 dark:bg-white/10 text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {intForm.whatsappEnabled ? 'On' : 'Off'}
+                            </span>
+                            <input
+                              type="checkbox"
+                              disabled={!isSuperAdmin || togglingGatewayKey === 'whatsapp:enabled'}
+                              checked={intForm.whatsappEnabled}
+                              onChange={(e) => handleToggleWhatsappEnabled(e.target.checked)}
+                              className="w-4 h-4 accent-emerald-600 cursor-pointer disabled:cursor-not-allowed"
+                            />
+                          </span>
                         </label>
                         <div className="text-[10px] text-slate-400">
                           When enabled with a valid merchant phone, customers see the WhatsApp Order option in Checkout.
@@ -7063,15 +7246,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               id: 'palmpesa' as PaymentGatewayId,
                               envVar: 'PALMPESA_API_TOKEN',
                               enabled: intForm.palmpesaEnabled,
-                              onToggle: (v: boolean) =>
-                                setIntForm((f) => ({
-                                  ...f,
-                                  palmpesaEnabled: v,
-                                  gatewayRules: {
-                                    ...f.gatewayRules,
-                                    palmpesa: { ...f.gatewayRules.palmpesa, enabled: v },
-                                  },
-                                })),
+                              onToggle: (v: boolean) => handleToggleGatewayEnabled('palmpesa', v),
                               keyVal: intForm.palmpesaKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, palmpesaKey: v })),
                               hasKey: Boolean(integrations?.hasPalmpesaKey),
@@ -7085,15 +7260,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               id: 'azampay' as PaymentGatewayId,
                               envVar: 'AZAMPAY_API_KEY',
                               enabled: intForm.azampayEnabled,
-                              onToggle: (v: boolean) =>
-                                setIntForm((f) => ({
-                                  ...f,
-                                  azampayEnabled: v,
-                                  gatewayRules: {
-                                    ...f.gatewayRules,
-                                    azampay: { ...f.gatewayRules.azampay, enabled: v },
-                                  },
-                                })),
+                              onToggle: (v: boolean) => handleToggleGatewayEnabled('azampay', v),
                               keyVal: intForm.azampayKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, azampayKey: v })),
                               hasKey: Boolean(integrations?.hasAzampayKey),
@@ -7107,15 +7274,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               id: 'selcom' as PaymentGatewayId,
                               envVar: 'SELCOM_API_KEY',
                               enabled: intForm.selcomEnabled,
-                              onToggle: (v: boolean) =>
-                                setIntForm((f) => ({
-                                  ...f,
-                                  selcomEnabled: v,
-                                  gatewayRules: {
-                                    ...f.gatewayRules,
-                                    selcom: { ...f.gatewayRules.selcom, enabled: v },
-                                  },
-                                })),
+                              onToggle: (v: boolean) => handleToggleGatewayEnabled('selcom', v),
                               keyVal: intForm.selcomKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, selcomKey: v })),
                               hasKey: Boolean(integrations?.hasSelcomKey),
@@ -7129,15 +7288,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               id: 'flutterwave' as PaymentGatewayId,
                               envVar: 'FLUTTERWAVE_SECRET_KEY',
                               enabled: intForm.flutterwaveEnabled,
-                              onToggle: (v: boolean) =>
-                                setIntForm((f) => ({
-                                  ...f,
-                                  flutterwaveEnabled: v,
-                                  gatewayRules: {
-                                    ...f.gatewayRules,
-                                    flutterwave: { ...f.gatewayRules.flutterwave, enabled: v },
-                                  },
-                                })),
+                              onToggle: (v: boolean) => handleToggleGatewayEnabled('flutterwave', v),
                               keyVal: intForm.flutterwaveKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, flutterwaveKey: v })),
                               hasKey: Boolean(integrations?.hasFlutterwaveKey),
@@ -7151,15 +7302,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               id: 'stripe' as PaymentGatewayId,
                               envVar: 'STRIPE_SECRET_KEY',
                               enabled: intForm.stripeEnabled,
-                              onToggle: (v: boolean) =>
-                                setIntForm((f) => ({
-                                  ...f,
-                                  stripeEnabled: v,
-                                  gatewayRules: {
-                                    ...f.gatewayRules,
-                                    stripe: { ...f.gatewayRules.stripe, enabled: v },
-                                  },
-                                })),
+                              onToggle: (v: boolean) => handleToggleGatewayEnabled('stripe', v),
                               keyVal: intForm.stripeKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, stripeKey: v })),
                               hasKey: Boolean(integrations?.hasStripeKey),
@@ -7173,15 +7316,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               id: 'paypal' as PaymentGatewayId,
                               envVar: 'PAYPAL_CLIENT_SECRET',
                               enabled: intForm.paypalEnabled,
-                              onToggle: (v: boolean) =>
-                                setIntForm((f) => ({
-                                  ...f,
-                                  paypalEnabled: v,
-                                  gatewayRules: {
-                                    ...f.gatewayRules,
-                                    paypal: { ...f.gatewayRules.paypal, enabled: v },
-                                  },
-                                })),
+                              onToggle: (v: boolean) => handleToggleGatewayEnabled('paypal', v),
                               keyVal: intForm.paypalKey,
                               onKeyChange: (v: string) => setIntForm((f) => ({ ...f, paypalKey: v })),
                               hasKey: Boolean(integrations?.hasPaypalKey),
@@ -7205,15 +7340,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   : 'border-slate-200 dark:border-white/10'
                               }`}
                             >
-                              <label className="flex items-center justify-between text-xs font-bold">
-                                <span>{meta.label}</span>
-                                <input
-                                  type="checkbox"
-                                  disabled={!isSuperAdmin}
-                                  checked={gw.enabled}
-                                  onChange={(e) => gw.onToggle(e.target.checked)}
-                                  className="accent-orange-500"
-                                />
+                              <label className="flex items-center justify-between gap-2 text-xs font-bold cursor-pointer">
+                                <span className="truncate">{meta.label}</span>
+                                <span className="inline-flex items-center gap-1.5 shrink-0">
+                                  {togglingGatewayKey === `${gw.id}:enabled` && (
+                                    <Loader2 className="w-3 h-3 animate-spin text-orange-500" />
+                                  )}
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                                      !gw.enabled
+                                        ? 'bg-slate-200 dark:bg-white/10 text-slate-500 dark:text-slate-400'
+                                        : gw.hasKey
+                                        ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                    }`}
+                                  >
+                                    {!gw.enabled ? 'Off' : gw.hasKey ? 'Active' : 'Needs Token'}
+                                  </span>
+                                  <input
+                                    type="checkbox"
+                                    disabled={!isSuperAdmin || togglingGatewayKey === `${gw.id}:enabled`}
+                                    checked={gw.enabled}
+                                    onChange={(e) => gw.onToggle(e.target.checked)}
+                                    className="w-4 h-4 accent-orange-500 cursor-pointer disabled:cursor-not-allowed"
+                                  />
+                                </span>
                               </label>
                               <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
                                 <span>{gw.envVar}</span>
@@ -7271,26 +7422,38 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                                     <input
                                       type="checkbox"
-                                      disabled={!isSuperAdmin}
+                                      disabled={
+                                        !isSuperAdmin ||
+                                        togglingGatewayKey === `${gw.id}:supportsMobileMoney`
+                                      }
                                       checked={rule.supportsMobileMoney}
                                       onChange={(e) =>
-                                        updateGatewayRule(gw.id, {
-                                          supportsMobileMoney: e.target.checked,
-                                        })
+                                        handleToggleGatewayCapability(
+                                          gw.id,
+                                          'supportsMobileMoney',
+                                          e.target.checked
+                                        )
                                       }
-                                      className="accent-orange-500"
+                                      className="w-3.5 h-3.5 accent-orange-500 cursor-pointer disabled:cursor-not-allowed"
                                     />
                                     <span>Mobile Money</span>
                                   </label>
                                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                                     <input
                                       type="checkbox"
-                                      disabled={!isSuperAdmin}
+                                      disabled={
+                                        !isSuperAdmin ||
+                                        togglingGatewayKey === `${gw.id}:supportsCard`
+                                      }
                                       checked={rule.supportsCard}
                                       onChange={(e) =>
-                                        updateGatewayRule(gw.id, { supportsCard: e.target.checked })
+                                        handleToggleGatewayCapability(
+                                          gw.id,
+                                          'supportsCard',
+                                          e.target.checked
+                                        )
                                       }
-                                      className="accent-[#0B57D0]"
+                                      className="w-3.5 h-3.5 accent-[#0B57D0] cursor-pointer disabled:cursor-not-allowed"
                                     />
                                     <span>Card</span>
                                   </label>
@@ -7312,16 +7475,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         })}
 
                         <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] space-y-2.5">
-                          <label className="flex items-center justify-between text-xs font-bold">
+                          <label className="flex items-center justify-between gap-2 text-xs font-bold cursor-pointer">
                             <span>WhatsApp Manual Checkout</span>
-                            <input
-                              type="checkbox"
-                              checked={intForm.whatsappEnabled}
-                              onChange={(e) =>
-                                setIntForm((f) => ({ ...f, whatsappEnabled: e.target.checked }))
-                              }
-                              className="accent-emerald-600"
-                            />
+                            <span className="inline-flex items-center gap-1.5 shrink-0">
+                              {togglingGatewayKey === 'whatsapp:enabled' && (
+                                <Loader2 className="w-3 h-3 animate-spin text-emerald-600" />
+                              )}
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                                  intForm.whatsappEnabled
+                                    ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-slate-200 dark:bg-white/10 text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                {intForm.whatsappEnabled ? 'On' : 'Off'}
+                              </span>
+                              <input
+                                type="checkbox"
+                                disabled={!isSuperAdmin || togglingGatewayKey === 'whatsapp:enabled'}
+                                checked={intForm.whatsappEnabled}
+                                onChange={(e) => handleToggleWhatsappEnabled(e.target.checked)}
+                                className="w-4 h-4 accent-emerald-600 cursor-pointer disabled:cursor-not-allowed"
+                              />
+                            </span>
                           </label>
                           <p className="text-[10px] text-slate-400">
                             Enable to allow customers to create pending WhatsApp orders sent to this phone number.

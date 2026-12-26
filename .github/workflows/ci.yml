@@ -5,9 +5,12 @@ on:
     branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-typecheck:
-    name: build and deploy check
+    name: Build, Typecheck & Safety Checks
     runs-on: ubuntu-latest
 
     steps:
@@ -28,6 +31,19 @@ jobs:
 
       - name: Lint Firestore security rules
         run: npx eslint firestore.rules
+
+      - name: Validate deploy script syntax
+        run: bash -n deploy.sh
+
+      - name: Verify SQL migrations contain no destructive DDL
+        run: |
+          if [ -d migrations ]; then
+            if grep -rnIE '\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE\s+|DROP\s+DATABASE|DROP\s+SCHEMA)\b' migrations/*.sql; then
+              echo "::error::Destructive SQL statement detected in migrations/."
+              exit 1
+            fi
+            echo "All SQL migrations passed destructive-statement safety checks."
+          fi
 
       - name: Build frontend and production server
         run: npm run build

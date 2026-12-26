@@ -4,6 +4,8 @@ import {
   ArrowUp,
   Bell,
   Cpu,
+  Gift,
+  Heart,
   Layers,
   Palette,
   Star,
@@ -36,7 +38,22 @@ import type { ProjectListFilter } from '../components/Sidebar.tsx';
 import { useAttachments } from '../hooks/useAttachments.ts';
 import { useStackStudioLogos } from '../hooks/useStackStudioLogos.ts';
 import type { DashboardBackgroundId } from '../hooks/useTheme.ts';
+import { useSeasonalTheme } from '../hooks/useSeasonalTheme.tsx';
 import { useLanguage } from '../i18n/LanguageContext.tsx';
+import { ChristmasSnowCanvas } from '../components/christmas/ChristmasSnowCanvas.tsx';
+import {
+  ChristmasBrandHat,
+  ChristmasCornerRibbon,
+  ChristmasFairyLightsBar,
+  ChristmasGiftCluster,
+  ChristmasGoldenSparkle,
+  ChristmasOrangeUnderline,
+  ChristmasSantaIllustration,
+  ChristmasSnowDriftEdge,
+  ChristmasSnowflakeAccent,
+  ChristmasTopGarland,
+  ChristmasTreeIllustration,
+} from '../components/christmas/ChristmasDecorations.tsx';
 
 interface DashboardPageProps {
   userId: string;
@@ -89,6 +106,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onNavigate,
 }) => {
   const { t } = useLanguage();
+  const { isChristmas } = useSeasonalTheme();
   const { getStackLogo } = useStackStudioLogos();
   const [prompt, setPrompt] = useState('');
   const [mode, setMode] = useState<'build' | 'plan'>('build');
@@ -227,84 +245,297 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   };
 
   return (
-    <div className="flex-1 h-full p-2 sm:p-3 bg-slate-100 dark:bg-[#05070D] overflow-hidden flex flex-col">
-      {/* Glowing Outer Frame (Electric Blue top-left -> Orange bottom-right) */}
-      <div className="flex-1 rounded-2xl p-[1.5px] bg-gradient-to-br from-[#2589FF]/85 via-blue-200/70 dark:via-[#1E3A8A]/40 to-[#F97316]/85 shadow-xl dark:shadow-2xl overflow-hidden flex flex-col">
-        <div className="relative flex-1 rounded-[15px] bg-gradient-to-b from-white via-slate-50/90 to-white dark:from-[#030712] dark:via-[#030712] dark:to-[#030712] overflow-y-auto flex flex-col justify-between">
-          {/* Selected Dashboard Background */}
-          <DashboardBackdrop variant={dashboardBackground} />
+    <div
+      className={`flex-1 h-full overflow-hidden flex flex-col ${
+        isChristmas
+          ? 'p-0 lg:p-3 bg-[#EAF4FF] dark:bg-[#05070D]'
+          : 'p-2 sm:p-3 bg-slate-100 dark:bg-[#05070D]'
+      }`}
+    >
+      {/* Glowing Outer Frame (edge-to-edge on mobile in Christmas Edition, framed on desktop) */}
+      <div
+        className={`flex-1 flex flex-col overflow-hidden ${
+          isChristmas
+            ? 'rounded-none lg:rounded-2xl p-0 lg:p-[1.5px] lg:bg-gradient-to-br lg:from-[#258BFF]/80 lg:via-[#93C5FD]/60 lg:to-[#F28C28]/80 lg:shadow-[0_18px_48px_rgba(20,85,217,0.16)]'
+            : 'rounded-2xl p-[1.5px] bg-gradient-to-br from-[#2589FF]/85 via-blue-200/70 dark:via-[#1E3A8A]/40 to-[#F97316]/85 shadow-xl dark:shadow-2xl'
+        }`}
+      >
+        <div
+          className={`relative flex-1 overflow-y-auto overflow-x-hidden flex flex-col ${
+            isChristmas
+              ? 'rounded-none lg:rounded-[15px] bg-gradient-to-b from-[#EAF4FF] via-[#F4F9FF] to-white dark:from-[#071126] dark:via-[#071126] dark:to-[#071B49]'
+              : 'rounded-[15px] bg-gradient-to-b from-white via-slate-50/90 to-white dark:from-[#030712] dark:via-[#030712] dark:to-[#030712]'
+          }`}
+        >
+          {/* Selected Dashboard Background (only in default theme) */}
+          {!isChristmas && <DashboardBackdrop variant={dashboardBackground} />}
 
-          {/* Top bar inside frame */}
-          <div className="relative z-10 px-5 sm:px-6 pt-4 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-            <div className="flex items-center gap-2">
-              <BrandLogo size={20} className="shrink-0" />
-              <span className="font-semibold tracking-wide text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                SELVIX AI BUILDER
-              </span>
-            </div>
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-              <span className="hidden sm:inline">Describe It. Build It. Launch It.</span>
-              {onOpenNotifications && (
-                <button
-                  type="button"
-                  onClick={onOpenNotifications}
-                  className="hidden lg:inline-flex relative items-center justify-center w-8 h-8 rounded-lg border border-slate-200/90 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-white/30 transition-colors cursor-pointer"
-                  title="Notifications"
-                  aria-label="Open notifications"
+          {/* Full-frame 60fps falling snow, twinkling stars & ice crystals (Christmas 2026 only) */}
+          {isChristmas && (
+            <ChristmasSnowCanvas
+              intensity="full"
+              className="pointer-events-none absolute inset-0 w-full h-full z-[4]"
+            />
+          )}
+
+          {isChristmas ? (
+            /* CHRISTMAS SPECIAL EDITION 2026 — BRIGHT LUMINOUS WINTER SKY HERO (STRICT REFERENCE MATCH) */
+            <div
+              className="relative z-[1] w-full overflow-hidden"
+              style={{
+                background:
+                  'radial-gradient(62% 72% at 50% 48%, #FFFFFF 0%, #E7F3FF 36%, #99C9FF 68%, #2E80ED 100%)',
+              }}
+            >
+              {/* Subtle top-corner deeper winter sky accents behind garlands */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(45% 58% at 0% 0%, rgba(20, 85, 217, 0.72) 0%, transparent 72%), radial-gradient(45% 58% at 100% 0%, rgba(20, 85, 217, 0.72) 0%, transparent 72%)',
+                }}
+              />
+
+              {/* Desktop-only utility controls (mobile uses clean white navbar in App.tsx) */}
+              <div className="hidden lg:flex relative z-20 px-6 pt-3 items-center justify-end gap-2">
+                {onOpenNotifications && (
+                  <button
+                    type="button"
+                    onClick={onOpenNotifications}
+                    className="relative inline-flex items-center justify-center w-8 h-8 rounded-lg border border-white/60 bg-white/75 backdrop-blur-md text-[#071B49] hover:bg-white transition-colors shadow-xs cursor-pointer"
+                    title="Notifications"
+                    aria-label="Open notifications"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadNotificationsCount > 0 && (
+                      <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white">
+                        {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+                {onOpenAppearance && (
+                  <button
+                    type="button"
+                    onClick={onOpenAppearance}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-white/60 bg-white/75 backdrop-blur-md text-[#071B49] hover:bg-white transition-colors text-xs font-semibold whitespace-nowrap shadow-xs cursor-pointer"
+                    title="Customize theme & dashboard background"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>Appearance</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Upper-Left & Upper-Right Pine Garlands with Warm Golden Lights & Blue/Gold Baubles */}
+              <ChristmasTopGarland
+                side="left"
+                className="absolute -top-1 -left-3 w-[44vw] max-w-[300px] min-w-[155px] z-[2]"
+              />
+              <ChristmasTopGarland
+                side="right"
+                className="absolute -top-1 -right-3 w-[44vw] max-w-[300px] min-w-[155px] z-[2]"
+              />
+
+              {/* Crisp decorative snowflakes flanking the center logo & left tree */}
+              <ChristmasSnowflakeAccent
+                size={26}
+                className="hidden sm:block absolute top-14 left-[28%] text-white/90 drop-shadow-[0_1px_4px_rgba(20,85,217,0.35)] z-[2]"
+              />
+              <ChristmasSnowflakeAccent
+                size={22}
+                className="absolute top-12 left-[31%] sm:left-[34%] text-white/90 drop-shadow-[0_1px_4px_rgba(20,85,217,0.35)] z-[2]"
+              />
+              <ChristmasSnowflakeAccent
+                size={28}
+                className="absolute top-14 right-[23%] sm:right-[31%] text-white/95 drop-shadow-[0_1px_4px_rgba(20,85,217,0.35)] z-[2]"
+              />
+              <ChristmasSnowflakeAccent
+                size={22}
+                className="absolute top-[52%] left-[13%] sm:left-[18%] text-white/90 drop-shadow-[0_1px_4px_rgba(20,85,217,0.3)] z-[2]"
+              />
+
+              {/* Left Dual Snow-Covered Decorated Trees (anchored on the snow horizon) */}
+              <ChristmasTreeIllustration className="absolute bottom-2 sm:bottom-5 -left-2 sm:left-3 lg:left-10 xl:left-16 w-[112px] sm:w-[155px] lg:w-[185px] drop-shadow-[0_8px_16px_rgba(7,27,73,0.22)] z-[2]" />
+
+              {/* Right Cheerful Santa Claus Giving Thumbs-Up & Holding Blue Gift */}
+              <ChristmasSantaIllustration className="absolute bottom-0 sm:bottom-4 -right-4 sm:right-2 lg:right-8 xl:right-14 w-[132px] sm:w-[172px] lg:w-[205px] drop-shadow-[0_10px_20px_rgba(7,27,73,0.26)] z-[2]" />
+
+              {/* Center Hero Stack (matching exact vertical rhythm of reference screenshot) */}
+              <div className="relative z-10 max-w-2xl mx-auto px-4 sm:px-8 pt-6 lg:pt-0 pb-10 sm:pb-12 flex flex-col items-center text-center">
+                {/* Large Central Selvix Emblem with Plush Santa Hat */}
+                <div className="relative inline-flex items-center justify-center mb-1.5">
+                  <BrandLogo
+                    size={86}
+                    className="sm:hidden drop-shadow-[0_10px_22px_rgba(20,85,217,0.28)]"
+                  />
+                  <BrandLogo
+                    size={96}
+                    className="hidden sm:block drop-shadow-[0_12px_26px_rgba(20,85,217,0.28)]"
+                  />
+                  <ChristmasBrandHat
+                    size={54}
+                    className="absolute -top-4 -right-5 rotate-[14deg] drop-shadow-[0_4px_8px_rgba(7,27,73,0.22)]"
+                  />
+                </div>
+
+                {/* SELVIX AI BUILDER Heading */}
+                <div className="font-display text-[15px] sm:text-lg font-extrabold tracking-[0.04em] text-[#071B49] mb-1.5">
+                  SELVIX AI BUILDER
+                </div>
+
+                {/* Red Pill Badge Flanked by Golden Sparkles */}
+                <div className="flex items-center justify-center gap-2 sm:gap-3 mb-2">
+                  <ChristmasGoldenSparkle size={22} className="xmas-bulb-a shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(canShowTemplates ? 'templates' : 'projects', 'all')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-[#DC2626] via-[#EF4444] to-[#DC2626] text-white text-[11px] sm:text-xs font-bold tracking-wide shadow-[0_6px_16px_rgba(220,38,38,0.34)] hover:brightness-110 transition-all cursor-pointer"
+                  >
+                    <Gift className="w-3.5 h-3.5 text-white shrink-0" />
+                    <span>Special Christmas Update</span>
+                  </button>
+                  <ChristmasGoldenSparkle size={22} className="xmas-bulb-b shrink-0" />
+                </div>
+
+                {/* Merry Christmas! Main Headline */}
+                <h1
+                  className="font-display font-extrabold tracking-tight leading-[1.05]"
+                  style={{ fontSize: 'clamp(2.15rem, 6.2vw, 3.65rem)', textWrap: 'balance' }}
                 >
-                  <Bell className="w-4 h-4" />
-                  {unreadNotificationsCount > 0 && (
-                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white dark:ring-[#030712]">
-                      {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                  <span className="text-[#071B49]">Merry </span>
+                  <span className="bg-gradient-to-b from-[#FF8C1A] to-[#F26419] bg-clip-text text-transparent">
+                    Christmas!
+                  </span>
+                </h1>
+
+                {/* Subtitle with small blue heart */}
+                <p className="mt-1 inline-flex flex-wrap items-center justify-center gap-1 text-[12px] sm:text-[15px] font-bold italic text-[#0B2152] max-w-md">
+                  <span>Build. Create. Innovate this Christmas Season.</span>
+                  <Heart
+                    className="w-3.5 h-3.5 text-[#1455D9] fill-[#258BFF] shrink-0"
+                    aria-hidden="true"
+                  />
+                </p>
+              </div>
+
+              {/* Smooth Arched Snow-Covered Horizon */}
+              <ChristmasSnowDriftEdge className="relative z-[3] h-9 sm:h-12 -mb-px" />
+            </div>
+          ) : (
+            /* DEFAULT Top bar inside frame */
+            <div className="relative z-10 px-5 sm:px-6 pt-4 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+              <div className="flex items-center gap-2">
+                <BrandLogo size={20} className="shrink-0" />
+                <span className="font-semibold tracking-wide text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  SELVIX AI BUILDER
+                </span>
+              </div>
+              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                <span className="hidden sm:inline">Describe It. Build It. Launch It.</span>
+                {onOpenNotifications && (
+                  <button
+                    type="button"
+                    onClick={onOpenNotifications}
+                    className="hidden lg:inline-flex relative items-center justify-center w-8 h-8 rounded-lg border border-slate-200/90 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-white/30 transition-colors cursor-pointer"
+                    title="Notifications"
+                    aria-label="Open notifications"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadNotificationsCount > 0 && (
+                      <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white dark:ring-[#030712]">
+                        {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+                {onOpenAppearance && (
+                  <button
+                    type="button"
+                    onClick={onOpenAppearance}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200/90 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-white/30 transition-colors font-medium whitespace-nowrap cursor-pointer"
+                    title="Customize theme & dashboard background"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>Appearance</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Center AI Builder Prompt Section */}
+          <div
+            className={`relative z-10 flex flex-col items-center justify-start ${
+              isChristmas ? 'px-3 sm:px-8 pt-1 pb-3 sm:pb-4' : 'px-4 sm:px-8 py-5'
+            }`}
+          >
+            {/* Subtle corner snowflake accents on frosted snow bank */}
+            {isChristmas && (
+              <>
+                <ChristmasSnowflakeAccent
+                  size={22}
+                  className="pointer-events-none absolute top-3 left-2 sm:left-8 text-[#93C5FD]/80 dark:text-blue-400/40"
+                />
+                <ChristmasSnowflakeAccent
+                  size={18}
+                  className="pointer-events-none absolute top-14 left-5 sm:left-16 text-[#BFDBFE]/80 dark:text-blue-400/30"
+                />
+                <ChristmasSnowflakeAccent
+                  size={20}
+                  className="pointer-events-none absolute top-6 right-4 sm:right-12 text-[#BFDBFE]/75 dark:text-blue-400/30"
+                />
+              </>
+            )}
+
+            <div className={`w-full ${isChristmas ? 'max-w-[700px]' : 'max-w-[680px]'} flex flex-col items-center text-center ${isChristmas ? 'space-y-3' : 'space-y-4'}`}>
+              {!isChristmas && (
+                <>
+                  {/* Centered Large Selvix Emblem */}
+                  <BrandLogo size={88} className="drop-shadow-[0_10px_28px_rgba(37,99,235,0.22)]" />
+
+                  {/* Announcement Capsule */}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(canShowTemplates ? 'templates' : 'projects', 'all')}
+                    className="inline-flex items-center gap-2.5 px-2.5 py-1 rounded-full border border-slate-200 dark:border-white/15 bg-white/90 dark:bg-white/[0.06] backdrop-blur-md hover:border-[#2589FF]/60 transition-colors shadow-xs"
+                  >
+                    <span className="px-2 py-0.5 rounded-full bg-[#0B57D0] text-white text-[11px] font-semibold">
+                      New
                     </span>
-                  )}
-                </button>
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                      Introducing Selvix AI Builder
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
+                  </button>
+                </>
               )}
-              {onOpenAppearance && (
-                <button
-                  type="button"
-                  onClick={onOpenAppearance}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200/90 dark:border-white/15 bg-white/80 dark:bg-white/[0.06] backdrop-blur-md text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-white/30 transition-colors font-medium whitespace-nowrap cursor-pointer"
-                  title="Customize theme & dashboard background"
-                >
-                  <Palette className="w-3.5 h-3.5" />
-                  <span>Appearance</span>
-                </button>
-              )}
-            </div>
-          </div>
 
-          {/* Center Hero Focal Zone */}
-          <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-8 py-5">
-            <div className="w-full max-w-[680px] flex flex-col items-center text-center space-y-4">
-              {/* Centered Large Selvix Emblem */}
-              <BrandLogo size={88} className="drop-shadow-[0_10px_28px_rgba(37,99,235,0.22)]" />
-
-              {/* Announcement Capsule */}
-              <button
-                type="button"
-                onClick={() => onNavigate(canShowTemplates ? 'templates' : 'projects', 'all')}
-                className="inline-flex items-center gap-2.5 px-2.5 py-1 rounded-full border border-slate-200 dark:border-white/15 bg-white/90 dark:bg-white/[0.06] backdrop-blur-md hover:border-[#2589FF]/60 transition-colors shadow-xs"
-              >
-                <span className="px-2 py-0.5 rounded-full bg-[#0B57D0] text-white text-[11px] font-semibold">
-                  New
-                </span>
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                  Introducing Selvix AI Builder
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
-              </button>
-
-              {/* Main Hero Headline */}
-              <h1
-                className="font-display font-bold tracking-tight text-[#0A1628] dark:text-white leading-[1.12]"
-                style={{ fontSize: 'clamp(1.75rem, 3.6vw, 2.6rem)', textWrap: 'balance' }}
+              {/* Main Prompt Headline */}
+              <h2
+                className={`font-display font-extrabold tracking-tight leading-[1.1] ${
+                  isChristmas
+                    ? 'text-[#071B49] dark:text-white'
+                    : 'font-bold text-[#0A1628] dark:text-white'
+                }`}
+                style={{ fontSize: 'clamp(1.65rem, 5.2vw, 2.55rem)', textWrap: 'balance' }}
               >
                 <span>What should we build,</span>{' '}
-                <span data-no-translate="true" className="text-[#0B57D0] dark:text-[#2589FF]">
-                  {firstName}?
-                </span>
-              </h1>
+                {isChristmas ? (
+                  <span
+                    data-no-translate="true"
+                    className="relative inline-block text-[#258BFF] dark:text-[#60A5FA] pb-1.5"
+                  >
+                    {firstName}?
+                    <ChristmasOrangeUnderline className="absolute -bottom-0.5 inset-x-0 h-3" />
+                  </span>
+                ) : (
+                  <span data-no-translate="true" className="text-[#0B57D0] dark:text-[#2589FF]">
+                    {firstName}?
+                  </span>
+                )}
+              </h2>
 
               {/* Signature Glowing Prompt Composer with Live Typing Placeholder & Multimodal Attachments */}
               <form
@@ -312,14 +543,28 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className="w-full pt-1"
+                className={`relative w-full ${isChristmas ? 'pt-1 pb-3' : 'pt-1'}`}
               >
+                {isChristmas && (
+                  <>
+                    <ChristmasCornerRibbon className="absolute -top-4 -right-2 sm:-top-5 sm:-right-4 w-13 sm:w-16 z-20 drop-shadow-[0_4px_10px_rgba(153,27,27,0.3)]" />
+                    <ChristmasGiftCluster className="absolute -bottom-1.5 -left-1.5 sm:-bottom-3 sm:-left-4 w-[64px] sm:w-[88px] z-20 drop-shadow-[0_5px_12px_rgba(7,27,73,0.22)]" />
+                  </>
+                )}
                 <div
-                  className={`rounded-2xl p-[1.5px] bg-gradient-to-r from-[#2589FF]/85 via-slate-300/60 dark:via-slate-500/30 to-[#F97316]/85 shadow-[0_16px_44px_rgba(15,23,42,0.09)] dark:shadow-[0_18px_50px_rgba(0,0,0,0.45)] transition-all ${
-                    isDraggingOver ? 'ring-2 ring-orange-500 scale-[1.01]' : ''
-                  }`}
+                  className={`transition-all ${
+                    isChristmas
+                      ? 'rounded-[22px] p-[2px] xmas-gradient-border bg-gradient-to-r from-[#258BFF] via-[#60A5FA]/80 to-[#F28C28] shadow-[0_14px_34px_rgba(20,85,217,0.14)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.48)]'
+                      : 'rounded-2xl p-[1.5px] bg-gradient-to-r from-[#2589FF]/85 via-slate-300/60 dark:via-slate-500/30 to-[#F97316]/85 shadow-[0_16px_44px_rgba(15,23,42,0.09)] dark:shadow-[0_18px_50px_rgba(0,0,0,0.45)]'
+                  } ${isDraggingOver ? 'ring-2 ring-orange-500 scale-[1.01]' : ''}`}
                 >
-                  <div className="rounded-[15px] bg-white/95 dark:bg-[#111521]/92 backdrop-blur-xl px-4 pt-4 pb-3 text-left space-y-2.5">
+                  <div
+                    className={`backdrop-blur-xl text-left space-y-3 ${
+                      isChristmas
+                        ? 'rounded-[20px] bg-white dark:bg-[#0B1736]/95 px-2.5 sm:px-4 pt-3.5 sm:pt-4 pb-2.5 sm:pb-3'
+                        : 'rounded-[15px] bg-white/95 dark:bg-[#111521]/92 px-4 pt-4 pb-3'
+                    }`}
+                  >
                     <AttachmentPreviewStrip
                       attachments={attachments}
                       uploading={uploading}
@@ -333,7 +578,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       }}
                     />
 
-                    <div className="relative">
+                    <div className={isChristmas ? 'relative px-1.5 sm:px-0' : 'relative'}>
                       <textarea
                         value={prompt}
                         data-no-translate-attrs="true"
@@ -363,9 +608,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 pt-1">
+                    <div
+                      className={`flex items-center justify-between gap-1.5 sm:gap-3 pt-1 ${
+                        isChristmas ? 'pl-[52px] sm:pl-[68px]' : ''
+                      }`}
+                    >
                       {/* Left: + Attachment Menu & Target Stack Selector */}
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1 sm:gap-2 min-w-0">
                         <AttachmentPlusButton
                           disabled={uploading}
                           onSelectFiles={(files, category) => processFiles(files, category)}
@@ -374,7 +623,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         <button
                           type="button"
                           onClick={() => setStackModalOpen(true)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors whitespace-nowrap cursor-pointer"
+                          className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-full font-medium border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:border-[#0B57D0] transition-colors whitespace-nowrap cursor-pointer ${
+                            isChristmas ? 'px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs' : 'px-2.5 py-1 text-xs'
+                          }`}
                           title="Open full-screen Stack & Database Studio"
                         >
                           {getStackLogo(selectedStack) ? (
@@ -401,13 +652,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       </div>
 
                       {/* Right: Plan Toggle, Build Mode, Submit */}
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => setMode((m) => (m === 'plan' ? 'build' : 'plan'))}
-                          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                          className={`rounded-full font-semibold border transition-colors cursor-pointer ${
+                            isChristmas ? 'px-2.5 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-xs' : 'px-3.5 py-1.5 text-xs'
+                          } ${
                             mode === 'plan'
                               ? 'bg-[#0B57D0] text-white border-[#0B57D0]'
+                              : isChristmas
+                              ? 'bg-[#EFF6FF] dark:bg-white/[0.08] text-[#071B49] dark:text-slate-200 border-[#BFDBFE] dark:border-white/10 hover:border-[#258BFF]'
                               : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25'
                           }`}
                           title="Toggle architecture planning mode"
@@ -418,9 +673,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         <button
                           type="button"
                           onClick={() => setMode('build')}
-                          className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
+                          className={`rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
+                            isChristmas ? 'w-7 h-7 sm:w-8 sm:h-8' : 'w-8 h-8'
+                          } ${
                             mode === 'build'
-                              ? 'bg-orange-500/15 border-orange-500/50 text-orange-600 dark:text-orange-400'
+                              ? 'bg-orange-500/15 border-orange-500/55 text-[#F26419] dark:text-orange-400'
                               : 'bg-slate-100 dark:bg-white/[0.08] border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-300'
                           }`}
                           title="Build mode active"
@@ -432,7 +689,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         <button
                           type="submit"
                           disabled={(!prompt.trim() && attachments.length === 0) || uploading}
-                          className="w-8 h-8 rounded-full bg-[#0B1F4A] dark:bg-white text-white dark:text-slate-950 hover:bg-orange-600 dark:hover:bg-orange-500 dark:hover:text-white disabled:opacity-40 flex items-center justify-center transition-colors shrink-0 shadow-md"
+                          className={`rounded-full text-white disabled:opacity-45 flex items-center justify-center transition-colors shrink-0 shadow-md cursor-pointer ${
+                            isChristmas
+                              ? 'w-7 h-7 sm:w-8 sm:h-8 bg-[#64748B] hover:bg-[#1455D9]'
+                              : 'w-8 h-8 bg-[#0B1F4A] dark:bg-white dark:text-slate-950 hover:bg-orange-600 dark:hover:bg-orange-500 dark:hover:text-white'
+                          }`}
                           title="Build with Selvix AI"
                           aria-label="Build with Selvix AI"
                         >
@@ -444,8 +705,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 </div>
               </form>
 
-              {/* Quick Prompt Chips */}
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {/* Quick Prompt Suggestions (compact, clean, non-crowding) */}
+              <div className={`flex flex-wrap items-center justify-center gap-2 ${isChristmas ? 'pt-0.5' : 'pt-1'}`}>
                 {PROMPT_EXAMPLES.map((example) => {
                   const localized = t(example);
                   return (
@@ -454,7 +715,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       type="button"
                       data-no-translate="true"
                       onClick={() => setPrompt(localized)}
-                      className="text-[11px] px-3 py-1 rounded-full border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] hover:border-orange-500/60 text-slate-600 dark:text-slate-300 transition-colors shadow-2xs"
+                      className={`text-[11px] px-3 py-1 rounded-full border transition-colors cursor-pointer ${
+                        isChristmas
+                          ? 'border-[#BFDBFE] dark:border-[#258BFF]/35 bg-white/95 dark:bg-[#071B49]/75 hover:border-[#F28C28] text-[#071B49] dark:text-blue-50 shadow-2xs'
+                          : 'border-slate-200 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] hover:border-orange-500/60 text-slate-600 dark:text-slate-300 shadow-2xs'
+                      }`}
                     >
                       {localized}
                     </button>
@@ -465,8 +730,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </div>
 
           {/* Bottom Floating Dock with Template Thumbnails & Resumeable Projects */}
-          <div className="relative z-10 px-4 sm:px-6 pb-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-white/15 bg-white/95 dark:bg-[#060913]/90 backdrop-blur-xl px-4 py-3 space-y-3 shadow-sm">
+          <div className="relative z-10 px-4 sm:px-6 pt-0 pb-4">
+            <div
+              className={`rounded-2xl backdrop-blur-xl px-4 py-3 space-y-3 shadow-sm ${
+                isChristmas
+                  ? 'border border-[#258BFF]/25 dark:border-[#258BFF]/35 bg-white/95 dark:bg-[#071B49]/80'
+                  : 'border border-slate-200 dark:border-white/15 bg-white/95 dark:bg-[#060913]/90'
+              }`}
+            >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-1.5">
                   <button
@@ -619,6 +890,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               )}
             </div>
           </div>
+
+          {/* Subtle Christmas Footer Strip inside Dashboard */}
+          {isChristmas && (
+            <div className="relative z-10 mt-auto border-t border-[#258BFF]/20 dark:border-[#258BFF]/25 bg-gradient-to-r from-[#071B49] via-[#1455D9] to-[#071B49] text-white px-4 sm:px-6 pt-1 pb-3">
+              <ChristmasFairyLightsBar className="mb-1.5 opacity-90" />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-bold tracking-wide text-white">SELVIX AI BUILDER</span>
+                <span className="text-blue-100/90">
+                  Innovating Today, Building Tomorrow.
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
       <ImageLightboxModal

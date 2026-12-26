@@ -2,44 +2,123 @@
 set -Eeuo pipefail
 
 # ==============================================================================
-# SELVIX AI BUILDER - Safe VPS Deployment Script (Ubuntu + systemd + Bun)
+# SELVIX AI BUILDER — Enterprise Zero-Downtime VPS Deployment & Rollback Script
 # ==============================================================================
-# Guarantees:
-#   - NEVER deletes or overwrites your .env file
-#   - NEVER touches PostgreSQL / database records, users, projects, or user data
-#   - NEVER runs destructive git commands (no git reset --hard / git clean)
-#   - Backs up .env and previous build artifacts (dist/, server.cjs) first
-#   - Restores previous build artifacts if the new build fails
-#   - Restarts selvix.service and verifies /api/health
+# Preserves existing Ubuntu + systemd (selvix.service) + Bun architecture while
+# also supporting PM2 zero-downtime reload or Docker Compose if detected.
 #
-# Usage (from anywhere on the VPS):
+# Guarantees:
+#   - NEVER deletes or overwrites .env (SHA-256 verified + chmod 600 backup)
+#   - NEVER drops tables/columns or overwrites PostgreSQL data
+#   - NEVER runs destructive git commands (no git reset --hard / git clean)
+#   - Runs tracked, transactional migrations BEFORE reloading the live service
+#   - If build, startup, OR health checks fail, automatically restores previous
+#     dist/ and server.cjs release and reloads the service (DB stays untouched)
+#   - Writes a secret-free deployment report to deployments/latest.json
+#
+# Usage:
 #   bash /home/ubuntu/selvix/deploy.sh
 #
 # Optional overrides:
-#   DEPLOY_BRANCH=main bash /home/ubuntu/selvix/deploy.sh
-#   FORCE_INSTALL=1 bash /home/ubuntu/selvix/deploy.sh
-#   ALLOW_LOCKFILE_UPDATE=1 bash /home/ubuntu/selvix/deploy.sh
+#   DEPLOY_BRANCH=main             (default: current branch)
+#   PROCESS_MANAGER=auto           (auto | pm2 | systemd | docker)
+#   PM2_APP_NAME=selvix            (used when PM2 is detected)
+#   SERVICE_NAME=selvix.service    (used when systemd is detected)
+#   RUN_MIGRATIONS=1               (set 0 to skip db:migrate)
+#   SKIP_RESTART=0                 (set 1 for DB-only or dry build updates)
+#   FORCE_INSTALL=0                (set 1 to force dependency reinstall)
+#   ALLOW_LOCKFILE_UPDATE=0        (set 1 only if lockfile update is intentional)
 # ==============================================================================
 
 APP_DIR="${APP_DIR:-/home/ubuntu/selvix}"
 SERVICE_NAME="${SERVICE_NAME:-selvix.service}"
+PM2_APP_NAME="${PM2_APP_NAME:-selvix}"
+PROCESS_MANAGER="${PROCESS_MANAGER:-auto}"
 DOMAIN="${DOMAIN:-builder.selvixtech.online}"
 BACKUP_ROOT="${BACKUP_ROOT:-$HOME/selvix-backups}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-5}"
 HEALTH_RETRIES="${HEALTH_RETRIES:-15}"
 HEALTH_DELAY="${HEALTH_DELAY:-2}"
+RUN_MIGRATIONS="${RUN_MIGRATIONS:-1}"
+SKIP_RESTART="${SKIP_RESTART:-0}"
 FORCE_INSTALL="${FORCE_INSTALL:-0}"
+FORCE_BUILD="${FORCE_BUILD:-0}"
+FORCE_RESTART="${FORCE_RESTART:-0}"
+FORCE_MIGRATE="${FORCE_MIGRATE:-0}"
 ALLOW_LOCKFILE_UPDATE="${ALLOW_LOCKFILE_UPDATE:-0}"
 
-TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-BACKUP_DIR="$BACKUP_ROOT/$TIMESTAMP"
+TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+STAMP_DIR="$(date -u +%Y%m%dT%H%M%SZ)"
+BACKUP_DIR="$BACKUP_ROOT/$STAMP_DIR"
+REPORT_DIR="$APP_DIR/deployments"
+REPORT_FILE="$REPORT_DIR/latest.json"
+HISTORY_FILE="$REPORT_DIR/history.jsonl"
+
 ENV_BACKUP=""
 ENV_SHA_BEFORE=""
+PREV_COMMIT="unknown"
+NEW_COMMIT="unknown"
+BRANCH="unknown"
+DETECTED_PM="none"
+
+BUILD_STATUS="pending"
+MIGRATION_STATUS="skipped"
+BACKEND_HEALTH="unknown"
+FRONTEND_HEALTH="unknown"
+CATALOG_HEALTH="unknown"
+DATABASE_CONNECTED="unknown"
+DEPLOYMENT_STATUS="in_progress"
+ROLLBACK_STATUS="not_needed"
+FAILURE_REASON=""
 BUILD_RESTORE_NEEDED=0
 
 log()  { printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 warn() { printf '\n[WARNING] %s\n' "$*" >&2; }
-fail() { printf '\n[ERROR] %s\n' "$*" >&2; exit 1; }
+fail() {
+  FAILURE_REASON="$*"
+  printf '\n[ERROR] %s\n' "$*" >&2
+  exit 1
+}
+
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "$s"
+}
+
+write_deploy_report() {
+  mkdir -p "$REPORT_DIR" 2>/dev/null || true
+  local json
+  json="$(printf '{\n  "timestamp": "%s",\n  "branch": "%s",\n  "previousCommit": "%s",\n  "commit": "%s",\n  "domain": "%s",\n  "processManager": "%s",\n  "buildStatus": "%s",\n  "migrationStatus": "%s",\n  "backendHealth": "%s",\n  "frontendHealth": "%s",\n  "catalogHealth": "%s",\n  "databaseConnected": "%s",\n  "deploymentStatus": "%s",\n  "rollbackStatus": "%s",\n  "error": "%s"\n}\n' \
+    "$(json_escape "$TIMESTAMP")" \
+    "$(json_escape "$BRANCH")" \
+    "$(json_escape "$PREV_COMMIT")" \
+    "$(json_escape "$NEW_COMMIT")" \
+    "$(json_escape "$DOMAIN")" \
+    "$(json_escape "$DETECTED_PM")" \
+    "$(json_escape "$BUILD_STATUS")" \
+    "$(json_escape "$MIGRATION_STATUS")" \
+    "$(json_escape "$BACKEND_HEALTH")" \
+    "$(json_escape "$FRONTEND_HEALTH")" \
+    "$(json_escape "$CATALOG_HEALTH")" \
+    "$(json_escape "$DATABASE_CONNECTED")" \
+    "$(json_escape "$DEPLOYMENT_STATUS")" \
+    "$(json_escape "$ROLLBACK_STATUS")" \
+    "$(json_escape "$FAILURE_REASON")")"
+
+  printf '%s\n' "$json" > "$REPORT_FILE" 2>/dev/null || true
+  printf '%s\n' "$json" | tr -d '\n' >> "$HISTORY_FILE" 2>/dev/null || true
+  printf '\n' >> "$HISTORY_FILE" 2>/dev/null || true
+
+  # Keep only last 50 history entries
+  if [[ -f "$HISTORY_FILE" ]]; then
+    tail -n 50 "$HISTORY_FILE" > "${HISTORY_FILE}.tmp" 2>/dev/null && mv "${HISTORY_FILE}.tmp" "$HISTORY_FILE" 2>/dev/null || true
+  fi
+}
 
 sha256_file() {
   local target="$1"
@@ -65,19 +144,59 @@ read_env_port() {
   fi
 }
 
-restore_build_artifacts() {
-  if [[ "$BUILD_RESTORE_NEEDED" -ne 1 ]]; then
+detect_process_manager() {
+  if [[ "$PROCESS_MANAGER" != "auto" ]]; then
+    DETECTED_PM="$PROCESS_MANAGER"
+    if [[ "$DETECTED_PM" == "systemd" && "$SERVICE_NAME" != *.service ]]; then
+      SERVICE_NAME="${SERVICE_NAME}.service"
+    fi
     return 0
   fi
-  warn "Build failed — restoring previous dist/ and server.cjs from backup (database and .env untouched)."
-  if [[ -d "$BACKUP_DIR/dist" ]]; then
-    rm -rf "$APP_DIR/dist"
-    cp -a "$BACKUP_DIR/dist" "$APP_DIR/dist"
+  if command -v pm2 >/dev/null 2>&1 && pm2 describe "$PM2_APP_NAME" >/dev/null 2>&1; then
+    DETECTED_PM="pm2"
+  elif command -v systemctl >/dev/null 2>&1 && { systemctl list-unit-files "$SERVICE_NAME" >/dev/null 2>&1 || systemctl list-unit-files "${SERVICE_NAME}.service" >/dev/null 2>&1; }; then
+    DETECTED_PM="systemd"
+    if [[ "$SERVICE_NAME" != *.service ]]; then
+      SERVICE_NAME="${SERVICE_NAME}.service"
+    fi
+  elif command -v docker >/dev/null 2>&1 && [[ -f "$APP_DIR/docker-compose.yml" || -f "$APP_DIR/compose.yml" ]]; then
+    DETECTED_PM="docker"
+  else
+    DETECTED_PM="systemd"
+    if [[ "$SERVICE_NAME" != *.service ]]; then
+      SERVICE_NAME="${SERVICE_NAME}.service"
+    fi
   fi
-  if [[ -f "$BACKUP_DIR/server.cjs" ]]; then
-    cp -a "$BACKUP_DIR/server.cjs" "$APP_DIR/server.cjs"
+}
+
+reload_service() {
+  if [[ "$DETECTED_PM" == "pm2" ]]; then
+    pm2 reload "$PM2_APP_NAME" --update-env
+  elif [[ "$DETECTED_PM" == "docker" ]]; then
+    docker compose up -d --build
+  else
+    sudo systemctl reload-or-restart "$SERVICE_NAME"
   fi
-  BUILD_RESTORE_NEEDED=0
+}
+
+check_service_active() {
+  if [[ "$DETECTED_PM" == "pm2" ]]; then
+    pm2 describe "$PM2_APP_NAME" 2>/dev/null | grep -qi 'online'
+  elif [[ "$DETECTED_PM" == "docker" ]]; then
+    docker compose ps --status running 2>/dev/null | grep -q .
+  else
+    sudo systemctl is-active --quiet "$SERVICE_NAME"
+  fi
+}
+
+print_service_logs() {
+  if [[ "$DETECTED_PM" == "pm2" ]]; then
+    pm2 logs "$PM2_APP_NAME" --lines 30 --nostream >&2 || true
+  elif [[ "$DETECTED_PM" == "docker" ]]; then
+    docker compose logs --tail 30 >&2 || true
+  else
+    sudo journalctl -u "$SERVICE_NAME" -n 30 --no-pager >&2 || true
+  fi
 }
 
 verify_or_restore_env() {
@@ -101,18 +220,63 @@ verify_or_restore_env() {
   fi
 }
 
+restore_and_verify_previous_release() {
+  if [[ "$BUILD_RESTORE_NEEDED" -ne 1 ]]; then
+    return 0
+  fi
+  warn "Failure detected — rolling back to previous dist/ and server.cjs (database and .env untouched)..."
+  local restored=0
+  if [[ -d "$BACKUP_DIR/dist" ]]; then
+    rm -rf "$APP_DIR/dist"
+    cp -a "$BACKUP_DIR/dist" "$APP_DIR/dist"
+    restored=1
+  fi
+  if [[ -f "$BACKUP_DIR/server.cjs" ]]; then
+    cp -a "$BACKUP_DIR/server.cjs" "$APP_DIR/server.cjs"
+    restored=1
+  fi
+
+  if [[ "$restored" -eq 1 && "$SKIP_RESTART" != "1" ]]; then
+    if reload_service; then
+      sleep 2
+      local app_port
+      app_port="$(read_env_port "$APP_DIR/.env")"
+      if curl -fsS --max-time 5 "http://127.0.0.1:${app_port}/api/health" 2>/dev/null | grep -q '"ok":true'; then
+        ROLLBACK_STATUS="succeeded"
+        warn "Rollback succeeded — previous working release is live and healthy."
+      else
+        ROLLBACK_STATUS="failed"
+        warn "Rollback reloaded service, but health check did not pass. Inspect logs immediately."
+      fi
+    else
+      ROLLBACK_STATUS="failed"
+      warn "Rollback failed to reload $DETECTED_PM service."
+    fi
+  elif [[ "$restored" -eq 1 ]]; then
+    ROLLBACK_STATUS="artifacts_restored"
+  else
+    ROLLBACK_STATUS="no_backup_artifacts"
+  fi
+  BUILD_RESTORE_NEEDED=0
+}
+
 cleanup_on_error() {
   local exit_code=$?
   if [[ $exit_code -ne 0 ]]; then
-    restore_build_artifacts
-    verify_or_restore_env
-    printf '\n================================================================\n' >&2
-    printf 'DEPLOYMENT STOPPED (exit code %s)\n' "$exit_code" >&2
-    printf 'Production data, PostgreSQL records, users, and .env were NOT deleted.\n' >&2
-    if [[ -d "$BACKUP_DIR" ]]; then
-      printf 'Backup saved at: %s\n' "$BACKUP_DIR" >&2
+    DEPLOYMENT_STATUS="failed"
+    if [[ "$BUILD_STATUS" == "pending" ]]; then
+      BUILD_STATUS="failed"
     fi
-    printf 'Check logs with: sudo journalctl -u %s -n 50 --no-pager\n' "$SERVICE_NAME" >&2
+    restore_and_verify_previous_release
+    verify_or_restore_env
+    write_deploy_report
+    printf '\n================================================================\n' >&2
+    printf 'DEPLOYMENT FAILED (exit code %s)\n' "$exit_code" >&2
+    printf '  Reason:   %s\n' "${FAILURE_REASON:-See logs above}" >&2
+    printf '  Rollback: %s\n' "$ROLLBACK_STATUS" >&2
+    printf '  Safety:   PostgreSQL data, users, projects, and .env preserved.\n' >&2
+    printf '  Backup:   %s\n' "$BACKUP_DIR" >&2
+    printf '  Report:   %s\n' "$REPORT_FILE" >&2
     printf '================================================================\n' >&2
   fi
 }
@@ -121,58 +285,71 @@ trap cleanup_on_error EXIT
 # ------------------------------------------------------------------------------
 # 1. Pre-flight checks
 # ------------------------------------------------------------------------------
-log "1/7 Running pre-flight checks..."
+log "1/8 Running pre-flight checks..."
 
 [[ -d "$APP_DIR" ]] || fail "Project directory not found: $APP_DIR"
 cd "$APP_DIR"
 
 command -v git >/dev/null 2>&1 || fail "git is not installed on this VPS."
 command -v curl >/dev/null 2>&1 || fail "curl is not installed on this VPS."
-command -v systemctl >/dev/null 2>&1 || fail "systemctl is not available on this VPS."
 
-BUN_BIN=""
-if command -v bun >/dev/null 2>&1; then
-  BUN_BIN="$(command -v bun)"
-elif [[ -x "$HOME/.bun/bin/bun" ]]; then
-  BUN_BIN="$HOME/.bun/bin/bun"
-elif [[ -x "/usr/local/bin/bun" ]]; then
-  BUN_BIN="/usr/local/bin/bun"
+detect_process_manager
+log "Detected process manager: $DETECTED_PM"
+
+# Ensure non-interactive SSH shells can locate Bun, Node.js (nvm), and global binaries
+[[ -d "$HOME/.bun/bin" ]] && export PATH="$HOME/.bun/bin:$PATH"
+[[ -d "/usr/local/bin" ]] && export PATH="/usr/local/bin:$PATH"
+if [[ -d "$HOME/.nvm/versions/node" ]]; then
+  LATEST_NVM_BIN="$(find "$HOME/.nvm/versions/node" -maxdepth 2 -type d -name bin 2>/dev/null | sort -V | tail -n 1 || true)"
+  [[ -n "$LATEST_NVM_BIN" ]] && export PATH="$LATEST_NVM_BIN:$PATH"
 fi
-[[ -n "$BUN_BIN" ]] || fail "Bun runtime was not found. Install or add ~/.bun/bin to PATH and retry."
-log "Using Bun: $BUN_BIN ($("$BUN_BIN" --version))"
+
+RUNTIME_BIN=""
+RUNTIME_KIND=""
+if command -v bun >/dev/null 2>&1; then
+  RUNTIME_BIN="$(command -v bun)"
+  RUNTIME_KIND="bun"
+elif [[ -x "$HOME/.bun/bin/bun" ]]; then
+  RUNTIME_BIN="$HOME/.bun/bin/bun"
+  RUNTIME_KIND="bun"
+elif [[ -x "/usr/local/bin/bun" ]]; then
+  RUNTIME_BIN="/usr/local/bin/bun"
+  RUNTIME_KIND="bun"
+elif command -v npm >/dev/null 2>&1; then
+  RUNTIME_BIN="$(command -v npm)"
+  RUNTIME_KIND="npm"
+fi
+[[ -n "$RUNTIME_BIN" ]] || fail "Neither Bun nor npm was found on this VPS."
+log "Using runtime: $RUNTIME_KIND ($RUNTIME_BIN)"
 
 [[ -d ".git" ]] || fail "$APP_DIR is not a Git repository (.git folder missing)."
 git remote get-url origin >/dev/null 2>&1 || fail "Git remote 'origin' is not configured."
 
 BRANCH="${DEPLOY_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}"
-[[ -n "$BRANCH" && "$BRANCH" != "HEAD" ]] || fail "Git is in detached HEAD state. Set DEPLOY_BRANCH=<branch-name> or checkout your branch first."
+[[ -n "$BRANCH" && "$BRANCH" != "HEAD" ]] || fail "Git is in detached HEAD state. Set DEPLOY_BRANCH=main."
+log "Branch: $BRANCH"
 
-log "Detected branch: $BRANCH"
-log "Remote origin: $(git remote get-url origin)"
-
-# Refuse to continue if tracked files have uncommitted edits (never discard user edits)
-if ! git diff --quiet || ! git diff --cached --quiet; then
+if ! git diff --quiet -- . ':!.env' || ! git diff --cached --quiet -- . ':!.env'; then
   git status --short >&2
-  fail "Uncommitted changes detected in tracked files above. Commit or stash them before deploying."
+  fail "Uncommitted changes detected in tracked files. Commit or stash before deploying."
 fi
 
-# Warn if .env is accidentally tracked in Git
 if [[ -f ".env" ]] && git ls-files --error-unmatch ".env" >/dev/null 2>&1; then
-  warn ".env is tracked in Git! We will protect and restore it if needed, but you should untrack .env (git rm --cached .env) separately."
+  warn ".env is tracked in Git! Untrack it separately with 'git rm --cached .env'. Existing VPS .env is backed up and SHA-256 verified before/after pull."
 fi
 
 # ------------------------------------------------------------------------------
-# 2. Backup .env and current build artifacts (outside the Git repo)
+# 2. Backup .env and current working release artifacts (outside Git repo)
 # ------------------------------------------------------------------------------
-log "2/7 Creating safety backup at $BACKUP_DIR..."
+log "2/8 Creating safety backup at $BACKUP_DIR..."
 (
   umask 077
   mkdir -p "$BACKUP_DIR"
 )
 
 PREV_COMMIT="$(git rev-parse HEAD)"
-printf 'timestamp=%s\nbranch=%s\nprev_commit=%s\nservice=%s\ndomain=%s\n' \
-  "$TIMESTAMP" "$BRANCH" "$PREV_COMMIT" "$SERVICE_NAME" "$DOMAIN" > "$BACKUP_DIR/deploy-meta.txt"
+printf 'timestamp=%s\nbranch=%s\nprev_commit=%s\nprocess_manager=%s\ndomain=%s\n' \
+  "$TIMESTAMP" "$BRANCH" "$PREV_COMMIT" "$DETECTED_PM" "$DOMAIN" > "$BACKUP_DIR/deploy-meta.txt"
 
 if [[ -f ".env" ]]; then
   ENV_BACKUP="$BACKUP_DIR/.env.backup"
@@ -181,7 +358,7 @@ if [[ -f ".env" ]]; then
   ENV_SHA_BEFORE="$(sha256_file ".env")"
   log "Backed up .env securely (permissions 600, contents never printed)."
 else
-  warn "No .env file found at $APP_DIR/.env (continuing without modifying environment)."
+  warn "No .env file found at $APP_DIR/.env."
 fi
 
 if [[ -d "dist" ]]; then
@@ -194,125 +371,232 @@ fi
 # ------------------------------------------------------------------------------
 # 3. Pull latest code from GitHub (fast-forward only)
 # ------------------------------------------------------------------------------
-log "3/7 Pulling latest code from origin/$BRANCH..."
-git fetch --prune origin "$BRANCH" || fail "git fetch failed. Check GitHub access/credentials/branch name ($BRANCH)."
-git pull --ff-only origin "$BRANCH" || fail "git pull --ff-only failed (branches diverged or conflict). No production data was changed."
+log "3/8 Pulling latest code from origin/$BRANCH..."
+git fetch --prune origin "$BRANCH" || fail "git fetch failed for branch $BRANCH."
+git pull --ff-only origin "$BRANCH" || fail "git pull --ff-only failed (branches diverged or conflict)."
 
 verify_or_restore_env
 
 NEW_COMMIT="$(git rev-parse HEAD)"
-if [[ "$PREV_COMMIT" == "$NEW_COMMIT" ]]; then
-  log "Code is already up to date at commit ${NEW_COMMIT:0:8}."
-else
-  log "Updated code: ${PREV_COMMIT:0:8} -> ${NEW_COMMIT:0:8}"
+log "Commit: ${PREV_COMMIT:0:8} -> ${NEW_COMMIT:0:8}"
+
+# Compute changed files between previous and new commit (empty when manual redeploy on same SHA)
+CHANGED_FILES=""
+if [[ "$PREV_COMMIT" != "$NEW_COMMIT" ]]; then
+  CHANGED_FILES="$(git diff --name-only "$PREV_COMMIT" "$NEW_COMMIT" || true)"
+  log "Changed files count: $(printf '%s\n' "$CHANGED_FILES" | sed '/^$/d' | wc -l | tr -d ' ')"
 fi
 
 # ------------------------------------------------------------------------------
-# 4. Install dependencies with Bun when needed
+# 4. Install dependencies when changed
 # ------------------------------------------------------------------------------
-log "4/7 Checking dependencies..."
+log "4/8 Checking dependencies..."
 NEEDS_INSTALL=0
 if [[ "$FORCE_INSTALL" == "1" || ! -d "node_modules" ]]; then
   NEEDS_INSTALL=1
-elif [[ "$PREV_COMMIT" != "$NEW_COMMIT" ]]; then
-  if git diff --name-only "$PREV_COMMIT" "$NEW_COMMIT" | grep -Eq '^(package\.json|bun\.lock|bun\.lockb|package-lock\.json)$'; then
+elif [[ -n "$CHANGED_FILES" ]]; then
+  if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(package\.json|bun\.lock|bun\.lockb|package-lock\.json)$'; then
     NEEDS_INSTALL=1
   fi
 fi
 
 if [[ "$NEEDS_INSTALL" -eq 1 ]]; then
-  log "Installing dependencies with Bun..."
-  if [[ -f "bun.lock" || -f "bun.lockb" ]]; then
-    if ! "$BUN_BIN" install --frozen-lockfile; then
-      if [[ "$ALLOW_LOCKFILE_UPDATE" == "1" ]]; then
-        warn "bun.lock did not match package.json; running unlocked bun install because ALLOW_LOCKFILE_UPDATE=1."
-        "$BUN_BIN" install || fail "bun install failed."
-      else
-        fail "bun install --frozen-lockfile failed (package.json changed without matching bun.lock). Re-run with: ALLOW_LOCKFILE_UPDATE=1 bash $APP_DIR/deploy.sh (or update bun.lock in GitHub)."
+  log "Installing dependencies ($RUNTIME_KIND)..."
+  if [[ "$RUNTIME_KIND" == "bun" ]]; then
+    if [[ -f "bun.lock" || -f "bun.lockb" ]]; then
+      if ! "$RUNTIME_BIN" install --frozen-lockfile; then
+        if [[ "$ALLOW_LOCKFILE_UPDATE" == "1" ]]; then
+          warn "Running unlocked bun install because ALLOW_LOCKFILE_UPDATE=1."
+          "$RUNTIME_BIN" install || fail "bun install failed."
+        else
+          fail "bun install --frozen-lockfile failed (update bun.lock or pass ALLOW_LOCKFILE_UPDATE=1)."
+        fi
       fi
+    else
+      "$RUNTIME_BIN" install || fail "bun install failed."
     fi
   else
-    "$BUN_BIN" install || fail "bun install failed."
+    npm ci --include=dev || fail "npm ci failed."
   fi
 else
-  log "No dependency changes detected — skipping bun install."
+  log "No dependency changes detected — skipping install."
 fi
 
 # ------------------------------------------------------------------------------
-# 5. Build frontend (dist/) and production server (server.cjs)
+# 5. Run safe, tracked PostgreSQL migrations BEFORE reloading service (when needed)
 # ------------------------------------------------------------------------------
-log "5/7 Building production bundle (dist/ + server.cjs)..."
-BUILD_RESTORE_NEEDED=1
-NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}" "$BUN_BIN" run build || fail "Production build failed."
-
-[[ -f "dist/index.html" ]] || fail "Build completed without dist/index.html."
-[[ -f "server.cjs" ]] || fail "Build completed without server.cjs."
-BUILD_RESTORE_NEEDED=0
-log "Build succeeded (dist/index.html and server.cjs verified)."
-
-# ------------------------------------------------------------------------------
-# 6. Restart systemd service
-# ------------------------------------------------------------------------------
-log "6/7 Restarting $SERVICE_NAME..."
-sudo systemctl restart "$SERVICE_NAME" || fail "Failed to restart $SERVICE_NAME."
-sleep 2
-
-if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-  sudo journalctl -u "$SERVICE_NAME" -n 30 --no-pager >&2 || true
-  fail "$SERVICE_NAME is not active after restart."
+NEEDS_MIGRATE=0
+if [[ "$RUN_MIGRATIONS" == "1" ]]; then
+  if [[ "$FORCE_MIGRATE" == "1" || ! -f "$REPORT_DIR/migration-status.json" || "$PREV_COMMIT" == "$NEW_COMMIT" ]]; then
+    NEEDS_MIGRATE=1
+  elif printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(migrations/|scripts/db-migrate\.ts$|src/db/|supabase/)'; then
+    NEEDS_MIGRATE=1
+  fi
 fi
-log "$SERVICE_NAME is active."
+
+if [[ "$NEEDS_MIGRATE" -eq 1 ]]; then
+  log "5/8 Running safe transactional database migrations..."
+  mkdir -p "$REPORT_DIR"
+  if [[ "$RUNTIME_KIND" == "bun" ]]; then
+    "$RUNTIME_BIN" run db:migrate -- --backup --verify-catalog --backup-dir "$BACKUP_DIR/db" --report "$REPORT_DIR/migration-status.json" || {
+      MIGRATION_STATUS="failed"
+      fail "Database migration failed (transaction rolled back; live service was NOT restarted)."
+    }
+  else
+    npm run db:migrate -- --backup --verify-catalog --backup-dir "$BACKUP_DIR/db" --report "$REPORT_DIR/migration-status.json" || {
+      MIGRATION_STATUS="failed"
+      fail "Database migration failed (transaction rolled back; live service was NOT restarted)."
+    }
+  fi
+  MIGRATION_STATUS="succeeded"
+elif [[ "$RUN_MIGRATIONS" != "1" ]]; then
+  log "5/8 Skipping database migrations (RUN_MIGRATIONS=0)."
+  MIGRATION_STATUS="skipped"
+else
+  log "5/8 No database migration/schema changes detected — skipping db:migrate."
+  MIGRATION_STATUS="skipped_no_changes"
+fi
 
 # ------------------------------------------------------------------------------
-# 7. Health check (local + public domain)
+# 6. Build frontend (dist/) and production server (server.cjs) when needed
+# ------------------------------------------------------------------------------
+NEEDS_BUILD=0
+if [[ "$FORCE_BUILD" == "1" || "$NEEDS_INSTALL" -eq 1 || ! -f "dist/index.html" || ! -f "server.cjs" || "$PREV_COMMIT" == "$NEW_COMMIT" ]]; then
+  NEEDS_BUILD=1
+elif printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(src/|public/|index\.html$|server\.ts$|vite\.config\.ts$|tsconfig\.json$|package\.json$|package-lock\.json$|bun\.lock$|bun\.lockb$|supabase/|firebase-applet-config\.json$|metadata\.json$)'; then
+  NEEDS_BUILD=1
+fi
+
+if [[ "$NEEDS_BUILD" -eq 1 ]]; then
+  log "6/8 Building production bundle (dist/ + server.cjs)..."
+  BUILD_RESTORE_NEEDED=1
+  NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}" "$RUNTIME_BIN" run build || {
+    BUILD_STATUS="failed"
+    fail "Production build failed."
+  }
+
+  [[ -f "dist/index.html" ]] || { BUILD_STATUS="failed"; fail "Build completed without dist/index.html."; }
+  [[ -f "server.cjs" ]] || { BUILD_STATUS="failed"; fail "Build completed without server.cjs."; }
+  if command -v node >/dev/null 2>&1; then
+    node --check server.cjs || { BUILD_STATUS="failed"; fail "server.cjs failed syntax verification."; }
+  fi
+  BUILD_STATUS="succeeded"
+  log "Build verified (dist/index.html and server.cjs OK)."
+else
+  BUILD_STATUS="skipped_no_changes"
+  log "6/8 No application source/build changes detected — skipping build."
+fi
+
+# ------------------------------------------------------------------------------
+# 7. Reload application process ONLY when necessary (no VPS reboot)
+# ------------------------------------------------------------------------------
+NEEDS_RESTART=0
+if [[ "$SKIP_RESTART" != "1" ]]; then
+  if [[ "$FORCE_RESTART" == "1" || "$NEEDS_BUILD" -eq 1 || "$PREV_COMMIT" == "$NEW_COMMIT" ]]; then
+    NEEDS_RESTART=1
+  elif printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(server\.ts$|src/server/|src/db/|src/lib/|package\.json$|supabase/)'; then
+    NEEDS_RESTART=1
+  fi
+fi
+
+if [[ "$SKIP_RESTART" == "1" ]]; then
+  log "7/8 Skipping service reload (SKIP_RESTART=1)."
+  BUILD_RESTORE_NEEDED=0
+elif [[ "$NEEDS_RESTART" -eq 1 ]]; then
+  log "7/8 Reloading application via $DETECTED_PM..."
+  reload_service || fail "Failed to reload application via $DETECTED_PM."
+  sleep 2
+  if ! check_service_active; then
+    print_service_logs
+    fail "Application process is not active after reload ($DETECTED_PM)."
+  fi
+  log "Application process is active ($DETECTED_PM)."
+else
+  log "7/8 No runtime/build changes detected — keeping live service running (zero-restart)."
+fi
+
+# ------------------------------------------------------------------------------
+# 8. Comprehensive Health Checks (backend, database, frontend, catalog, HTTPS)
 # ------------------------------------------------------------------------------
 APP_PORT="$(read_env_port "$APP_DIR/.env")"
-LOCAL_HEALTH_URL="http://127.0.0.1:${APP_PORT}/api/health"
-log "7/7 Running health check against $LOCAL_HEALTH_URL..."
+if [[ "$SKIP_RESTART" != "1" ]]; then
+  log "8/8 Running production health checks on port $APP_PORT..."
+  HEALTH_BODY=""
+  LOCAL_OK=0
+  for attempt in $(seq 1 "$HEALTH_RETRIES"); do
+    if HEALTH_BODY="$(curl -fsS --max-time 5 "http://127.0.0.1:${APP_PORT}/api/health" 2>/dev/null)"; then
+      if printf '%s' "$HEALTH_BODY" | grep -q '"ok":true'; then
+        LOCAL_OK=1
+        break
+      fi
+    fi
+    printf '  Waiting for backend health (%s/%s)...\n' "$attempt" "$HEALTH_RETRIES"
+    sleep "$HEALTH_DELAY"
+  done
 
-HEALTH_BODY=""
-LOCAL_OK=0
-for attempt in $(seq 1 "$HEALTH_RETRIES"); do
-  if HEALTH_BODY="$(curl -fsS --max-time 5 "$LOCAL_HEALTH_URL" 2>/dev/null)"; then
-    if printf '%s' "$HEALTH_BODY" | grep -q '"ok":true'; then
-      LOCAL_OK=1
-      break
+  if [[ "$LOCAL_OK" -ne 1 ]]; then
+    BACKEND_HEALTH="failed"
+    print_service_logs
+    fail "Backend health check failed at http://127.0.0.1:${APP_PORT}/api/health."
+  fi
+  BACKEND_HEALTH="healthy"
+
+  if printf '%s' "$HEALTH_BODY" | grep -q '"databaseConnected":true'; then
+    DATABASE_CONNECTED="true"
+  elif printf '%s' "$HEALTH_BODY" | grep -q '"databaseConnected":false'; then
+    DATABASE_CONNECTED="false"
+    warn "Backend reports databaseConnected=false. Verify DATABASE_URL/PostgreSQL."
+  fi
+
+  # Frontend HTML check
+  FE_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${APP_PORT}/" || echo '000')"
+  if [[ "$FE_CODE" == "200" ]]; then
+    FRONTEND_HEALTH="healthy"
+  else
+    FRONTEND_HEALTH="failed_http_${FE_CODE}"
+    fail "Frontend check failed (HTTP $FE_CODE at http://127.0.0.1:${APP_PORT}/)."
+  fi
+
+  # Important API endpoint check
+  CAT_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "http://127.0.0.1:${APP_PORT}/api/public/catalog" || echo '000')"
+  if [[ "$CAT_CODE" == "200" ]]; then
+    CATALOG_HEALTH="healthy"
+  else
+    CATALOG_HEALTH="degraded_http_${CAT_CODE}"
+    warn "Catalog endpoint returned HTTP $CAT_CODE (check logs)."
+  fi
+
+  # Public HTTPS check (non-blocking warning if DNS/CF hairpin isn't allowed locally)
+  if [[ -n "$DOMAIN" ]]; then
+    if curl -fsS --max-time 10 "https://${DOMAIN}/api/health" >/dev/null 2>&1; then
+      log "Public HTTPS check OK: https://${DOMAIN}/api/health"
+    else
+      warn "Could not reach https://${DOMAIN}/api/health from inside VPS (verify Nginx/SSL/Cloudflare externally)."
     fi
   fi
-  printf '  Waiting for server (%s/%s)...\n' "$attempt" "$HEALTH_RETRIES"
-  sleep "$HEALTH_DELAY"
-done
-
-if [[ "$LOCAL_OK" -ne 1 ]]; then
-  sudo journalctl -u "$SERVICE_NAME" -n 30 --no-pager >&2 || true
-  fail "Local health check failed at $LOCAL_HEALTH_URL."
 fi
 
-log "Local health response: $HEALTH_BODY"
-if printf '%s' "$HEALTH_BODY" | grep -q '"databaseConnected":false'; then
-  warn "Server is responding, but /api/health reports databaseConnected=false. Check DATABASE_URL/PostgreSQL connectivity (no data was deleted)."
-fi
+# Release verified — no rollback needed!
+BUILD_RESTORE_NEEDED=0
+DEPLOYMENT_STATUS="succeeded"
+write_deploy_report
 
-if [[ -n "$DOMAIN" ]]; then
-  PUBLIC_HEALTH_URL="https://${DOMAIN}/api/health"
-  if PUBLIC_BODY="$(curl -fsS --max-time 10 "$PUBLIC_HEALTH_URL" 2>/dev/null)"; then
-    log "Public HTTPS check OK ($PUBLIC_HEALTH_URL): $PUBLIC_BODY"
-  else
-    warn "Could not verify $PUBLIC_HEALTH_URL from inside the VPS (check Nginx/Cloudflare/SSL or test in your browser)."
-  fi
-fi
-
-# Clean up old artifact backups beyond KEEP_BACKUPS (only inside $BACKUP_ROOT)
+# Prune old artifact backups beyond KEEP_BACKUPS
 if [[ -d "$BACKUP_ROOT" && "$KEEP_BACKUPS" =~ ^[0-9]+$ && "$KEEP_BACKUPS" -ge 1 ]]; then
   find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d | sort | head -n -"$KEEP_BACKUPS" | xargs -r rm -rf -- 2>/dev/null || true
 fi
 
 printf '\n================================================================\n'
 printf 'DEPLOYMENT SUCCESSFUL\n'
-printf '  Domain:   https://%s\n' "$DOMAIN"
-printf '  Branch:   %s\n' "$BRANCH"
-printf '  Commit:   %s -> %s\n' "${PREV_COMMIT:0:8}" "${NEW_COMMIT:0:8}"
-printf '  Service:  %s (active)\n' "$SERVICE_NAME"
-printf '  Backup:   %s\n' "$BACKUP_DIR"
-printf '  Safety:   .env and PostgreSQL database were NOT modified.\n'
+printf '  Domain:     https://%s\n' "$DOMAIN"
+printf '  Branch:     %s\n' "$BRANCH"
+printf '  Commit:     %s -> %s\n' "${PREV_COMMIT:0:8}" "${NEW_COMMIT:0:8}"
+printf '  Manager:    %s\n' "$DETECTED_PM"
+printf '  Build:      %s\n' "$BUILD_STATUS"
+printf '  Migrations: %s\n' "$MIGRATION_STATUS"
+printf '  Backend:    %s (DB connected: %s)\n' "$BACKEND_HEALTH" "$DATABASE_CONNECTED"
+printf '  Frontend:   %s\n' "$FRONTEND_HEALTH"
+printf '  Catalog:    %s\n' "$CATALOG_HEALTH"
+printf '  Rollback:   %s\n' "$ROLLBACK_STATUS"
+printf '  Report:     %s\n' "$REPORT_FILE"
 printf '================================================================\n'

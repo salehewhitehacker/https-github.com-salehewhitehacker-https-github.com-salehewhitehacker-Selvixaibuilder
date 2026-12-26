@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router, type NextFunction, type Response } from 'express';
 import { eq } from 'drizzle-orm';
-import { withRlsContext } from '../../db/index.ts';
+import { checkDatabaseHealth, createPool, withRlsContext } from '../../db/index.ts';
 import {
   adminAlertStates,
   discountCoupons,
@@ -681,5 +683,99 @@ enterpriseAdminRouter.post('/ssl/check-txt', async (req: AdminRequest, res) => {
   } catch (err) {
     console.error('[SSL TXT Check Error]', err);
     res.status(500).json({ error: 'DNS TXT lookup failed.' });
+  }
+});
+
+// Read-only deployment & database migration monitoring report (zero secrets exposed)
+enterpriseAdminRouter.get('/deployment-status', async (_req: AdminRequest, res) => {
+  try {
+    const reportDir = path.resolve(process.cwd(), 'deployments');
+    const latestPath = path.join(reportDir, 'latest.json');
+    const historyPath = path.join(reportDir, 'history.jsonl');
+
+    let latest: Record<string, unknown> | null = null;
+    if (fs.existsSync(latestPath)) {
+      try {
+        latest = JSON.parse(fs.readFileSync(latestPath, 'utf8')) as Record<string, unknown>;
+      } catch {
+        latest = null;
+      }
+    }
+
+    let history: Array<Record<string, unknown>> = [];
+    if (fs.existsSync(historyPath)) {
+      try {
+        history = fs
+          .readFileSync(historyPath, 'utf8')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(-20)
+          .reverse()
+          .map((l) => {
+            try {
+              return JSON.parse(l) as Record<string, unknown>;
+            } catch {
+              return null;
+            }
+          })
+          .filter((item): item is Record<string, unknown> => item !== null);
+      } catch {
+        history = [];
+      }
+    }
+
+    const dbHealth = await checkDatabaseHealth();
+    let appliedMigrations: Array<{ id: string; applied_at: string; execution_ms: number }> = [];
+    let catalogRequiredColumnsPresent: string[] = [];
+    let catalogTotalColumns = 0;
+
+    if (dbHealth.connected) {
+      try {
+        const pool = createPool();
+        const migCheck = await pool.query<{ exists: boolean }>(`
+          SELECT EXISTS (
+            SELECT 1 FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name = 'schema_migrations'
+          ) AS exists
+        `);
+        if (migCheck.rows[0]?.exists) {
+          const mRows = await pool.query<{ id: string; applied_at: string; execution_ms: number }>(
+            'SELECT id, applied_at::text, execution_ms FROM public.schema_migrations ORDER BY id DESC LIMIT 25'
+          );
+          appliedMigrations = mRows.rows;
+        }
+        const colRows = await pool.query<{ column_name: string }>(
+          `SELECT column_name
+           FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'workspace_integrations_catalog'`
+        );
+        catalogTotalColumns = colRows.rowCount ?? 0;
+        const required = ['docs_url', 'terms_url', 'pricing_url', 'provider_rules_url', 'credentials_url'];
+        const presentSet = new Set(colRows.rows.map((r) => r.column_name));
+        catalogRequiredColumnsPresent = required.filter((c) => presentSet.has(c));
+      } catch {
+        // Keep read-only report resilient even if schema metadata lookup fails
+      }
+    }
+
+    res.json({
+      ok: true,
+      latest,
+      history,
+      database: {
+        connected: dbHealth.connected,
+        configured: dbHealth.configured,
+        appliedMigrations,
+        workspaceIntegrationsCatalog: {
+          totalColumns: catalogTotalColumns,
+          requiredColumnsPresent: catalogRequiredColumnsPresent,
+          allRequiredColumnsPresent: catalogRequiredColumnsPresent.length === 5,
+        },
+      },
+    });
+  } catch (err) {
+    console.error('[Deployment Status Error]', err);
+    res.status(500).json({ error: 'Unable to load deployment status.' });
   }
 });

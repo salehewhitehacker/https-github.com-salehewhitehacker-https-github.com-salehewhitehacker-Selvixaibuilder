@@ -1,0 +1,282 @@
+name: Production Deploy (VPS)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      skip_restart:
+        description: 'Run migrations/build only without reloading service'
+        required: false
+        default: '0'
+        type: choice
+        options: ['0', '1']
+      force_install:
+        description: 'Force reinstall dependencies'
+        required: false
+        default: '0'
+        type: choice
+        options: ['0', '1']
+      force_build:
+        description: 'Force rebuild even if only non-app files changed'
+        required: false
+        default: '0'
+        type: choice
+        options: ['0', '1']
+      force_restart:
+        description: 'Force service reload even if no runtime files changed'
+        required: false
+        default: '0'
+        type: choice
+        options: ['0', '1']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-vps-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: 1. Build & Safety Verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Type-check TypeScript
+        run: npm run lint
+
+      - name: Validate deploy script syntax
+        run: bash -n deploy.sh
+
+      - name: Verify SQL migrations are non-destructive
+        run: |
+          if [ -d migrations ]; then
+            if grep -rnIE '\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE\s+|DROP\s+DATABASE|DROP\s+SCHEMA)\b' migrations/*.sql; then
+              echo "::error::Destructive SQL detected in migrations/."
+              exit 1
+            fi
+          fi
+
+      - name: Check that .env is not tracked in Git
+        run: |
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo "::warning::.env is tracked in Git on this branch. Never commit production secrets; untrack it with 'git rm --cached .env' and rotate any exposed values."
+          fi
+
+      - name: Build frontend and server
+        run: npm run build
+
+      - name: Verify build output
+        run: test -f dist/index.html && test -f server.cjs && node --check server.cjs
+
+  deploy:
+    name: 2. Deploy to VPS
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Validate required GitHub Secrets
+        id: secrets-check
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          missing=""
+          [ -z "$VPS_HOST" ] && missing="$missing VPS_HOST"
+          [ -z "$VPS_USER" ] && missing="$missing VPS_USER"
+          [ -z "$VPS_SSH_KEY" ] && missing="$missing VPS_SSH_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required GitHub Secrets:$missing. Add them in Repository Settings -> Secrets and variables -> Actions (or inside the 'production' Environment secrets)."
+            {
+              echo "### Production Deployment Blocked — Missing Secrets"
+              echo ""
+              echo "Missing required secrets:$missing"
+              echo ""
+              echo "Add these under **Repository Settings -> Secrets and variables -> Actions** (or inside the **production** Environment secrets):"
+              echo "- \`VPS_HOST\` (server IP or domain)"
+              echo "- \`VPS_USER\` (SSH deploy user, e.g. \`ubuntu\`)"
+              echo "- \`VPS_SSH_KEY\` (private SSH key for least-privilege deploy user, no passphrase)"
+              echo ""
+              echo "Optional secrets:"
+              echo "- \`VPS_PORT\` (default \`22\`)"
+              echo "- \`VPS_APP_DIR\` (default \`/home/ubuntu/selvix\`)"
+              echo "- \`VPS_SERVICE_NAME\` (default \`selvix.service\`)"
+              echo "- \`VPS_DOMAIN\` (default \`builder.selvixtech.online\`)"
+              echo "- \`VPS_PROCESS_MANAGER\` (\`auto\`, \`pm2\`, \`systemd\`, or \`docker\`)"
+              echo "- \`VPS_KNOWN_HOSTS\` (recommended pinned output of \`ssh-keyscan -p <port> -H <host>\`)"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "All required SSH deployment secrets are configured."
+
+      - name: Validate deployment configuration values
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR || '/home/ubuntu/selvix' }}
+          VPS_SERVICE_NAME: ${{ secrets.VPS_SERVICE_NAME || 'selvix.service' }}
+          VPS_DOMAIN: ${{ secrets.VPS_DOMAIN || 'builder.selvixtech.online' }}
+          VPS_PROCESS_MANAGER: ${{ secrets.VPS_PROCESS_MANAGER || 'auto' }}
+        run: |
+          if ! [[ "$VPS_PORT" =~ ^[0-9]+$ ]] || [ "$VPS_PORT" -lt 1 ] || [ "$VPS_PORT" -gt 65535 ]; then
+            echo "::error::Invalid VPS_PORT value (must be an integer between 1 and 65535)."
+            exit 1
+          fi
+          if ! [[ "$VPS_HOST" =~ ^[A-Za-z0-9._:-]+$ ]]; then
+            echo "::error::Invalid VPS_HOST format (must be a hostname or IP address)."
+            exit 1
+          fi
+          if ! [[ "$VPS_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid VPS_USER format."
+            exit 1
+          fi
+          if ! [[ "$VPS_APP_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || [ "${VPS_APP_DIR%/}" = "" ]; then
+            echo "::error::Invalid VPS_APP_DIR format (must be a non-root absolute path without spaces or shell metacharacters)."
+            exit 1
+          fi
+          if ! [[ "$VPS_SERVICE_NAME" =~ ^[A-Za-z0-9._@-]+$ ]]; then
+            echo "::error::Invalid VPS_SERVICE_NAME format."
+            exit 1
+          fi
+          if ! [[ "$VPS_DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::Invalid VPS_DOMAIN format."
+            exit 1
+          fi
+          case "$VPS_PROCESS_MANAGER" in
+            auto|pm2|systemd|docker) ;;
+            *)
+              echo "::error::Invalid VPS_PROCESS_MANAGER value (allowed: auto, pm2, systemd, docker)."
+              exit 1
+              ;;
+          esac
+          echo "Deployment configuration format verified."
+
+      - name: Configure SSH client securely
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          if ! ssh-keygen -y -P "" -f ~/.ssh/deploy_key >/dev/null 2>&1; then
+            echo "::error::VPS_SSH_KEY is invalid, truncated, or protected by a passphrase. Paste the complete unencrypted OpenSSH private key (including BEGIN/END lines)."
+            exit 1
+          fi
+
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then
+            if [ "$VPS_PORT" = "22" ]; then
+              printf '%s\n' "$VPS_KNOWN_HOSTS" | tr -d '\r' | sed -E 's/^\[([^]]+)\]:22([[:space:]])/\1\2/' > ~/.ssh/known_hosts
+            else
+              printf '%s\n' "$VPS_KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+            fi
+          else
+            echo "::warning::VPS_KNOWN_HOSTS secret is not set; fetching host key dynamically via ssh-keyscan. Pin VPS_KNOWN_HOSTS in GitHub Secrets for strict MITM protection."
+            ssh-keyscan -T 15 -p "$VPS_PORT" -H "$VPS_HOST" > ~/.ssh/known_hosts 2>/dev/null || true
+          fi
+
+          if [ ! -s ~/.ssh/known_hosts ]; then
+            echo "::error::Unable to populate ~/.ssh/known_hosts (host unreachable, wrong VPS_HOST/VPS_PORT, or firewall blocking SSH)."
+            exit 1
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Execute safe VPS deployment & collect report
+        id: remote-deploy
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR || '/home/ubuntu/selvix' }}
+          VPS_SERVICE_NAME: ${{ secrets.VPS_SERVICE_NAME || 'selvix.service' }}
+          VPS_DOMAIN: ${{ secrets.VPS_DOMAIN || 'builder.selvixtech.online' }}
+          VPS_PROCESS_MANAGER: ${{ secrets.VPS_PROCESS_MANAGER || 'auto' }}
+          SKIP_RESTART: ${{ github.event.inputs.skip_restart || '0' }}
+          FORCE_INSTALL: ${{ github.event.inputs.force_install || '0' }}
+          FORCE_BUILD: ${{ github.event.inputs.force_build || '0' }}
+          FORCE_RESTART: ${{ github.event.inputs.force_restart || '0' }}
+        run: |
+          set +e
+          CLEAN_APP_DIR="${VPS_APP_DIR%/}"
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -p $VPS_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+
+          # shellcheck disable=SC2086
+          ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" \
+            "set -e; \
+             if [ ! -d '${CLEAN_APP_DIR}' ]; then echo '[ERROR] APP_DIR not found: ${CLEAN_APP_DIR}' >&2; exit 1; fi; \
+             if [ ! -f '${CLEAN_APP_DIR}/deploy.sh' ]; then \
+               echo '[INFO] deploy.sh not present on VPS yet — pulling latest main (non-destructive)...'; \
+               if [ ! -d '${CLEAN_APP_DIR}/.git' ]; then echo '[ERROR] ${CLEAN_APP_DIR} is not a Git repository.' >&2; exit 1; fi; \
+               if ! git -C '${CLEAN_APP_DIR}' diff --quiet -- . ':!.env' || ! git -C '${CLEAN_APP_DIR}' diff --cached --quiet -- . ':!.env'; then \
+                 echo '[ERROR] Uncommitted tracked changes prevent bootstrapping deploy.sh.' >&2; exit 1; fi; \
+               git -C '${CLEAN_APP_DIR}' fetch --prune origin main && git -C '${CLEAN_APP_DIR}' pull --ff-only origin main; \
+             fi; \
+             APP_DIR='${CLEAN_APP_DIR}' SERVICE_NAME='${VPS_SERVICE_NAME}' DOMAIN='${VPS_DOMAIN}' PROCESS_MANAGER='${VPS_PROCESS_MANAGER}' DEPLOY_BRANCH='main' RUN_MIGRATIONS='1' SKIP_RESTART='${SKIP_RESTART}' FORCE_INSTALL='${FORCE_INSTALL}' FORCE_BUILD='${FORCE_BUILD}' FORCE_RESTART='${FORCE_RESTART}' bash '${CLEAN_APP_DIR}/deploy.sh'"
+          DEPLOY_RC=$?
+
+          # shellcheck disable=SC2086
+          REPORT_JSON="$(ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" \
+            "cat '${CLEAN_APP_DIR}/deployments/latest.json' 2>/dev/null || echo '{}'" 2>/dev/null || echo '{}')"
+
+          {
+            echo "### SELVIX Production Deployment Report"
+            echo ""
+            echo "- **GitHub Commit:** \`${{ github.sha }}\`"
+            echo "- **Branch:** \`main\`"
+            echo "- **Triggered By:** \`${{ github.actor }}\`"
+            echo "- **Result:** $([ "$DEPLOY_RC" -eq 0 ] && echo 'SUCCESS' || echo "FAILED (exit $DEPLOY_RC)")"
+            echo ""
+            echo '```json'
+            printf '%s\n' "$REPORT_JSON"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit "$DEPLOY_RC"
+
+      - name: Send optional deployment notification
+        if: always()
+        env:
+          DEPLOY_NOTIFY_WEBHOOK_URL: ${{ secrets.DEPLOY_NOTIFY_WEBHOOK_URL }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          VPS_DOMAIN: ${{ secrets.VPS_DOMAIN || 'builder.selvixtech.online' }}
+        run: |
+          if [ -z "$DEPLOY_NOTIFY_WEBHOOK_URL" ]; then
+            echo "DEPLOY_NOTIFY_WEBHOOK_URL not configured — skipping webhook notification."
+            exit 0
+          fi
+          SHORT_SHA="${COMMIT_SHA:0:8}"
+          STATUS_LABEL="$(echo "$JOB_STATUS" | tr '[:lower:]' '[:upper:]')"
+          MSG="SELVIX VPS Deploy ${STATUS_LABEL} | ${VPS_DOMAIN} | main@${SHORT_SHA} | by ${ACTOR} | ${RUN_URL}"
+          PAYLOAD="$(MSG="$MSG" JOB_STATUS="$JOB_STATUS" VPS_DOMAIN="$VPS_DOMAIN" COMMIT_SHA="$COMMIT_SHA" ACTOR="$ACTOR" RUN_URL="$RUN_URL" \
+            node -e "console.log(JSON.stringify({ text: process.env.MSG, content: process.env.MSG, status: process.env.JOB_STATUS, domain: process.env.VPS_DOMAIN, commit: process.env.COMMIT_SHA, actor: process.env.ACTOR, runUrl: process.env.RUN_URL }))" 2>/dev/null || true)"
+          if [ -n "$PAYLOAD" ]; then
+            curl -fsS --max-time 10 -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$DEPLOY_NOTIFY_WEBHOOK_URL" >/dev/null || echo "::warning::Deployment notification webhook failed (non-blocking)."
+          fi
+
+      - name: Cleanup SSH key from runner
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts

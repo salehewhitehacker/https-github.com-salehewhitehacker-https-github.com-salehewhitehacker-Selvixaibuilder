@@ -7,6 +7,12 @@ import type {
 } from '../../shared/types/models.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { LanguageSelector } from './LanguageSelector.tsx';
+import { useSeasonalTheme } from '../hooks/useSeasonalTheme.tsx';
+import { ChristmasSnowCanvas } from './christmas/ChristmasSnowCanvas.tsx';
+import {
+  ChristmasBrandHat,
+  ChristmasFairyLightsBar,
+} from './christmas/ChristmasDecorations.tsx';
 
 interface PublicPageFooterProps {
   domainConfig: DomainConfigDTO;
@@ -37,24 +43,55 @@ export const PublicPageFooter: React.FC<PublicPageFooterProps> = ({
   onOpenFounderGuide,
   onOpenLegal,
 }) => {
+  const { isChristmas } = useSeasonalTheme();
   const activeSolutions = useMemo(() => {
     const active = (solutionsPages ?? []).filter((p) => p.isActive);
     return active.length > 0 ? active : DEFAULT_SOLUTIONS_PAGES;
   }, [solutionsPages]);
 
   return (
-    <footer className="bg-[#05070D] text-slate-300 border-t border-white/10 pt-14 pb-12 px-4 sm:px-8">
-      <div className="max-w-6xl mx-auto space-y-12">
+    <footer
+      className={`relative overflow-hidden text-slate-300 border-t ${
+        isChristmas
+          ? 'bg-gradient-to-b from-[#071B49] via-[#061334] to-[#05070D] border-[#258BFF]/30 pt-3 pb-12'
+          : 'bg-[#05070D] border-white/10 pt-14 pb-12'
+      } px-4 sm:px-8`}
+    >
+      {isChristmas && (
+        <>
+          <ChristmasSnowCanvas
+            intensity="subtle"
+            className="absolute inset-0 w-full h-full opacity-60 z-0"
+          />
+          <ChristmasFairyLightsBar className="relative z-10 max-w-6xl mx-auto mb-9 opacity-90" />
+        </>
+      )}
+      <div className="relative z-10 max-w-6xl mx-auto space-y-12">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <button
             type="button"
             onClick={onBackHome}
-            className="flex items-center gap-2.5 cursor-pointer"
+            className="flex items-center gap-2.5 cursor-pointer text-left"
           >
-            <BrandLogo size={30} />
-            <span className="font-display font-bold text-base text-white">
-              Selvix AI Builder
-            </span>
+            <div className="relative inline-flex shrink-0">
+              <BrandLogo size={30} />
+              {isChristmas && (
+                <ChristmasBrandHat
+                  size={20}
+                  className="absolute -top-2.5 -right-2.5 rotate-[14deg] drop-shadow-xs"
+                />
+              )}
+            </div>
+            <div className="flex flex-col">
+              <span className="font-display font-bold text-base text-white leading-tight">
+                {isChristmas ? 'SELVIX AI BUILDER' : 'Selvix AI Builder'}
+              </span>
+              {isChristmas && (
+                <span className="text-[11px] text-blue-200/80">
+                  Innovating Today, Building Tomorrow.
+                </span>
+              )}
+            </div>
           </button>
           <div data-no-translate="true" className="text-xs text-slate-400 font-mono">
             {domainConfig.studioDomain} · {domainConfig.supportEmail}
