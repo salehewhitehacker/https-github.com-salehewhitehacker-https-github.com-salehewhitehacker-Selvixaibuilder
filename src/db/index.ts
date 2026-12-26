@@ -373,23 +373,24 @@ export async function checkDatabaseHealth(): Promise<{
     };
   }
 
-  try {
+  const runSelectOne = async (pool: Pool) => {
     await Promise.race([
-      activePool.query('SELECT 1'),
+      pool.query('SELECT 1'),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('Database health check timed out.')), 5000)
       ),
     ]);
+  };
+
+  const poolAtStart = activePool;
+  try {
+    await runSelectOne(poolAtStart);
     return { configured: true, connected: true };
   } catch (err) {
-    if (tryFallbackToBuiltInCloudSql(err)) {
+    const swapped = poolAtStart !== activePool || tryFallbackToBuiltInCloudSql(err);
+    if (swapped) {
       try {
-        await Promise.race([
-          activePool.query('SELECT 1'),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Database health check timed out.')), 5000)
-          ),
-        ]);
+        await runSelectOne(activePool);
         return { configured: true, connected: true };
       } catch (fallbackErr) {
         return {
@@ -923,6 +924,7 @@ export async function withRlsContext<T>(
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const poolAtStart = activePool;
     try {
       return await db.transaction(async (tx) => {
         await tx.execute(sql`SELECT set_config('app.current_uid', ${uid}, true)`);
@@ -931,7 +933,8 @@ export async function withRlsContext<T>(
       });
     } catch (err) {
       lastError = err;
-      if (attempt < maxRetries && tryFallbackToBuiltInCloudSql(err)) {
+      const swapped = poolAtStart !== activePool || tryFallbackToBuiltInCloudSql(err);
+      if (attempt < maxRetries && swapped) {
         await ensureDatabaseSchemaOnce();
         continue;
       }

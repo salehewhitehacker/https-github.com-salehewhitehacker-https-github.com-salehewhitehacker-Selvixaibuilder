@@ -3,7 +3,7 @@ import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { checkDatabaseHealth } from './src/db/index.ts';
+import { checkDatabaseHealth, logDatabaseUnavailableOnce } from './src/db/index.ts';
 import { isFirebaseAdminConfigured } from './src/lib/firebase-admin.ts';
 import { adminAuthRouter, publicAuthRouter } from './src/server/routes/adminAuthRoutes.ts';
 import { adminRouter } from './src/server/routes/adminRoutes.ts';
@@ -115,7 +115,7 @@ async function startServer() {
     );
     const firebaseConfigured = isFirebaseAdminConfigured();
     if (dbHealth.error) {
-      console.error('[SELVIX Health] Database check error:', dbHealth.error);
+      logDatabaseUnavailableOnce('SELVIX Health', new Error(dbHealth.error));
     }
     res.status(200).json({
       ok: true,
