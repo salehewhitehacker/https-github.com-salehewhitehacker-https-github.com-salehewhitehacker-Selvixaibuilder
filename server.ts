@@ -132,7 +132,11 @@ async function startServer() {
   });
 
   app.use('/api/auth/whatsapp', express.json({ limit: '1mb' }), whatsappAuthRouter);
-  app.use('/api/webhooks/nextsms', express.json({ limit: '1mb' }), nextsmsRouter);
+  app.use(
+    '/api/webhooks/nextsms',
+    express.raw({ type: ['application/json', 'application/*+json'], limit: '64kb' }),
+    nextsmsRouter
+  );
   app.use('/api/auth', express.json({ limit: '16mb' }), publicAuthRouter);
   app.use('/api/public', publicCatalogRouter);
   app.use('/api/preview', previewRouter);

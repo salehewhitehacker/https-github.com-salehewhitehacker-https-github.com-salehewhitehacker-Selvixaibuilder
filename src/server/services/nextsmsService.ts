@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { desc, eq } from 'drizzle-orm';
 import { withRlsContext } from '../../db/index.ts';
 import { otpDeliveryLogs } from '../../db/schema.ts';
@@ -224,25 +225,88 @@ export function verifyNextSmsCallbackToken(candidateToken: string | null | undef
 }
 
 /**
- * Removes any potentially sensitive OTP/secret fields before storing webhook payloads.
+ * Verifies optional HMAC-SHA256 webhook signature (`timestamp.rawBody`) using NEXTSMS_CALLBACK_TOKEN.
+ * Rejects stale timestamps outside ±5 minutes and fails closed when unconfigured.
  */
-export function sanitizeCallbackPayload(raw: unknown): Record<string, unknown> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+export function verifyNextSmsCallbackSignature(params: {
+  rawBody: Buffer | string | null | undefined;
+  timestampHeader: string | null | undefined;
+  signatureHeader: string | null | undefined;
+  toleranceSeconds?: number;
+}): boolean {
+  const secret = process.env.NEXTSMS_CALLBACK_TOKEN?.trim();
+  if (!secret || secret.length < 8) return false;
+  if (!params.rawBody || !params.timestampHeader || !params.signatureHeader) return false;
+
+  const tsStr = params.timestampHeader.trim();
+  if (!/^\d{10,13}$/.test(tsStr)) return false;
+  const tsMs = tsStr.length === 13 ? Number(tsStr) : Number(tsStr) * 1000;
+  const toleranceMs = (params.toleranceSeconds ?? 300) * 1000;
+  if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > toleranceMs) {
+    return false;
+  }
+
+  const sigCleaned = params.signatureHeader.trim().replace(/^sha256=/i, '');
+  if (!/^[a-f0-9]{64}$/i.test(sigCleaned)) return false;
+
+  const bodyStr = Buffer.isBuffer(params.rawBody)
+    ? params.rawBody.toString('utf8')
+    : params.rawBody;
+  const expectedHex = crypto
+    .createHmac('sha256', secret)
+    .update(`${tsStr}.${bodyStr}`)
+    .digest('hex');
+
+  return constantTimeCompare(sigCleaned.toLowerCase(), expectedHex.toLowerCase());
+}
+
+/**
+ * Removes any potentially sensitive OTP/secret fields and masks phone numbers before storing webhook payloads.
+ */
+export function sanitizeCallbackPayload(raw: unknown, depth = 0): Record<string, unknown> {
+  if (depth > 3 || !raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const input = raw as Record<string, unknown>;
   const safe: Record<string, unknown> = {};
-  const blockedKeys = /otp|code|pin|password|token|secret|authorization|credential/i;
+  const blockedKeys = /otp|code|pin|password|token|secret|authorization|credential|signature|apikey|api_key/i;
+  const phoneKeys = /^(to|recipient|msisdn|phone|mobile|destination)$/i;
 
   for (const [key, value] of Object.entries(input).slice(0, 24)) {
     if (blockedKeys.test(key)) continue;
+    if (phoneKeys.test(key) && typeof value === 'string') {
+      safe[key] = maskPhoneNumber(value);
+      continue;
+    }
     if (typeof value === 'string') {
       safe[key] = value.slice(0, 200);
     } else if (typeof value === 'number' || typeof value === 'boolean' || value === null) {
       safe[key] = value;
+    } else if (Array.isArray(value)) {
+      safe[key] = value
+        .slice(0, 10)
+        .map((item) =>
+          item && typeof item === 'object' ? sanitizeCallbackPayload(item, depth + 1) : typeof item === 'string' ? item.slice(0, 120) : item
+        );
     } else if (typeof value === 'object') {
-      safe[key] = '[nested]';
+      safe[key] = sanitizeCallbackPayload(value, depth + 1);
     }
   }
   return safe;
+}
+
+const DELIVERY_STATUS_RANK: Record<string, number> = {
+  queued: 0,
+  test_mode: 0,
+  sent: 1,
+  delivered: 2,
+  failed: 2,
+  read: 3,
+};
+
+export interface CallbackUpdateResult {
+  matched: boolean;
+  updated: boolean;
+  duplicate: boolean;
+  currentStatus?: string;
 }
 
 export async function recordOtpDeliveryLog(params: {
@@ -280,29 +344,100 @@ export async function recordOtpDeliveryLog(params: {
 export async function updateOtpDeliveryFromCallback(params: {
   providerMessageId: string;
   status: 'sent' | 'delivered' | 'read' | 'failed';
+  eventId: string;
   errorCode?: string | null;
   errorSummary?: string | null;
   sanitizedPayload: Record<string, unknown>;
-}): Promise<boolean> {
-  if (!params.providerMessageId.trim()) return false;
+}): Promise<CallbackUpdateResult> {
+  const msgId = params.providerMessageId.trim();
+  if (!msgId) return { matched: false, updated: false, duplicate: false };
+
   try {
-    const updated = await withRlsContext('system', 'system_auth', async (tx) => {
-      return tx
+    return await withRlsContext('system', 'system_auth', async (tx) => {
+      const existingRows = await tx
+        .select({
+          id: otpDeliveryLogs.id,
+          status: otpDeliveryLogs.status,
+          callbackPayloadJson: otpDeliveryLogs.callbackPayloadJson,
+        })
+        .from(otpDeliveryLogs)
+        .where(eq(otpDeliveryLogs.providerMessageId, msgId))
+        .limit(1);
+
+      const existing = existingRows[0];
+      if (!existing) {
+        return { matched: false, updated: false, duplicate: false };
+      }
+
+      const prevMeta = (existing.callbackPayloadJson ?? {}) as Record<string, unknown>;
+      const prevEvents = Array.isArray(prevMeta.processedEventIds)
+        ? prevMeta.processedEventIds.filter((e): e is string => typeof e === 'string')
+        : [];
+
+      // Exact event idempotency check
+      if (prevEvents.includes(params.eventId)) {
+        return {
+          matched: true,
+          updated: false,
+          duplicate: true,
+          currentStatus: existing.status,
+        };
+      }
+
+      // Monotonic transition check: never downgrade delivered/read back to sent or failed
+      const currentRank = DELIVERY_STATUS_RANK[existing.status] ?? 0;
+      const incomingRank = DELIVERY_STATUS_RANK[params.status] ?? 0;
+      const isSameStatus = existing.status === params.status;
+      const isRegression =
+        incomingRank < currentRank ||
+        (existing.status === 'delivered' && params.status === 'failed');
+
+      const nextEvents = [...prevEvents.slice(-24), params.eventId];
+      if (isSameStatus || isRegression) {
+        await tx
+          .update(otpDeliveryLogs)
+          .set({
+            callbackPayloadJson: {
+              ...prevMeta,
+              processedEventIds: nextEvents,
+            },
+            updatedAt: new Date(),
+          })
+          .where(eq(otpDeliveryLogs.id, existing.id));
+
+        return {
+          matched: true,
+          updated: false,
+          duplicate: isSameStatus,
+          currentStatus: existing.status,
+        };
+      }
+
+      await tx
         .update(otpDeliveryLogs)
         .set({
           status: params.status,
           errorCode: params.errorCode ? params.errorCode.slice(0, 64) : null,
           errorSummary: params.errorSummary ? params.errorSummary.slice(0, 260) : null,
-          callbackPayloadJson: params.sanitizedPayload,
+          callbackPayloadJson: {
+            ...params.sanitizedPayload,
+            processedEventIds: nextEvents,
+            lastEventId: params.eventId,
+          },
           updatedAt: new Date(),
         })
-        .where(eq(otpDeliveryLogs.providerMessageId, params.providerMessageId.trim()))
-        .returning({ id: otpDeliveryLogs.id });
+        .where(eq(otpDeliveryLogs.id, existing.id));
+
+      return {
+        matched: true,
+        updated: true,
+        duplicate: false,
+        currentStatus: params.status,
+      };
     });
-    return updated.length > 0;
   } catch (err) {
     console.warn('[OTP Delivery Callback Update Warning]', err instanceof Error ? err.message : err);
-    return false;
+    return { matched: false, updated: false, duplicate: false };
   }
 }
 
