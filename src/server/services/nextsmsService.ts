@@ -1,25 +1,91 @@
 import crypto from 'crypto';
 import { desc, eq } from 'drizzle-orm';
 import { withRlsContext } from '../../db/index.ts';
-import { otpDeliveryLogs } from '../../db/schema.ts';
-import { constantTimeCompare } from './admin/cryptoSecurity.ts';
+import { adminMfaSettings, otpDeliveryLogs } from '../../db/schema.ts';
+import {
+  constantTimeCompare,
+  decryptSecret,
+  encryptSecret,
+  maskApiKey,
+} from './admin/cryptoSecurity.ts';
 
 const DEFAULT_NEXTSMS_BASE_URL = 'https://messaging-service.co.tz';
 const DEFAULT_WHATSAPP_ENDPOINT_PATH = '/api/whatsapp/v2/text/single';
+const DEFAULT_TEST_ENDPOINT_PATH = '/api/whatsapp/v2/test/text/single';
+const DEFAULT_CALLBACK_WEBHOOK_URL = 'https://builder.selvixtech.online/api/webhooks/nextsms/delivery';
 const ALLOWED_NEXTSMS_HOSTS = new Set(['messaging-service.co.tz', 'www.messaging-service.co.tz']);
+
+export interface NextSmsStoredConfig {
+  baseUrl?: string;
+  allowCustomHost?: boolean;
+  apiToken?: string;
+  username?: string;
+  password?: string;
+  whatsappFrom?: string;
+  waAuthTemplate?: string;
+  waTemplateLang?: string;
+  waIncludeButtonParam?: boolean;
+  callbackToken?: string;
+  testPath?: string;
+  testMode?: boolean;
+}
+
+export interface NextSmsEffectiveConfig {
+  baseUrl: string;
+  allowCustomHost: boolean;
+  apiToken: string;
+  username: string;
+  password: string;
+  whatsappFrom: string;
+  waAuthTemplate: string;
+  waTemplateLang: string;
+  waIncludeButtonParam: boolean;
+  callbackToken: string;
+  testPath: string;
+  testMode: boolean;
+  source: 'admin_db' | 'env' | 'mixed' | 'none';
+}
 
 export interface NextSmsConfigStatus {
   configured: boolean;
   baseUrlValid: boolean;
+  baseUrl: string;
+  allowCustomHost: boolean;
   hasAuthCredentials: boolean;
   authMode: 'bearer' | 'basic' | 'none';
+  hasApiToken: boolean;
+  apiTokenMasked: string | null;
+  hasUsername: boolean;
+  usernameMasked: string | null;
+  hasPassword: boolean;
   hasSender: boolean;
+  whatsappFrom: string;
   hasAuthTemplate: boolean;
+  waAuthTemplate: string;
   templateLanguage: string;
   includeButtonParam: boolean;
   callbackTokenConfigured: boolean;
+  callbackTokenMasked: string | null;
+  callbackWebhookUrl: string;
   testMode: boolean;
+  testPath: string;
   hasTestPath: boolean;
+  source: 'admin_db' | 'env' | 'mixed' | 'none';
+}
+
+export interface NextSmsCredentialsPatch {
+  baseUrl?: string;
+  allowCustomHost?: boolean;
+  apiToken?: string | null;
+  username?: string | null;
+  password?: string | null;
+  whatsappFrom?: string | null;
+  waAuthTemplate?: string | null;
+  waTemplateLang?: string | null;
+  waIncludeButtonParam?: boolean;
+  callbackToken?: string | null;
+  testPath?: string | null;
+  testMode?: boolean;
 }
 
 export interface WhatsAppOtpSendResult {
@@ -132,8 +198,8 @@ function isPrivateOrLoopbackHost(hostname: string): boolean {
   return false;
 }
 
-function resolveValidatedBaseUrl(): string | null {
-  const raw = (process.env.NEXTSMS_BASE_URL || DEFAULT_NEXTSMS_BASE_URL).trim();
+function validateBaseUrlValue(rawInput: string, allowCustomHost: boolean): string | null {
+  const raw = (rawInput || DEFAULT_NEXTSMS_BASE_URL).trim();
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:') return null;
@@ -142,9 +208,8 @@ function resolveValidatedBaseUrl(): string | null {
     const host = parsed.hostname.toLowerCase();
     const isDefaultAllowed =
       ALLOWED_NEXTSMS_HOSTS.has(host) || host.endsWith('.messaging-service.co.tz');
-    const explicitOverrideAllowed = process.env.NEXTSMS_ALLOW_CUSTOM_HOST === 'true';
 
-    if (!isDefaultAllowed && !explicitOverrideAllowed) {
+    if (!isDefaultAllowed && !allowCustomHost) {
       return null;
     }
     return parsed.origin;
@@ -161,62 +226,359 @@ function resolveSafePath(rawPath: string | undefined, fallbackPath: string): str
   return candidate;
 }
 
-function getNextSmsAuthHeader(): { header: string | null; mode: 'bearer' | 'basic' | 'none' } {
-  const apiToken = process.env.NEXTSMS_API_TOKEN?.trim();
-  if (apiToken) {
-    return { header: `Bearer ${apiToken}`, mode: 'bearer' };
+// Short in-memory cache so high-volume OTP/webhook traffic avoids redundant DB reads.
+// Immediately invalidated on saveNextSmsCredentials().
+const CONFIG_CACHE_TTL_MS = 15_000;
+let cachedDbConfig: { value: NextSmsStoredConfig | null; fetchedAt: number } | null = null;
+
+export function invalidateNextSmsConfigCache(): void {
+  cachedDbConfig = null;
+}
+
+async function loadStoredNextSmsConfigFromDb(): Promise<NextSmsStoredConfig | null> {
+  const now = Date.now();
+  if (cachedDbConfig && now - cachedDbConfig.fetchedAt < CONFIG_CACHE_TTL_MS) {
+    return cachedDbConfig.value;
   }
-  const username = process.env.NEXTSMS_USERNAME?.trim();
-  const password = process.env.NEXTSMS_PASSWORD?.trim();
-  if (username && password) {
-    const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString('base64');
+  try {
+    const rows = await withRlsContext('system', 'system_auth', async (tx) => {
+      return tx
+        .select({ nextsmsConfigEncrypted: adminMfaSettings.nextsmsConfigEncrypted })
+        .from(adminMfaSettings)
+        .where(eq(adminMfaSettings.id, 'default'))
+        .limit(1);
+    });
+    const cipher = rows[0]?.nextsmsConfigEncrypted;
+    if (!cipher) {
+      cachedDbConfig = { value: null, fetchedAt: now };
+      return null;
+    }
+    const plain = decryptSecret(cipher);
+    if (!plain) {
+      cachedDbConfig = { value: null, fetchedAt: now };
+      return null;
+    }
+    const parsed = JSON.parse(plain) as unknown;
+    const result =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as NextSmsStoredConfig)
+        : null;
+    cachedDbConfig = { value: result, fetchedAt: now };
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export async function getEffectiveNextSmsConfig(): Promise<NextSmsEffectiveConfig> {
+  const db = await loadStoredNextSmsConfigFromDb();
+
+  let usedDb = false;
+  let usedEnv = false;
+
+  const pickStr = (dbVal: string | undefined, envVal: string | undefined, fallback = ''): string => {
+    const d = typeof dbVal === 'string' ? dbVal.trim() : '';
+    if (d) {
+      usedDb = true;
+      return d;
+    }
+    const e = typeof envVal === 'string' ? envVal.trim() : '';
+    if (e) {
+      usedEnv = true;
+      return e;
+    }
+    return fallback;
+  };
+
+  const baseUrl = pickStr(db?.baseUrl, process.env.NEXTSMS_BASE_URL, DEFAULT_NEXTSMS_BASE_URL);
+  const allowCustomHost =
+    typeof db?.allowCustomHost === 'boolean'
+      ? db.allowCustomHost
+      : process.env.NEXTSMS_ALLOW_CUSTOM_HOST === 'true';
+  const apiToken = pickStr(db?.apiToken, process.env.NEXTSMS_API_TOKEN);
+  const username = pickStr(db?.username, process.env.NEXTSMS_USERNAME);
+  const password = pickStr(db?.password, process.env.NEXTSMS_PASSWORD);
+  const whatsappFrom = pickStr(db?.whatsappFrom, process.env.NEXTSMS_WHATSAPP_FROM);
+  const waAuthTemplate = pickStr(db?.waAuthTemplate, process.env.NEXTSMS_WA_AUTH_TEMPLATE);
+  const waTemplateLang = pickStr(db?.waTemplateLang, process.env.NEXTSMS_WA_TEMPLATE_LANG, 'en');
+  const waIncludeButtonParam =
+    typeof db?.waIncludeButtonParam === 'boolean'
+      ? db.waIncludeButtonParam
+      : (process.env.NEXTSMS_WA_INCLUDE_BUTTON_PARAM || 'true').trim().toLowerCase() !== 'false';
+  const callbackToken = pickStr(db?.callbackToken, process.env.NEXTSMS_CALLBACK_TOKEN);
+  const testPath = pickStr(db?.testPath, process.env.NEXTSMS_TEST_PATH, DEFAULT_TEST_ENDPOINT_PATH);
+  const testMode =
+    typeof db?.testMode === 'boolean'
+      ? db.testMode
+      : (process.env.NEXTSMS_TEST_MODE || 'false').trim().toLowerCase() === 'true';
+
+  const source: NextSmsEffectiveConfig['source'] =
+    usedDb && usedEnv ? 'mixed' : usedDb ? 'admin_db' : usedEnv ? 'env' : 'none';
+
+  return {
+    baseUrl,
+    allowCustomHost,
+    apiToken,
+    username,
+    password,
+    whatsappFrom,
+    waAuthTemplate,
+    waTemplateLang,
+    waIncludeButtonParam,
+    callbackToken,
+    testPath,
+    testMode,
+    source,
+  };
+}
+
+function getAuthHeaderFromConfig(cfg: NextSmsEffectiveConfig): {
+  header: string | null;
+  mode: 'bearer' | 'basic' | 'none';
+} {
+  if (cfg.apiToken) {
+    return { header: `Bearer ${cfg.apiToken}`, mode: 'bearer' };
+  }
+  if (cfg.username && cfg.password) {
+    const encoded = Buffer.from(`${cfg.username}:${cfg.password}`, 'utf8').toString('base64');
     return { header: `Basic ${encoded}`, mode: 'basic' };
   }
   return { header: null, mode: 'none' };
 }
 
-export function isNextSmsConfigured(): boolean {
-  const status = getNextSmsConfigStatus();
+function maskShortSecret(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.length <= 6) return '••••••';
+  return `${trimmed.slice(0, 2)}••••${trimmed.slice(-2)}`;
+}
+
+export async function isNextSmsConfigured(): Promise<boolean> {
+  const status = await getNextSmsConfigStatus();
   return status.configured;
 }
 
 /**
- * Returns non-sensitive configuration booleans only. NEVER exposes keys, tokens, or passwords.
+ * Returns non-sensitive configuration fields & masked secret indicators only.
+ * NEVER exposes plaintext tokens, passwords, or callback secrets.
  */
-export function getNextSmsConfigStatus(): NextSmsConfigStatus {
-  const baseUrl = resolveValidatedBaseUrl();
-  const auth = getNextSmsAuthHeader();
-  const hasSender = Boolean(process.env.NEXTSMS_WHATSAPP_FROM?.trim());
-  const hasAuthTemplate = Boolean(process.env.NEXTSMS_WA_AUTH_TEMPLATE?.trim());
-  const templateLanguage = (process.env.NEXTSMS_WA_TEMPLATE_LANG || 'en').trim() || 'en';
-  const includeButtonParam =
-    (process.env.NEXTSMS_WA_INCLUDE_BUTTON_PARAM || 'true').trim().toLowerCase() !== 'false';
-  const callbackTokenConfigured = Boolean(process.env.NEXTSMS_CALLBACK_TOKEN?.trim());
-  const testMode =
-    (process.env.NEXTSMS_TEST_MODE || 'false').trim().toLowerCase() === 'true';
-  const hasTestPath = Boolean(process.env.NEXTSMS_TEST_PATH?.trim());
+export async function getNextSmsConfigStatus(): Promise<NextSmsConfigStatus> {
+  const cfg = await getEffectiveNextSmsConfig();
+  const validatedBaseUrl = validateBaseUrlValue(cfg.baseUrl, cfg.allowCustomHost);
+  const auth = getAuthHeaderFromConfig(cfg);
+  const hasSender = Boolean(cfg.whatsappFrom);
+  const hasAuthTemplate = Boolean(cfg.waAuthTemplate);
+  const callbackTokenConfigured = Boolean(cfg.callbackToken);
 
   return {
-    configured: Boolean(baseUrl && auth.header && hasAuthTemplate),
-    baseUrlValid: Boolean(baseUrl),
+    configured: Boolean(validatedBaseUrl && auth.header && hasAuthTemplate),
+    baseUrlValid: Boolean(validatedBaseUrl),
+    baseUrl: cfg.baseUrl,
+    allowCustomHost: cfg.allowCustomHost,
     hasAuthCredentials: Boolean(auth.header),
     authMode: auth.mode,
+    hasApiToken: Boolean(cfg.apiToken),
+    apiTokenMasked: cfg.apiToken ? maskApiKey(cfg.apiToken) : null,
+    hasUsername: Boolean(cfg.username),
+    usernameMasked: cfg.username ? maskShortSecret(cfg.username) : null,
+    hasPassword: Boolean(cfg.password),
     hasSender,
+    whatsappFrom: cfg.whatsappFrom,
     hasAuthTemplate,
-    templateLanguage,
-    includeButtonParam,
+    waAuthTemplate: cfg.waAuthTemplate,
+    templateLanguage: cfg.waTemplateLang || 'en',
+    includeButtonParam: cfg.waIncludeButtonParam,
     callbackTokenConfigured,
-    testMode,
-    hasTestPath,
+    callbackTokenMasked: cfg.callbackToken ? maskApiKey(cfg.callbackToken) : null,
+    callbackWebhookUrl: DEFAULT_CALLBACK_WEBHOOK_URL,
+    testMode: cfg.testMode,
+    testPath: cfg.testPath || DEFAULT_TEST_ENDPOINT_PATH,
+    hasTestPath: Boolean(cfg.testPath),
+    source: cfg.source,
   };
 }
 
 /**
- * Verifies the incoming NextSMS delivery callback token using constant-time comparison.
- * Fails closed (returns false) when NEXTSMS_CALLBACK_TOKEN is not configured on the server.
+ * Saves NextSMS API v2 credentials encrypted with AES-256-GCM inside admin_mfa_settings.
+ * Semantics per field:
+ *  - `undefined`: leave existing stored value unchanged
+ *  - `null`: explicitly clear stored value (falls back to env var if set)
+ *  - non-empty string: validate & overwrite stored value
+ *  - empty string for secrets (`apiToken`, `username`, `password`, `callbackToken`): keep existing value
  */
-export function verifyNextSmsCallbackToken(candidateToken: string | null | undefined): boolean {
-  const expected = process.env.NEXTSMS_CALLBACK_TOKEN?.trim();
+export async function saveNextSmsCredentials(
+  actorUid: string,
+  patch: NextSmsCredentialsPatch
+): Promise<{ status: NextSmsConfigStatus; updatedFields: string[] }> {
+  const existingDb = (await loadStoredNextSmsConfigFromDb()) ?? {};
+  const next: NextSmsStoredConfig = { ...existingDb };
+  const updatedFields: string[] = [];
+
+  if (typeof patch.allowCustomHost === 'boolean') {
+    next.allowCustomHost = patch.allowCustomHost;
+    updatedFields.push('allowCustomHost');
+  }
+  const effectiveAllowCustom =
+    typeof next.allowCustomHost === 'boolean'
+      ? next.allowCustomHost
+      : process.env.NEXTSMS_ALLOW_CUSTOM_HOST === 'true';
+
+  if (patch.baseUrl !== undefined) {
+    const cleaned = patch.baseUrl.trim();
+    if (cleaned === '') {
+      delete next.baseUrl;
+      updatedFields.push('baseUrl');
+    } else {
+      const validated = validateBaseUrlValue(cleaned, effectiveAllowCustom);
+      if (!validated) {
+        throw new Error(
+          'Base URL lazima iwe HTTPS na host sahihi ya NextSMS (mfano: https://messaging-service.co.tz).'
+        );
+      }
+      next.baseUrl = validated;
+      updatedFields.push('baseUrl');
+    }
+  } else if (next.baseUrl && !validateBaseUrlValue(next.baseUrl, effectiveAllowCustom)) {
+    throw new Error(
+      'Base URL iliyohifadhiwa si halali kwa mipangilio mipya ya host.'
+    );
+  }
+
+  const applySecret = (
+    key: 'apiToken' | 'username' | 'password' | 'callbackToken',
+    val: string | null | undefined,
+    minLen = 1
+  ) => {
+    if (val === undefined) return;
+    if (val === null) {
+      delete next[key];
+      updatedFields.push(`${key}:cleared`);
+      return;
+    }
+    const trimmed = val.trim();
+    if (trimmed === '') return; // Blank secret input means keep existing
+    if (trimmed.length < minLen) {
+      throw new Error(`${key} ni fupi mno (angalau herufi ${minLen}).`);
+    }
+    if (trimmed.length > 1024) {
+      throw new Error(`${key} ni ndefu mno.`);
+    }
+    next[key] = trimmed;
+    updatedFields.push(key);
+  };
+
+  applySecret('apiToken', patch.apiToken, 8);
+  applySecret('username', patch.username, 2);
+  applySecret('password', patch.password, 3);
+  applySecret('callbackToken', patch.callbackToken, 8);
+
+  if (patch.whatsappFrom !== undefined) {
+    if (patch.whatsappFrom === null || patch.whatsappFrom.trim() === '') {
+      delete next.whatsappFrom;
+    } else {
+      next.whatsappFrom = patch.whatsappFrom.trim().slice(0, 64);
+    }
+    updatedFields.push('whatsappFrom');
+  }
+
+  if (patch.waAuthTemplate !== undefined) {
+    if (patch.waAuthTemplate === null || patch.waAuthTemplate.trim() === '') {
+      delete next.waAuthTemplate;
+    } else {
+      const cleaned = patch.waAuthTemplate.trim();
+      if (!/^[a-zA-Z0-9_.\-]{2,128}$/.test(cleaned)) {
+        throw new Error('Jina la WhatsApp Template lina herufi zisizoruhusiwa (tumia herufi, namba, _ au -).');
+      }
+      next.waAuthTemplate = cleaned;
+    }
+    updatedFields.push('waAuthTemplate');
+  }
+
+  if (patch.waTemplateLang !== undefined) {
+    if (patch.waTemplateLang === null || patch.waTemplateLang.trim() === '') {
+      delete next.waTemplateLang;
+    } else {
+      const cleaned = patch.waTemplateLang.trim();
+      if (!/^[a-zA-Z]{2}(_[a-zA-Z0-9]{2,4})?$/.test(cleaned)) {
+        throw new Error('Lugha ya Template si sahihi (mfano: en, en_US, sw).');
+      }
+      next.waTemplateLang = cleaned;
+    }
+    updatedFields.push('waTemplateLang');
+  }
+
+  if (typeof patch.waIncludeButtonParam === 'boolean') {
+    next.waIncludeButtonParam = patch.waIncludeButtonParam;
+    updatedFields.push('waIncludeButtonParam');
+  }
+
+  if (patch.testPath !== undefined) {
+    if (patch.testPath === null || patch.testPath.trim() === '') {
+      delete next.testPath;
+    } else {
+      const cleaned = patch.testPath.trim();
+      if (!cleaned.startsWith('/') || cleaned.startsWith('//') || cleaned.includes('..')) {
+        throw new Error('Test endpoint path lazima ianze na "/" (mfano: /api/whatsapp/v2/test/text/single).');
+      }
+      next.testPath = cleaned.slice(0, 160);
+    }
+    updatedFields.push('testPath');
+  }
+
+  if (typeof patch.testMode === 'boolean') {
+    next.testMode = patch.testMode;
+    updatedFields.push('testMode');
+  }
+
+  const encrypted = encryptSecret(JSON.stringify(next));
+
+  await withRlsContext(actorUid, 'super_admin', async (tx) => {
+    const rows = await tx
+      .select({ id: adminMfaSettings.id })
+      .from(adminMfaSettings)
+      .where(eq(adminMfaSettings.id, 'default'))
+      .limit(1);
+
+    if (rows[0]) {
+      await tx
+        .update(adminMfaSettings)
+        .set({
+          nextsmsConfigEncrypted: encrypted,
+          updatedBy: actorUid,
+          updatedAt: new Date(),
+        })
+        .where(eq(adminMfaSettings.id, 'default'));
+    } else {
+      await tx.insert(adminMfaSettings).values({
+        id: 'default',
+        whatsappOtpEnabled: false,
+        emailOtpEnabled: true,
+        requireBothChannels: true,
+        otpExpiryMinutes: 5,
+        resendCooldownSec: 60,
+        loginAlertWhatsappEnabled: true,
+        loginAlertEmailEnabled: true,
+        nextsmsConfigEncrypted: encrypted,
+        updatedBy: actorUid,
+        updatedAt: new Date(),
+      });
+    }
+  });
+
+  invalidateNextSmsConfigCache();
+  const status = await getNextSmsConfigStatus();
+  return { status, updatedFields };
+}
+
+/**
+ * Verifies the incoming NextSMS delivery callback token using constant-time comparison.
+ * Fails closed (returns false) when callback token is not configured in Admin Panel or env.
+ */
+export async function verifyNextSmsCallbackToken(
+  candidateToken: string | null | undefined
+): Promise<boolean> {
+  const cfg = await getEffectiveNextSmsConfig();
+  const expected = cfg.callbackToken.trim();
   if (!expected || expected.length < 8) return false;
   if (!candidateToken || typeof candidateToken !== 'string') return false;
   const cleaned = candidateToken.trim();
@@ -225,16 +587,17 @@ export function verifyNextSmsCallbackToken(candidateToken: string | null | undef
 }
 
 /**
- * Verifies optional HMAC-SHA256 webhook signature (`timestamp.rawBody`) using NEXTSMS_CALLBACK_TOKEN.
+ * Verifies optional HMAC-SHA256 webhook signature (`timestamp.rawBody`) using effective callback token.
  * Rejects stale timestamps outside ±5 minutes and fails closed when unconfigured.
  */
-export function verifyNextSmsCallbackSignature(params: {
+export async function verifyNextSmsCallbackSignature(params: {
   rawBody: Buffer | string | null | undefined;
   timestampHeader: string | null | undefined;
   signatureHeader: string | null | undefined;
   toleranceSeconds?: number;
-}): boolean {
-  const secret = process.env.NEXTSMS_CALLBACK_TOKEN?.trim();
+}): Promise<boolean> {
+  const cfg = await getEffectiveNextSmsConfig();
+  const secret = cfg.callbackToken.trim();
   if (!secret || secret.length < 8) return false;
   if (!params.rawBody || !params.timestampHeader || !params.signatureHeader) return false;
 
@@ -507,17 +870,15 @@ export async function sendWhatsAppAuthTemplate(params: {
     };
   }
 
+  const cfg = await getEffectiveNextSmsConfig();
   const destinationMasked = maskPhoneNumber(normalizedTo);
-  const baseUrl = resolveValidatedBaseUrl();
-  const auth = getNextSmsAuthHeader();
-  const fromSender = process.env.NEXTSMS_WHATSAPP_FROM?.trim() || '';
-  const templateName = process.env.NEXTSMS_WA_AUTH_TEMPLATE?.trim() || '';
-  const templateLanguage = (process.env.NEXTSMS_WA_TEMPLATE_LANG || 'en').trim() || 'en';
-  const includeButtonParam =
-    (process.env.NEXTSMS_WA_INCLUDE_BUTTON_PARAM || 'true').trim().toLowerCase() !== 'false';
-  const envTestMode =
-    (process.env.NEXTSMS_TEST_MODE || 'false').trim().toLowerCase() === 'true';
-  const isTest = Boolean(params.useTestEndpoint || envTestMode);
+  const baseUrl = validateBaseUrlValue(cfg.baseUrl, cfg.allowCustomHost);
+  const auth = getAuthHeaderFromConfig(cfg);
+  const fromSender = cfg.whatsappFrom;
+  const templateName = cfg.waAuthTemplate;
+  const templateLanguage = cfg.waTemplateLang || 'en';
+  const includeButtonParam = cfg.waIncludeButtonParam;
+  const isTest = Boolean(params.useTestEndpoint || cfg.testMode);
 
   if (!baseUrl) {
     await recordOtpDeliveryLog({
@@ -528,7 +889,7 @@ export async function sendWhatsAppAuthTemplate(params: {
       status: 'failed',
       isTest,
       errorCode: 'INVALID_BASE_URL',
-      errorSummary: 'NEXTSMS_BASE_URL must use HTTPS and an allowed NextSMS host.',
+      errorSummary: 'Base URL must use HTTPS and an allowed NextSMS host.',
     });
     return {
       ok: false,
@@ -562,7 +923,7 @@ export async function sendWhatsAppAuthTemplate(params: {
   }
 
   const endpointPath = isTest
-    ? resolveSafePath(process.env.NEXTSMS_TEST_PATH, DEFAULT_WHATSAPP_ENDPOINT_PATH)
+    ? resolveSafePath(cfg.testPath, DEFAULT_WHATSAPP_ENDPOINT_PATH)
     : DEFAULT_WHATSAPP_ENDPOINT_PATH;
 
   const components: Array<Record<string, unknown>> = [
@@ -617,7 +978,30 @@ export async function sendWhatsAppAuthTemplate(params: {
 
     if (!response.ok) {
       const errorCode = `HTTP_${response.status}`;
-      const errorSummary = `NextSMS API rejected request with status ${response.status}.`;
+      let providerHint = '';
+      if (parsed && typeof parsed === 'object') {
+        const pObj = parsed as Record<string, unknown>;
+        const reqErr =
+          pObj.requestError && typeof pObj.requestError === 'object'
+            ? (pObj.requestError as Record<string, unknown>)
+            : null;
+        const svcExc =
+          reqErr?.serviceException && typeof reqErr.serviceException === 'object'
+            ? (reqErr.serviceException as Record<string, unknown>)
+            : null;
+        const rawMsg =
+          typeof pObj.message === 'string' && pObj.message
+            ? pObj.message
+            : typeof pObj.error === 'string' && pObj.error
+              ? pObj.error
+              : typeof svcExc?.text === 'string' && svcExc.text
+                ? svcExc.text
+                : '';
+        if (rawMsg) {
+          providerHint = ` (${rawMsg.replace(/Bearer\s+\S+/gi, '[redacted]').slice(0, 140)})`;
+        }
+      }
+      const errorSummary = `NextSMS API rejected request with status ${response.status}${providerHint}.`;
       await recordOtpDeliveryLog({
         challengeId: params.challengeId,
         provider: 'nextsms_whatsapp',
@@ -694,14 +1078,13 @@ export async function sendWhatsAppSecurityAlert(params: {
   const normalizedTo = normalizePhoneNumber(params.toPhone);
   if (!normalizedTo) return false;
 
-  const baseUrl = resolveValidatedBaseUrl();
-  const auth = getNextSmsAuthHeader();
+  const cfg = await getEffectiveNextSmsConfig();
+  const baseUrl = validateBaseUrlValue(cfg.baseUrl, cfg.allowCustomHost);
+  const auth = getAuthHeaderFromConfig(cfg);
   if (!baseUrl || !auth.header) return false;
 
-  const envTestMode =
-    (process.env.NEXTSMS_TEST_MODE || 'false').trim().toLowerCase() === 'true';
-  const endpointPath = envTestMode
-    ? resolveSafePath(process.env.NEXTSMS_TEST_PATH, DEFAULT_WHATSAPP_ENDPOINT_PATH)
+  const endpointPath = cfg.testMode
+    ? resolveSafePath(cfg.testPath, DEFAULT_WHATSAPP_ENDPOINT_PATH)
     : DEFAULT_WHATSAPP_ENDPOINT_PATH;
 
   const payload: Record<string, unknown> = {
@@ -710,9 +1093,8 @@ export async function sendWhatsAppSecurityAlert(params: {
     type: 'text',
     text: { body: params.messageText.slice(0, 600) },
   };
-  const fromSender = process.env.NEXTSMS_WHATSAPP_FROM?.trim();
-  if (fromSender) {
-    payload.from = fromSender;
+  if (cfg.whatsappFrom) {
+    payload.from = cfg.whatsappFrom;
   }
 
   try {
@@ -731,8 +1113,8 @@ export async function sendWhatsAppSecurityAlert(params: {
       provider: 'nextsms_whatsapp',
       destinationMasked: maskPhoneNumber(normalizedTo),
       purpose: params.purpose,
-      status: response.ok ? (envTestMode ? 'test_mode' : 'sent') : 'failed',
-      isTest: envTestMode,
+      status: response.ok ? (cfg.testMode ? 'test_mode' : 'sent') : 'failed',
+      isTest: cfg.testMode,
       errorCode: response.ok ? null : `HTTP_${response.status}`,
       errorSummary: response.ok ? null : `Alert dispatch returned HTTP ${response.status}.`,
     });

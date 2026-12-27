@@ -1538,6 +1538,7 @@ export const adminMfaSettings = pgTable(
     backupEmailMasked: text('backup_email_masked'),
     loginAlertWhatsappEnabled: boolean('login_alert_whatsapp_enabled').notNull().default(true),
     loginAlertEmailEnabled: boolean('login_alert_email_enabled').notNull().default(true),
+    nextsmsConfigEncrypted: text('nextsms_config_encrypted'),
     updatedBy: text('updated_by'),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },

@@ -148,15 +148,43 @@ export interface AdminMfaSettingsDTO {
 export interface NextSmsConfigStatusDTO {
   configured: boolean;
   baseUrlValid: boolean;
+  baseUrl: string;
+  allowCustomHost: boolean;
   hasAuthCredentials: boolean;
   authMode: 'bearer' | 'basic' | 'none';
+  hasApiToken: boolean;
+  apiTokenMasked: string | null;
+  hasUsername: boolean;
+  usernameMasked: string | null;
+  hasPassword: boolean;
   hasSender: boolean;
+  whatsappFrom: string;
   hasAuthTemplate: boolean;
+  waAuthTemplate: string;
   templateLanguage: string;
   includeButtonParam: boolean;
   callbackTokenConfigured: boolean;
+  callbackTokenMasked: string | null;
+  callbackWebhookUrl: string;
   testMode: boolean;
+  testPath: string;
   hasTestPath: boolean;
+  source: 'admin_db' | 'env' | 'mixed' | 'none';
+}
+
+export interface NextSmsConfigUpdatePayload {
+  baseUrl?: string;
+  allowCustomHost?: boolean;
+  apiToken?: string | null;
+  username?: string | null;
+  password?: string | null;
+  whatsappFrom?: string | null;
+  waAuthTemplate?: string | null;
+  waTemplateLang?: string | null;
+  waIncludeButtonParam?: boolean;
+  callbackToken?: string | null;
+  testPath?: string | null;
+  testMode?: boolean;
 }
 
 export interface OtpDeliveryLogDTO {
@@ -280,6 +308,23 @@ export async function updateAdminMfaSettings(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to save MFA settings.');
+  return data;
+}
+
+export async function updateNextSmsConfig(
+  token: string,
+  payload: NextSmsConfigUpdatePayload
+): Promise<{ nextsms: NextSmsConfigStatusDTO; updatedFields: string[] }> {
+  const res = await fetch('/api/admin/auth/mfa/nextsms-config', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Imeshindikana kuhifadhi mipangilio ya NextSMS.');
   return data;
 }
 

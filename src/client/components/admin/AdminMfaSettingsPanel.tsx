@@ -1,19 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   Mail,
   MessageSquare,
   RefreshCw,
   Send,
   ShieldCheck,
-  AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 import {
   fetchAdminMfaSettings,
   fetchOtpDeliveryLogs,
   testNextSmsDispatch,
   updateAdminMfaSettings,
+  updateNextSmsConfig,
   type AdminMfaSettingsDTO,
   type NextSmsConfigStatusDTO,
   type OtpDeliveryLogDTO,
@@ -30,18 +37,50 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
 }) => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingNextSms, setSavingNextSms] = useState(false);
   const [testing, setTesting] = useState(false);
   const [refreshingLogs, setRefreshingLogs] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   const [settings, setSettings] = useState<AdminMfaSettingsDTO | null>(null);
   const [nextsms, setNextsms] = useState<NextSmsConfigStatusDTO | null>(null);
   const [logs, setLogs] = useState<OtpDeliveryLogDTO[]>([]);
 
-  // Form inputs (never pre-populate unmasked secrets/phones)
+  // MFA destination inputs (never pre-populate unmasked phones/emails)
   const [primaryWhatsappInput, setPrimaryWhatsappInput] = useState('');
   const [backupWhatsappInput, setBackupWhatsappInput] = useState('');
   const [backupEmailInput, setBackupEmailInput] = useState('');
   const [testPhoneInput, setTestPhoneInput] = useState('');
+
+  // NextSMS API v2 configuration inputs (non-secret fields pre-fill, secrets stay blank)
+  const [baseUrlInput, setBaseUrlInput] = useState('https://messaging-service.co.tz');
+  const [allowCustomHostInput, setAllowCustomHostInput] = useState(false);
+  const [apiTokenInput, setApiTokenInput] = useState('');
+  const [usernameInput, setUsernameInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [whatsappFromInput, setWhatsappFromInput] = useState('');
+  const [waAuthTemplateInput, setWaAuthTemplateInput] = useState('');
+  const [waTemplateLangInput, setWaTemplateLangInput] = useState('en');
+  const [waIncludeButtonParamInput, setWaIncludeButtonParamInput] = useState(true);
+  const [callbackTokenInput, setCallbackTokenInput] = useState('');
+  const [testPathInput, setTestPathInput] = useState('/api/whatsapp/v2/test/text/single');
+  const [testModeInput, setTestModeInput] = useState(false);
+
+  // Secret visibility toggles
+  const [showApiToken, setShowApiToken] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showCallbackToken, setShowCallbackToken] = useState(false);
+
+  const hydrateNextSmsForm = useCallback((cfg: NextSmsConfigStatusDTO) => {
+    setBaseUrlInput(cfg.baseUrl || 'https://messaging-service.co.tz');
+    setAllowCustomHostInput(Boolean(cfg.allowCustomHost));
+    setWhatsappFromInput(cfg.whatsappFrom || '');
+    setWaAuthTemplateInput(cfg.waAuthTemplate || '');
+    setWaTemplateLangInput(cfg.templateLanguage || 'en');
+    setWaIncludeButtonParamInput(cfg.includeButtonParam !== false);
+    setTestPathInput(cfg.testPath || '/api/whatsapp/v2/test/text/single');
+    setTestModeInput(Boolean(cfg.testMode));
+  }, []);
 
   const loadData = useCallback(async () => {
     try {
@@ -51,13 +90,14 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
       ]);
       setSettings(mfaRes.settings);
       setNextsms(mfaRes.nextsms);
+      hydrateNextSmsForm(mfaRes.nextsms);
       setLogs(logsRes.logs || []);
     } catch (err) {
       onNotify('err', err instanceof Error ? err.message : 'Failed to load MFA settings.');
     } finally {
       setLoading(false);
     }
-  }, [token, onNotify]);
+  }, [token, onNotify, hydrateNextSmsForm]);
 
   useEffect(() => {
     void loadData();
@@ -93,6 +133,77 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
     }
   };
 
+  const handleSaveNextSms = async () => {
+    if (savingNextSms) return;
+    setSavingNextSms(true);
+    try {
+      const res = await updateNextSmsConfig(token, {
+        baseUrl: baseUrlInput.trim(),
+        allowCustomHost: allowCustomHostInput,
+        apiToken: apiTokenInput.trim() ? apiTokenInput.trim() : undefined,
+        username: usernameInput.trim() ? usernameInput.trim() : undefined,
+        password: passwordInput.trim() ? passwordInput.trim() : undefined,
+        whatsappFrom: whatsappFromInput.trim(),
+        waAuthTemplate: waAuthTemplateInput.trim(),
+        waTemplateLang: waTemplateLangInput.trim() || 'en',
+        waIncludeButtonParam: waIncludeButtonParamInput,
+        callbackToken: callbackTokenInput.trim() ? callbackTokenInput.trim() : undefined,
+        testPath: testPathInput.trim(),
+        testMode: testModeInput,
+      });
+      setNextsms(res.nextsms);
+      hydrateNextSmsForm(res.nextsms);
+      setApiTokenInput('');
+      setUsernameInput('');
+      setPasswordInput('');
+      setCallbackTokenInput('');
+      onNotify(
+        'ok',
+        res.nextsms.configured
+          ? 'Mipangilio ya NextSMS API v2 imehifadhiwa kwa usalama (encrypted) na iko tayari kutumika!'
+          : 'Mipangilio imehifadhiwa. Hakikisha umejaza API Token (au Username+Password) na jina la WhatsApp Template.'
+      );
+    } catch (err) {
+      onNotify(
+        'err',
+        err instanceof Error ? err.message : 'Imeshindikana kuhifadhi mipangilio ya NextSMS.'
+      );
+    } finally {
+      setSavingNextSms(false);
+    }
+  };
+
+  const handleClearNextSmsSecret = async (
+    field: 'apiToken' | 'username' | 'password' | 'callbackToken',
+    label: string
+  ) => {
+    if (savingNextSms) return;
+    setSavingNextSms(true);
+    try {
+      const res = await updateNextSmsConfig(token, { [field]: null });
+      setNextsms(res.nextsms);
+      hydrateNextSmsForm(res.nextsms);
+      onNotify('ok', `${label} imeondolewa kwenye hifadhi ya Admin Panel.`);
+    } catch (err) {
+      onNotify('err', err instanceof Error ? err.message : `Imeshindikana kuondoa ${label}.`);
+    } finally {
+      setSavingNextSms(false);
+    }
+  };
+
+  const handleCopyWebhookUrl = async () => {
+    const url =
+      nextsms?.callbackWebhookUrl ||
+      'https://builder.selvixtech.online/api/webhooks/nextsms/delivery';
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedWebhook(true);
+      window.setTimeout(() => setCopiedWebhook(false), 1800);
+    } catch {
+      onNotify('err', 'Imeshindikana kunakili Callback URL.');
+    }
+  };
+
   const handleTestNextSms = async () => {
     if (testing) return;
     setTesting(true);
@@ -103,7 +214,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
       } else {
         onNotify(
           'err',
-          `NextSMS test imeshindwa (${res.errorCode || 'ERR'}): ${res.errorSummary || 'Angalia NEXTSMS secrets.'}`
+          `NextSMS test imeshindwa (${res.errorCode || 'ERR'}): ${res.errorSummary || 'Angalia mipangilio ya NextSMS API.'}`
         );
       }
       const logsRes = await fetchOtpDeliveryLogs(token, 25);
@@ -137,7 +248,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-5">
+    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-6">
       {/* Header & NextSMS readiness */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-white/10 pb-4">
         <div className="space-y-1">
@@ -174,7 +285,369 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
         </div>
       </div>
 
-      {/* Toggles Grid */}
+      {/* NextSMS API v2 Credentials Form (Encrypted Server-Side) */}
+      <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#060B16] p-4 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+              <KeyRound className="w-3.5 h-3.5 text-[#0B57D0]" />
+              <span>NextSMS API v2 Credentials &amp; WhatsApp Configuration</span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Jaza taarifa zote za NextSMS hapa. Siri zote (API Token, Username, Password, Callback Token) zinahifadhiwa zikiwa zimesimbwa (encrypted) kwenye server pekee na hazitaonekana kwenye frontend.
+            </p>
+          </div>
+          {nextsms?.source && nextsms.source !== 'none' && (
+            <span className="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-slate-300">
+              Source: {nextsms.source === 'admin_db' ? 'Admin DB' : nextsms.source === 'mixed' ? 'DB + ENV' : 'ENV'}
+            </span>
+          )}
+        </div>
+
+        {/* Readiness checklist */}
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
+              nextsms?.baseUrlValid
+                ? 'border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30'
+                : 'border-amber-200 dark:border-amber-800/50 text-amber-700 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30'
+            }`}
+          >
+            {nextsms?.baseUrlValid ? <CheckCircle2 className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
+            Base URL
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
+              nextsms?.hasAuthCredentials
+                ? 'border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30'
+                : 'border-amber-200 dark:border-amber-800/50 text-amber-700 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30'
+            }`}
+          >
+            {nextsms?.hasAuthCredentials ? <CheckCircle2 className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
+            Auth ({nextsms?.authMode === 'none' ? 'Missing' : nextsms?.authMode})
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
+              nextsms?.hasAuthTemplate
+                ? 'border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30'
+                : 'border-amber-200 dark:border-amber-800/50 text-amber-700 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30'
+            }`}
+          >
+            {nextsms?.hasAuthTemplate ? <CheckCircle2 className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
+            Auth Template
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
+              nextsms?.hasSender
+                ? 'border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30'
+                : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 bg-white/60 dark:bg-white/[0.03]'
+            }`}
+          >
+            Sender ID: {nextsms?.hasSender ? 'Set' : 'Optional'}
+          </span>
+        </div>
+
+        {/* Inputs Grid */}
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {/* Base URL */}
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              NextSMS Base URL
+            </label>
+            <input
+              type="url"
+              value={baseUrlInput}
+              onChange={(e) => setBaseUrlInput(e.target.value)}
+              placeholder="https://messaging-service.co.tz"
+              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+            />
+          </div>
+
+          {/* API Bearer Token */}
+          <div className="space-y-1 md:col-span-2 lg:col-span-2">
+            <div className="flex items-center justify-between text-[11px] font-semibold">
+              <span className="text-slate-700 dark:text-slate-300">API Bearer Token (NEXTSMS_API_TOKEN)</span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                  {nextsms?.apiTokenMasked || 'Not set'}
+                </span>
+                {nextsms?.hasApiToken && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearNextSmsSecret('apiToken', 'API Token')}
+                    className="text-red-500 hover:text-red-600"
+                    title="Clear saved API Token"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="relative">
+              <input
+                type={showApiToken ? 'text' : 'password'}
+                value={apiTokenInput}
+                onChange={(e) => setApiTokenInput(e.target.value)}
+                autoComplete="new-password"
+                placeholder="Weka Bearer Token mpya (acha wazi kubakiza iliyopo)"
+                className="w-full px-3 py-2 pr-9 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowApiToken((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                {showApiToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Basic Auth Username */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold">
+              <span className="text-slate-700 dark:text-slate-300">Username (Basic Auth fallback)</span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] text-slate-500">
+                  {nextsms?.usernameMasked || 'Not set'}
+                </span>
+                {nextsms?.hasUsername && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearNextSmsSecret('username', 'Username')}
+                    className="text-red-500 hover:text-red-600"
+                    title="Clear saved Username"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              type="text"
+              value={usernameInput}
+              onChange={(e) => setUsernameInput(e.target.value)}
+              autoComplete="off"
+              placeholder="Acha wazi ukitumia Bearer Token"
+              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+            />
+          </div>
+
+          {/* Basic Auth Password */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold">
+              <span className="text-slate-700 dark:text-slate-300">Password (Basic Auth fallback)</span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] text-slate-500">
+                  {nextsms?.hasPassword ? '••••••••' : 'Not set'}
+                </span>
+                {nextsms?.hasPassword && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearNextSmsSecret('password', 'Password')}
+                    className="text-red-500 hover:text-red-600"
+                    title="Clear saved Password"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                autoComplete="new-password"
+                placeholder="Acha wazi kubakiza iliyopo"
+                className="w-full px-3 py-2 pr-9 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          {/* WhatsApp From / Sender */}
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              WhatsApp From / Sender ID
+            </label>
+            <input
+              type="text"
+              value={whatsappFromInput}
+              onChange={(e) => setWhatsappFromInput(e.target.value)}
+              placeholder="mfano: 2557XXXXXXXX"
+              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+            />
+          </div>
+
+          {/* Approved Auth Template */}
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              Approved Auth Template Name *
+            </label>
+            <input
+              type="text"
+              value={waAuthTemplateInput}
+              onChange={(e) => setWaAuthTemplateInput(e.target.value)}
+              placeholder="mfano: selvix_auth_otp"
+              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+            />
+          </div>
+
+          {/* Template Language */}
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              Template Language Code
+            </label>
+            <input
+              type="text"
+              value={waTemplateLangInput}
+              onChange={(e) => setWaTemplateLangInput(e.target.value)}
+              placeholder="en / en_US / sw"
+              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+            />
+          </div>
+
+          {/* Test Endpoint Path */}
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              NextSMS Test Endpoint Path
+            </label>
+            <input
+              type="text"
+              value={testPathInput}
+              onChange={(e) => setTestPathInput(e.target.value)}
+              placeholder="/api/whatsapp/v2/test/text/single"
+              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+            />
+          </div>
+
+          {/* Callback Token */}
+          <div className="space-y-1 md:col-span-2 lg:col-span-2">
+            <div className="flex items-center justify-between text-[11px] font-semibold">
+              <span className="text-slate-700 dark:text-slate-300">
+                Delivery Callback Token (NEXTSMS_CALLBACK_TOKEN)
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400">
+                  {nextsms?.callbackTokenMasked || 'Not set'}
+                </span>
+                {nextsms?.callbackTokenConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearNextSmsSecret('callbackToken', 'Callback Token')}
+                    className="text-red-500 hover:text-red-600"
+                    title="Clear saved Callback Token"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="relative">
+              <input
+                type={showCallbackToken ? 'text' : 'password'}
+                value={callbackTokenInput}
+                onChange={(e) => setCallbackTokenInput(e.target.value)}
+                autoComplete="new-password"
+                placeholder="Weka callback token ya webhook (angalau herufi 8)"
+                className="w-full px-3 py-2 pr-9 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCallbackToken((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                {showCallbackToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Webhook URL copy helper */}
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              Delivery Callback Webhook URL
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                readOnly
+                value={
+                  nextsms?.callbackWebhookUrl ||
+                  'https://builder.selvixtech.online/api/webhooks/nextsms/delivery'
+                }
+                className="w-full px-2.5 py-2 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-slate-100 dark:bg-[#0D1322] text-slate-600 dark:text-slate-300"
+              />
+              <button
+                type="button"
+                onClick={() => void handleCopyWebhookUrl()}
+                className="shrink-0 p-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] hover:bg-slate-100 dark:hover:bg-white/10"
+                title="Copy Webhook URL"
+              >
+                {copiedWebhook ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-slate-500" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* NextSMS Boolean Toggles */}
+        <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
+          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={waIncludeButtonParamInput}
+              onChange={(e) => setWaIncludeButtonParamInput(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span>Include OTP Copy-Code button parameter</span>
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={testModeInput}
+              onChange={(e) => setTestModeInput(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span>Test Mode (tumia test endpoint kwa majaribio)</span>
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={allowCustomHostInput}
+              onChange={(e) => setAllowCustomHostInput(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span>Allow custom HTTPS NextSMS host</span>
+          </label>
+        </div>
+
+        {/* Save NextSMS button */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <button
+            type="button"
+            onClick={() => void handleSaveNextSms()}
+            disabled={savingNextSms}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+          >
+            {savingNextSms && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>Save NextSMS API Configuration</span>
+          </button>
+          <span className="text-[11px] text-slate-500">
+            Baada ya kuhifadhi, bonyeza <strong>Test NextSMS</strong> hapo chini kuthibitisha utumaji wa WhatsApp OTP.
+          </span>
+        </div>
+      </div>
+
+      {/* Dual-Channel MFA Toggles Grid */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/60 dark:bg-[#060B16] cursor-pointer">
           <input
@@ -444,7 +917,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
                         {log.status}
                       </span>
                     </td>
-                    <td className="py-1.5 pr-3 text-slate-500 truncate max-w-[180px]">
+                    <td className="py-1.5 pr-3 text-slate-500 truncate max-w-[220px]">
                       {log.errorSummary || log.errorCode || '—'}
                     </td>
                     <td className="py-1.5 text-slate-400 whitespace-nowrap">

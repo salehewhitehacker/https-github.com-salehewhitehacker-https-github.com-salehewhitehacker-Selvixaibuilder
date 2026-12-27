@@ -39,6 +39,7 @@ import {
   maskPhoneNumber,
   normalizePhoneNumber,
   recordOtpDeliveryLog,
+  saveNextSmsCredentials,
   sendWhatsAppAuthTemplate,
   sendWhatsAppSecurityAlert,
 } from '../services/nextsmsService.ts';
@@ -4912,7 +4913,7 @@ adminAuthRouter.get(
   async (_req: AdminRequest, res: Response) => {
     try {
       const settings = await getAdminMfaSettings();
-      const nextsms = getNextSmsConfigStatus();
+      const nextsms = await getNextSmsConfigStatus();
       res.status(200).json({ settings, nextsms });
     } catch (err) {
       console.error('[Admin MFA Settings Get Error]', err);
@@ -4985,9 +4986,69 @@ adminAuthRouter.put(
         adminUser.ipAddress
       );
 
-      res.status(200).json({ settings: updated, nextsms: getNextSmsConfigStatus() });
+      res.status(200).json({ settings: updated, nextsms: await getNextSmsConfigStatus() });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save MFA settings.';
+      res.status(400).json({ error: msg });
+    }
+  }
+);
+
+/**
+ * PUT /api/admin/auth/mfa/nextsms-config
+ * Super Admin only: saves NextSMS API v2 credentials encrypted with AES-256-GCM in PostgreSQL.
+ * Never logs or returns secret values.
+ */
+adminAuthRouter.put(
+  '/mfa/nextsms-config',
+  requireAdminAuth,
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res: Response) => {
+    try {
+      const adminUser = req.adminUser!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      const strOrNullOrUndef = (v: unknown): string | null | undefined =>
+        v === null || typeof v === 'string' ? v : undefined;
+
+      const { status, updatedFields } = await saveNextSmsCredentials(adminUser.uid, {
+        baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
+        allowCustomHost:
+          typeof body.allowCustomHost === 'boolean' ? body.allowCustomHost : undefined,
+        apiToken: strOrNullOrUndef(body.apiToken),
+        username: strOrNullOrUndef(body.username),
+        password: strOrNullOrUndef(body.password),
+        whatsappFrom: strOrNullOrUndef(body.whatsappFrom),
+        waAuthTemplate: strOrNullOrUndef(body.waAuthTemplate),
+        waTemplateLang: strOrNullOrUndef(body.waTemplateLang),
+        waIncludeButtonParam:
+          typeof body.waIncludeButtonParam === 'boolean' ? body.waIncludeButtonParam : undefined,
+        callbackToken: strOrNullOrUndef(body.callbackToken),
+        testPath: strOrNullOrUndef(body.testPath),
+        testMode: typeof body.testMode === 'boolean' ? body.testMode : undefined,
+      });
+
+      await recordAuditLog(
+        adminUser,
+        'NEXTSMS_CREDENTIALS_UPDATED',
+        'auth',
+        'default',
+        {
+          updatedFields,
+          configured: status.configured,
+          authMode: status.authMode,
+          hasSender: status.hasSender,
+          hasAuthTemplate: status.hasAuthTemplate,
+          callbackTokenConfigured: status.callbackTokenConfigured,
+          testMode: status.testMode,
+          source: status.source,
+        },
+        adminUser.ipAddress
+      );
+
+      res.status(200).json({ nextsms: status, updatedFields });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Imeshindikana kuhifadhi mipangilio ya NextSMS.';
       res.status(400).json({ error: msg });
     }
   }

@@ -259,10 +259,10 @@ nextsmsRouter.post('/delivery', webhookIpLimiter, async (req: Request, res: Resp
       ? req.headers['x-message-timestamp']
       : null;
 
-  const tokenOk = verifyNextSmsCallbackToken(candidateToken);
+  const tokenOk = await verifyNextSmsCallbackToken(candidateToken);
   const signatureOk =
     !tokenOk && sigHeader && tsHeader && rawBodyBuf
-      ? verifyNextSmsCallbackSignature({
+      ? await verifyNextSmsCallbackSignature({
           rawBody: rawBodyBuf,
           timestampHeader: tsHeader,
           signatureHeader: sigHeader,

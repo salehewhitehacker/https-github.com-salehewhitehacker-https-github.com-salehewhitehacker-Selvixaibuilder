@@ -133,7 +133,7 @@ whatsappAuthRouter.post(
         return;
       }
 
-      if (!isNextSmsConfigured()) {
+      if (!(await isNextSmsConfigured())) {
         res.status(503).json({
           error: 'Huduma ya WhatsApp OTP haijakamilishwa kwenye server kwa sasa. Tumia Email au Google.',
         });
@@ -412,7 +412,7 @@ whatsappAuthRouter.post(
         return;
       }
 
-      if (!isNextSmsConfigured()) {
+      if (!(await isNextSmsConfigured())) {
         res.status(503).json({
           error: 'Huduma ya WhatsApp OTP haijakamilishwa kwenye server kwa sasa. Tumia Email au Google.',
         });

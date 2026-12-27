@@ -987,9 +987,11 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
           backup_email_masked TEXT,
           login_alert_whatsapp_enabled BOOLEAN NOT NULL DEFAULT true,
           login_alert_email_enabled BOOLEAN NOT NULL DEFAULT true,
+          nextsms_config_encrypted TEXT,
           updated_by TEXT,
           updated_at TIMESTAMP NOT NULL DEFAULT NOW()
         );
+        ALTER TABLE admin_mfa_settings ADD COLUMN IF NOT EXISTS nextsms_config_encrypted TEXT;
         ALTER TABLE admin_mfa_settings ENABLE ROW LEVEL SECURITY;
         DROP POLICY IF EXISTS admin_mfa_settings_select_policy ON admin_mfa_settings;
         CREATE POLICY admin_mfa_settings_select_policy ON admin_mfa_settings
