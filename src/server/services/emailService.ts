@@ -594,6 +594,80 @@ export async function sendPasswordResetOtpEmail(params: {
   });
 }
 
+export async function sendSignupVerificationOtpEmail(params: {
+  toEmail: string;
+  fullName: string;
+  otpCode: string;
+  expiresMinutes?: number;
+  whatsappMasked?: string | null;
+}): Promise<EmailSendResult> {
+  const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(params.toEmail);
+  const ttl = params.expiresMinutes ?? 10;
+  const firstName = (params.fullName || 'Builder').trim().split(/\s+/)[0] || 'Builder';
+  const safeFirstName = escapeHtml(firstName);
+  const digits = params.otpCode.replace(/\D/g, '').slice(0, 6).split('');
+
+  const digitBoxesHtml = digits
+    .map(
+      (d) =>
+        `<td style="padding:0 4px;">
+          <div style="width:40px;height:48px;line-height:48px;text-align:center;border-radius:10px;background:#22211E;border:1px solid #3F3E39;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;font-weight:700;color:#FFFFFF;">${escapeHtml(d)}</div>
+        </td>`
+    )
+    .join('');
+
+  const waNoteHtml = params.whatsappMasked
+    ? `<p style="margin:0 0 12px;font-size:13px;color:#A8A29E;">Code hii pia imetumwa kwenye namba yako ya WhatsApp <strong style="color:#FFFFFF;">${escapeHtml(params.whatsappMasked)}</strong>.</p>`
+    : '';
+  const waNoteText = params.whatsappMasked
+    ? `\nThis code was also sent to your WhatsApp number (${params.whatsappMasked}).\n`
+    : '';
+
+  const heading = `Thibitisha akaunti yako: ${params.otpCode}`;
+  const html = renderSelvixBrandedEmailHtml({
+    preheader: `Namba yako ya uthibitisho ya Selvix AI Builder ni ${params.otpCode}`,
+    heading,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+    bodyHtml: `
+      <p style="margin:0 0 12px;">Habari <strong>${safeFirstName}</strong>,</p>
+      <p style="margin:0 0 18px;">Karibu kwenye <strong>Selvix AI Builder</strong>! Tumia namba hii ya tarakimu 6 kuthibitisha akaunti yako:</p>
+      <div style="margin:18px 0;padding:18px 16px;border-radius:14px;background:#1F1E1B;border:1px solid #33312D;text-align:center;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#34D399;margin-bottom:12px;">Account Verification Code</div>
+        <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto 12px;">
+          <tr>${digitBoxesHtml}</tr>
+        </table>
+        <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:22px;font-weight:700;letter-spacing:4px;color:#FFFFFF;">${escapeHtml(params.otpCode)}</div>
+      </div>
+      ${waNoteHtml}
+      <p style="margin:0 0 8px;font-size:13px;color:#A8A29E;">Namba hii itaisha muda wake baada ya <strong>dakika ${ttl}</strong>. Usimpe mtu yeyote namba hii.</p>
+      <p style="margin:0;font-size:13px;color:#78716C;">Ikiwa hukuunda akaunti hii, puuza barua pepe hii.</p>
+    `,
+  });
+
+  const text = renderSelvixBrandedEmailText({
+    heading,
+    bodyText: `Habari ${firstName},\n\nKaribu kwenye Selvix AI Builder! Tumia code hii ya tarakimu 6 kuthibitisha akaunti yako:\n\nVerification Code: ${params.otpCode}\n${waNoteText}\nCode hii itaisha muda wake ndani ya dakika ${ttl}.`,
+    recipientEmail: params.toEmail,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
+
+  return deliverEmail({
+    toEmail: params.toEmail,
+    subject: `${firstName}, code yako ya uthibitisho ya Selvix AI Builder: ${params.otpCode}`,
+    text,
+    html,
+    unsubscribeUrl,
+    isTransactional: true,
+  });
+}
+
 export async function sendPasswordChangedEmail(params: {
   toEmail: string;
   fullName: string;

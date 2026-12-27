@@ -24,6 +24,7 @@ import {
   sendPasswordChangedEmail,
   sendPasswordResetOtpEmail,
   sendSecurityLoginAlertEmail,
+  sendSignupVerificationOtpEmail,
   sendWelcomeEmail,
 } from '../services/emailService.ts';
 import {
@@ -44,6 +45,7 @@ import {
   sendWhatsAppSecurityAlert,
 } from '../services/nextsmsService.ts';
 import {
+  checkResendCooldown,
   createOtpChallenge,
   generateChallengeGroupId,
   generateDistinctOtpPair,
@@ -52,8 +54,10 @@ import {
   getAdminMfaSettings,
   getChallengeGroupRows,
   invalidateChallengeGroup,
+  invalidatePreviousChallengesForDestination,
   updateAdminMfaSettings,
   verifyAdminMfaChallengeGroup,
+  verifyAndConsumeOtpChallenge,
 } from '../services/otpService.ts';
 import {
   issueGitHubStateToken,
@@ -2666,6 +2670,8 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+    const rawWhatsappPhone =
+      typeof body.whatsappPhone === 'string' ? body.whatsappPhone.trim() : '';
 
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       res.status(400).json({ error: 'Weka anwani sahihi ya barua pepe.' });
@@ -2680,6 +2686,19 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
       return;
     }
 
+    let normalizedPhone: string | null = null;
+    let maskedPhone: string | null = null;
+    if (rawWhatsappPhone) {
+      normalizedPhone = normalizePhoneNumber(rawWhatsappPhone);
+      if (!normalizedPhone) {
+        res.status(400).json({
+          error: 'Weka namba sahihi ya WhatsApp (mfano: 0750012345 au +255750012345).',
+        });
+        return;
+      }
+      maskedPhone = maskPhoneNumber(normalizedPhone);
+    }
+
     const rateKey = `reg:${ipAddress}:${email}`;
     const rate = checkLoginRateLimit(rateKey);
     if (!rate.allowed) {
@@ -2690,11 +2709,22 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
     }
 
     const existingCheck = await withRlsContext('system', 'system_auth', async (tx) => {
-      const [authRows, userRows] = await Promise.all([
+      const [authRows, userRows, phoneRows] = await Promise.all([
         tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, email)),
         tx.select().from(users).where(eq(users.email, email)),
+        normalizedPhone
+          ? tx
+              .select({ uid: userAuthAccounts.uid })
+              .from(userAuthAccounts)
+              .where(eq(userAuthAccounts.phoneNormalized, normalizedPhone))
+              .limit(1)
+          : Promise.resolve([]),
       ]);
-      return { authRow: authRows[0] ?? null, userRow: userRows[0] ?? null };
+      return {
+        authRow: authRows[0] ?? null,
+        userRow: userRows[0] ?? null,
+        phoneRow: phoneRows[0] ?? null,
+      };
     });
 
     if (existingCheck.authRow?.passwordHash || existingCheck.userRow) {
@@ -2702,6 +2732,15 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
       res.status(409).json({
         error:
           'Hatuwezi kukamilisha usajili kwa barua pepe hii. Ikiwa tayari una akaunti, tafadhali ingia (Log in) au tumia Umesahau nenosiri.',
+      });
+      return;
+    }
+
+    if (existingCheck.phoneRow) {
+      recordLoginFailure(rateKey);
+      res.status(409).json({
+        error:
+          'Namba hii ya WhatsApp tayari imeunganishwa na akaunti nyingine. Tafadhali ingia au tumia namba nyingine.',
       });
       return;
     }
@@ -2717,6 +2756,7 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
       allowOwnerBootstrap: false,
     });
 
+    const initialProviders = normalizedPhone ? ['email', 'whatsapp'] : ['email'];
     const { userRecord, authRow } = await withRlsContext(synced.uid, 'system_auth', async (tx) => {
       const savedAuth = await tx
         .insert(userAuthAccounts)
@@ -2724,15 +2764,26 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
           uid: synced.uid,
           email,
           passwordHash,
-          authProvidersJson: ['email'],
+          authProvidersJson: initialProviders,
           emailVerified: false,
+          phoneNormalized: normalizedPhone,
+          phoneMasked: maskedPhone,
+          phoneVerified: false,
+          whatsappOtpEnabled: Boolean(normalizedPhone),
         })
         .onConflictDoUpdate({
           target: userAuthAccounts.email,
           set: {
             uid: synced.uid,
             passwordHash,
-            authProvidersJson: ['email'],
+            authProvidersJson: initialProviders,
+            ...(normalizedPhone
+              ? {
+                  phoneNormalized: normalizedPhone,
+                  phoneMasked: maskedPhone,
+                  whatsappOtpEnabled: true,
+                }
+              : {}),
             updatedAt: new Date(),
           },
         })
@@ -2749,7 +2800,83 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
       fullName,
     });
 
-    const welcomePromise = sendWelcomeEmail({
+    // Generate a single 6-digit verification OTP code and send to BOTH Email & WhatsApp
+    const verifyOtpCode = generateNumericOtp(6);
+    const verifyGroupId = generateChallengeGroupId();
+    const verifyExpiryMinutes = 10;
+    const maskedEmail = maskEmailAddress(email);
+    const userAgent = String(req.headers['user-agent'] || '');
+
+    const { challengeId: emailVerifyChallengeId } = await createOtpChallenge({
+      challengeGroupId: verifyGroupId,
+      userUid: synced.uid,
+      purpose: 'user_register',
+      channel: 'email',
+      destinationNormalized: email,
+      destinationMasked: maskedEmail,
+      otpCode: verifyOtpCode,
+      expiryMinutes: verifyExpiryMinutes,
+      maxAttempts: 5,
+      metadata: {
+        uid: synced.uid,
+        hasPhone: Boolean(normalizedPhone),
+        phoneNormalized: normalizedPhone,
+      },
+      ipAddress,
+      userAgent,
+    });
+
+    let waVerifyChallengeId: string | null = null;
+    if (normalizedPhone && maskedPhone) {
+      const waCreated = await createOtpChallenge({
+        challengeGroupId: verifyGroupId,
+        userUid: synced.uid,
+        purpose: 'user_register',
+        channel: 'whatsapp',
+        destinationNormalized: normalizedPhone,
+        destinationMasked: maskedPhone,
+        otpCode: verifyOtpCode,
+        expiryMinutes: verifyExpiryMinutes,
+        maxAttempts: 5,
+        metadata: { uid: synced.uid, email },
+        ipAddress,
+        userAgent,
+      });
+      waVerifyChallengeId = waCreated.challengeId;
+    }
+
+    const emailVerifyPromise = sendSignupVerificationOtpEmail({
+      toEmail: email,
+      fullName,
+      otpCode: verifyOtpCode,
+      expiresMinutes: verifyExpiryMinutes,
+      whatsappMasked: maskedPhone,
+    })
+      .then(async (mailRes) => {
+        await recordOtpDeliveryLog({
+          challengeId: emailVerifyChallengeId,
+          provider: 'email',
+          destinationMasked: maskedEmail,
+          purpose: 'user_register',
+          status: mailRes.sent ? 'sent' : 'failed',
+          errorSummary: mailRes.sent ? null : 'Email verification dispatch failed.',
+        });
+        return mailRes;
+      })
+      .catch(() => ({ sent: false, configured: false, provider: 'none' as const }));
+
+    const waVerifyPromise =
+      normalizedPhone && waVerifyChallengeId
+        ? sendWhatsAppAuthTemplate({
+            toPhone: normalizedPhone,
+            otpCode: verifyOtpCode,
+            purpose: 'user_register',
+            challengeId: waVerifyChallengeId,
+          }).catch(() => ({ ok: false }))
+        : Promise.resolve({ ok: false });
+
+    // Send welcome email asynchronously without delaying OTP delivery
+    void sendWelcomeEmail({
       toEmail: email,
       fullName,
       loginProvider: 'email',
@@ -2763,15 +2890,22 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
               .where(eq(userAuthAccounts.email, email));
           }).catch(() => {});
         }
-        return mailRes;
       })
-      .catch(() => ({ sent: false, configured: false, provider: 'none' as const }));
+      .catch(() => {});
 
-    const mailRes = await Promise.race([
-      welcomePromise,
-      new Promise<{ sent: boolean; configured: boolean; provider: 'none' }>((resolve) =>
-        setTimeout(() => resolve({ sent: true, configured: true, provider: 'none' }), 900)
-      ),
+    const [mailRes, waRes] = await Promise.all([
+      Promise.race([
+        emailVerifyPromise,
+        new Promise<{ sent: boolean; configured: boolean; provider: 'none' }>((resolve) =>
+          setTimeout(() => resolve({ sent: true, configured: true, provider: 'none' }), 2500)
+        ),
+      ]),
+      Promise.race([
+        waVerifyPromise,
+        new Promise<{ ok: boolean }>((resolve) =>
+          setTimeout(() => resolve({ ok: false }), 3500)
+        ),
+      ]),
     ]);
 
     const token = issuePublicSessionToken({
@@ -2787,6 +2921,15 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
       token,
       emailSent: mailRes.sent,
       emailConfigured: mailRes.configured,
+      verification: {
+        required: true,
+        emailSent: mailRes.sent,
+        whatsappSent: Boolean(waRes.ok),
+        maskedEmail,
+        maskedPhone,
+        expiresInMinutes: verifyExpiryMinutes,
+        resendCooldownSeconds: 60,
+      },
       user: formatPublicUserDto(
         userRecord,
         {
@@ -2808,6 +2951,261 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
     res.status(500).json({ error: 'Imeshindwa kufungua akaunti. Tafadhali jaribu tena.' });
   }
 });
+
+/**
+ * POST /api/auth/register/verify-otp
+ * Verifies the 6-digit signup code sent to Email & WhatsApp, marking both verified atomically.
+ */
+publicAuthRouter.post('/register/verify-otp', otpVerifyIpLimiter, async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const otpCode = typeof body.otpCode === 'string' ? body.otpCode.replace(/\D/g, '') : '';
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Weka anwani sahihi ya barua pepe.' });
+      return;
+    }
+    if (!/^\d{6}$/.test(otpCode)) {
+      res.status(400).json({ error: 'Weka code sahihi yenye tarakimu 6.' });
+      return;
+    }
+
+    const result = await verifyAndConsumeOtpChallenge({
+      purpose: 'user_register',
+      channel: 'email',
+      destinationNormalized: email,
+      otpCode,
+    });
+
+    if (!result.ok) {
+      const errorMsg =
+        result.reason === 'expired'
+          ? 'Code ya OTP imeisha muda wake. Bonyeza Tuma tena.'
+          : result.reason === 'locked'
+            ? 'Majaribio mengi yamekosewa. Omba OTP mpya.'
+            : 'Code ya OTP si sahihi. Hakikisha na ujaribu tena.';
+      res.status(400).json({ error: errorMsg });
+      return;
+    }
+
+    const phoneNormalized =
+      typeof result.metadata?.phoneNormalized === 'string' && result.metadata.phoneNormalized
+        ? result.metadata.phoneNormalized
+        : null;
+
+    if (phoneNormalized) {
+      await invalidatePreviousChallengesForDestination({
+        purpose: 'user_register',
+        channel: 'whatsapp',
+        destinationNormalized: phoneNormalized,
+      }).catch(() => {});
+    }
+
+    const updated = await withRlsContext('system', 'system_auth', async (tx) => {
+      const authRows = await tx
+        .update(userAuthAccounts)
+        .set({
+          emailVerified: true,
+          ...(phoneNormalized ? { phoneVerified: true, whatsappOtpEnabled: true } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(userAuthAccounts.email, email))
+        .returning();
+      const authRow = authRows[0] ?? null;
+      const userRows = authRow
+        ? await tx.select().from(users).where(eq(users.uid, authRow.uid)).limit(1)
+        : [];
+      const userRecord = userRows[0] ?? null;
+      const roleRows = userRecord
+        ? await tx
+            .select({ role: userRoles.role })
+            .from(userRoles)
+            .where(eq(userRoles.userId, userRecord.id))
+            .limit(1)
+        : [];
+      return {
+        authRow,
+        userRecord,
+        role: roleRows[0]?.role || 'user',
+      };
+    });
+
+    if (!updated.authRow || !updated.userRecord) {
+      res.status(404).json({ error: 'Akaunti haikupatikana.' });
+      return;
+    }
+
+    const token = issuePublicSessionToken({
+      uid: updated.userRecord.uid,
+      email: updated.userRecord.email,
+      role: updated.role,
+      provider: 'email',
+    });
+    setPublicSessionCookie(req, res, token);
+
+    res.status(200).json({
+      ok: true,
+      token,
+      user: formatPublicUserDto(
+        updated.userRecord,
+        {
+          uid: updated.userRecord.uid,
+          email: updated.userRecord.email,
+          fullName: updated.userRecord.fullName,
+          role: updated.role,
+        },
+        updated.authRow
+      ),
+    });
+  } catch (err) {
+    console.error('[Register Verify OTP Error]', err);
+    res.status(500).json({ error: 'Imeshindikana kuthibitisha code. Jaribu tena.' });
+  }
+});
+
+/**
+ * POST /api/auth/register/resend-otp
+ * Re-sends a fresh 6-digit verification code to both Email & saved WhatsApp number with cooldown.
+ */
+publicAuthRouter.post(
+  '/register/resend-otp',
+  otpRequestIpLimiter,
+  otpRequestEmailLimiter,
+  async (req, res) => {
+    const ipAddress = extractClientIp(req);
+    const userAgent = String(req.headers['user-agent'] || '');
+    try {
+      const email =
+        typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: 'Weka anwani sahihi ya barua pepe.' });
+        return;
+      }
+
+      const cooldown = await checkResendCooldown({
+        purpose: 'user_register',
+        channel: 'email',
+        destinationNormalized: email,
+        cooldownSec: 60,
+      });
+      if (!cooldown.allowed) {
+        res.status(429).json({
+          error: `Subiri sekunde ${cooldown.retryAfterSec} kabla ya kutuma tena OTP.`,
+          retryAfterSec: cooldown.retryAfterSec,
+        });
+        return;
+      }
+
+      const account = await withRlsContext('system', 'system_auth', async (tx) => {
+        const [authRows, userRows] = await Promise.all([
+          tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, email)).limit(1),
+          tx.select().from(users).where(eq(users.email, email)).limit(1),
+        ]);
+        return { authRow: authRows[0] ?? null, userRow: userRows[0] ?? null };
+      });
+
+      if (!account.authRow || !account.userRow || account.authRow.emailVerified) {
+        res.json({
+          ok: true,
+          emailSent: true,
+          whatsappSent: false,
+          resendCooldownSeconds: 60,
+          message: 'Kama akaunti inasubiri uthibitisho, code mpya imetumwa kwenye Email na WhatsApp.',
+        });
+        return;
+      }
+
+      await invalidatePreviousChallengesForDestination({
+        purpose: 'user_register',
+        channel: 'email',
+        destinationNormalized: email,
+      });
+      if (account.authRow.phoneNormalized) {
+        await invalidatePreviousChallengesForDestination({
+          purpose: 'user_register',
+          channel: 'whatsapp',
+          destinationNormalized: account.authRow.phoneNormalized,
+        });
+      }
+
+      const otpCode = generateNumericOtp(6);
+      const groupId = generateChallengeGroupId();
+      const maskedEmail = maskEmailAddress(email);
+      const maskedPhone = account.authRow.phoneMasked || (account.authRow.phoneNormalized ? maskPhoneNumber(account.authRow.phoneNormalized) : null);
+
+      const { challengeId: emailChId } = await createOtpChallenge({
+        challengeGroupId: groupId,
+        userUid: account.userRow.uid,
+        purpose: 'user_register',
+        channel: 'email',
+        destinationNormalized: email,
+        destinationMasked: maskedEmail,
+        otpCode,
+        expiryMinutes: 10,
+        metadata: {
+          uid: account.userRow.uid,
+          phoneNormalized: account.authRow.phoneNormalized || null,
+        },
+        ipAddress,
+        userAgent,
+      });
+
+      const mailRes = await sendSignupVerificationOtpEmail({
+        toEmail: email,
+        fullName: account.userRow.fullName,
+        otpCode,
+        expiresMinutes: 10,
+        whatsappMasked: maskedPhone,
+      }).catch(() => ({ sent: false }));
+
+      await recordOtpDeliveryLog({
+        challengeId: emailChId,
+        provider: 'email',
+        destinationMasked: maskedEmail,
+        purpose: 'user_register_resend',
+        status: mailRes.sent ? 'sent' : 'failed',
+      });
+
+      let whatsappSent = false;
+      if (account.authRow.phoneNormalized) {
+        const { challengeId: waChId } = await createOtpChallenge({
+          challengeGroupId: groupId,
+          userUid: account.userRow.uid,
+          purpose: 'user_register',
+          channel: 'whatsapp',
+          destinationNormalized: account.authRow.phoneNormalized,
+          destinationMasked: maskedPhone || '***',
+          otpCode,
+          expiryMinutes: 10,
+          metadata: { uid: account.userRow.uid, email },
+          ipAddress,
+          userAgent,
+        });
+        const waRes = await sendWhatsAppAuthTemplate({
+          toPhone: account.authRow.phoneNormalized,
+          otpCode,
+          purpose: 'user_register_resend',
+          challengeId: waChId,
+        }).catch(() => ({ ok: false }));
+        whatsappSent = Boolean(waRes.ok);
+      }
+
+      res.json({
+        ok: true,
+        emailSent: Boolean(mailRes.sent),
+        whatsappSent,
+        maskedEmail,
+        maskedPhone,
+        resendCooldownSeconds: 60,
+        message: 'Code mpya imetumwa kwenye Email na WhatsApp yako (kama imeunganishwa).',
+      });
+    } catch (err) {
+      console.error('[Register Resend OTP Error]', err);
+      res.status(500).json({ error: 'Imeshindikana kutuma tena OTP.' });
+    }
+  }
+);
 
 /**
  * POST /api/auth/login
@@ -3013,6 +3411,18 @@ publicAuthRouter.post(
       return;
     }
 
+    const authAccount = await withRlsContext('system', 'system_auth', async (tx) => {
+      const rows = await tx
+        .select({
+          phoneNormalized: userAuthAccounts.phoneNormalized,
+          phoneMasked: userAuthAccounts.phoneMasked,
+        })
+        .from(userAuthAccounts)
+        .where(eq(userAuthAccounts.email, email))
+        .limit(1);
+      return rows[0] ?? null;
+    });
+
     const otpCode = String(crypto.randomInt(100000, 1000000));
     const otpHash = hashSessionToken(`svx-otp:${email}:${otpCode}`);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
@@ -3032,12 +3442,23 @@ publicAuthRouter.post(
       });
     });
 
-    const mailRes = await sendPasswordResetOtpEmail({
+    const mailPromise = sendPasswordResetOtpEmail({
       toEmail: email,
       fullName: userRecord.fullName,
       otpCode,
       expiresMinutes: 15,
     });
+
+    // Also deliver the same 6-digit reset OTP via WhatsApp when the user has a linked phone number
+    const waPromise = authAccount?.phoneNormalized
+      ? sendWhatsAppAuthTemplate({
+          toPhone: authAccount.phoneNormalized,
+          otpCode,
+          purpose: 'user_reset',
+        }).catch(() => ({ ok: false }))
+      : Promise.resolve({ ok: false });
+
+    const [mailRes] = await Promise.all([mailPromise, waPromise]);
 
     const genericOtpResponse = {
       ok: true,
@@ -3045,7 +3466,7 @@ publicAuthRouter.post(
       emailConfigured: true,
       expiresInMinutes: 15,
       message:
-        'Kama barua pepe hii imesajiliwa, namba ya OTP yenye tarakimu 6 imetumwa. Angalia Inbox au Spam.',
+        'Kama barua pepe hii imesajiliwa, code ya OTP yenye tarakimu 6 imetumwa kwenye Email (na WhatsApp ikiwa imeunganishwa).',
     };
 
     if (!mailRes.configured) {

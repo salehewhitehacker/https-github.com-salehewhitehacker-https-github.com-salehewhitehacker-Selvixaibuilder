@@ -824,15 +824,27 @@ export async function getGitHubOAuthUrl(): Promise<{ url: string; redirectUri: s
   return { url: data.url, redirectUri: data.redirectUri };
 }
 
+export interface SignupVerificationInfo {
+  required: boolean;
+  emailSent: boolean;
+  whatsappSent: boolean;
+  maskedEmail: string;
+  maskedPhone: string | null;
+  expiresInMinutes: number;
+  resendCooldownSeconds: number;
+}
+
 export async function registerWithEmailPassword(payload: {
   email: string;
   fullName: string;
   password: string;
+  whatsappPhone?: string;
 }): Promise<{
   user: VerifiedPublicUserDTO;
   token: string;
   emailSent: boolean;
   emailConfigured: boolean;
+  verification?: SignupVerificationInfo;
 }> {
   const res = await fetch('/api/auth/register', {
     method: 'POST',
@@ -850,7 +862,50 @@ export async function registerWithEmailPassword(payload: {
     token: data.token as string,
     emailSent: Boolean(data.emailSent),
     emailConfigured: Boolean(data.emailConfigured),
+    verification: data.verification as SignupVerificationInfo | undefined,
   };
+}
+
+export async function verifySignupOtp(payload: {
+  email: string;
+  otpCode: string;
+}): Promise<{ user: VerifiedPublicUserDTO; token: string }> {
+  const res = await fetch('/api/auth/register/verify-otp', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.user || !data.token) {
+    throw new Error(data.error || 'Code ya OTP si sahihi au imeisha muda wake.');
+  }
+  setPublicSessionToken(data.token);
+  return {
+    user: data.user as VerifiedPublicUserDTO,
+    token: data.token as string,
+  };
+}
+
+export async function resendSignupOtp(email: string): Promise<{
+  ok: boolean;
+  emailSent: boolean;
+  whatsappSent: boolean;
+  maskedEmail?: string;
+  maskedPhone?: string | null;
+  resendCooldownSeconds: number;
+  message: string;
+}> {
+  const res = await fetch('/api/auth/register/resend-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Imeshindikana kutuma tena OTP.');
+  }
+  return data;
 }
 
 export async function loginWithEmailPassword(payload: {

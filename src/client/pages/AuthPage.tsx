@@ -15,6 +15,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Mail,
   MessageSquare,
 } from 'lucide-react';
 import { auth, formatFirebaseAuthError, googleAuthProvider } from '../../lib/firebase.ts';
@@ -34,9 +35,11 @@ import {
   requestPasswordResetOtp,
   requestWhatsAppLoginOtp,
   requestWhatsAppRegisterOtp,
+  resendSignupOtp,
   verifyFirebaseUserSession,
   verifyGoogleOAuthUserSession,
   verifyPasswordResetOtp,
+  verifySignupOtp,
   verifyWhatsAppLoginOtp,
   verifyWhatsAppRegisterOtp,
   type GoogleOAuthConfigResponse,
@@ -116,7 +119,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 }) => {
   const { t } = useLanguage();
   const [mode, setMode] = useState<'signup' | 'login'>(initialMode);
-  const [step, setStep] = useState<'email' | 'password' | 'otp-reset' | 'whatsapp-phone' | 'whatsapp-otp'>('email');
+  const [step, setStep] = useState<
+    'email' | 'password' | 'verify-signup' | 'otp-reset' | 'whatsapp-phone' | 'whatsapp-otp'
+  >('email');
 
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
@@ -128,12 +133,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [otpCooldown, setOtpCooldown] = useState(0);
 
-  // Optional WhatsApp OTP state (via NextSMS API v2)
+  // WhatsApp phone & OTP state (via NextSMS API v2)
   const [waPhone, setWaPhone] = useState('');
   const [waMaskedPhone, setWaMaskedPhone] = useState('');
   const [waOtpCode, setWaOtpCode] = useState('');
   const [waExpiresSec, setWaExpiresSec] = useState(0);
   const [waBusy, setWaBusy] = useState(false);
+
+  // Dual-channel Email + WhatsApp signup verification state
+  const [signupPendingUser, setSignupPendingUser] = useState<VerifiedPublicUserDTO | null>(null);
+  const [signupMaskedEmail, setSignupMaskedEmail] = useState('');
+  const [signupEmailSent, setSignupEmailSent] = useState(false);
+  const [signupWaSent, setSignupWaSent] = useState(false);
+  const [signupVerifyCode, setSignupVerifyCode] = useState('');
+  const [signupVerifyBusy, setSignupVerifyBusy] = useState(false);
 
   const [busyProvider, setBusyProvider] = useState<AuthProviderId | null>(null);
   const [resetSent, setResetSent] = useState<string | null>(null);
@@ -200,7 +213,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         githubPopupRef.current = null;
         setBusyProvider((cur) => (cur === 'github' ? null : cur));
       }
-      if (busyProvider === 'google' && googlePopupRef.current && googlePopupRef.current.closed) {
+      if (googlePopupRef.current && googlePopupRef.current.closed) {
         googlePopupRef.current = null;
         setBusyProvider((cur) => (cur === 'google' ? null : cur));
       }
@@ -561,6 +574,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       setError('Please enter your full name.');
       return;
     }
+    if (mode === 'signup' && waPhone.trim().replace(/\D/g, '').length < 9) {
+      setError('Weka namba sahihi ya WhatsApp (mfano: 0750012345).');
+      return;
+    }
 
     setBusyProvider('email');
     try {
@@ -569,8 +586,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           email: cleanedEmail,
           fullName: fullName.trim(),
           password,
+          whatsappPhone: waPhone.trim(),
         });
-        onAuthenticated(res.user, 'email');
+        if (res.verification?.required) {
+          setSignupPendingUser(res.user);
+          setSignupMaskedEmail(res.verification.maskedEmail || cleanedEmail);
+          setWaMaskedPhone(res.verification.maskedPhone || '');
+          setSignupEmailSent(res.verification.emailSent);
+          setSignupWaSent(res.verification.whatsappSent);
+          setSignupVerifyCode('');
+          setOtpCooldown(res.verification.resendCooldownSeconds || 60);
+          setResetSent(
+            res.verification.whatsappSent && res.verification.emailSent
+              ? 'Code ya tarakimu 6 imetumwa kwenye Email na WhatsApp yako.'
+              : res.verification.whatsappSent
+              ? 'Code ya tarakimu 6 imetumwa kwenye WhatsApp yako.'
+              : 'Code ya tarakimu 6 imetumwa kwenye Email yako.'
+          );
+          setStep('verify-signup');
+        } else {
+          onAuthenticated(res.user, 'email');
+        }
       } else {
         try {
           const res = await loginWithEmailPassword({
@@ -713,13 +749,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-slate-950 dark:text-white">
                 {step === 'otp-reset'
                   ? 'Reset password with OTP'
+                  : step === 'verify-signup'
+                  ? 'Thibitisha akaunti yako'
                   : mode === 'signup'
                   ? 'Create your account'
                   : 'Welcome back'}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {step === 'otp-reset'
-                  ? 'Enter the 6-digit numeric OTP sent to your email and set a new password.'
+                  ? 'Enter the 6-digit OTP sent to your Email & WhatsApp and set a new password.'
+                  : step === 'verify-signup'
+                  ? 'Ingiza code ya tarakimu 6 iliyotumwa kwenye Email na WhatsApp yako.'
                   : mode === 'signup'
                   ? 'Start building full-stack apps and websites with Selvix AI Builder.'
                   : 'Sign in to continue to your Selvix AI Builder projects.'}
@@ -754,7 +794,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           )}
 
           {/* OAuth Provider Stack */}
-          {HAS_SOCIAL_AUTH && step !== 'otp-reset' && (
+          {HAS_SOCIAL_AUTH && step !== 'otp-reset' && step !== 'verify-signup' && (
             <>
               <div className="space-y-2.5">
                 {GOOGLE_AUTH_ENABLED && (
@@ -893,20 +933,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   Continue
                 </button>
               </form>
-
-              <button
-                type="button"
-                disabled={busyProvider !== null}
-                onClick={() => {
-                  setError(null);
-                  setResetSent(null);
-                  setStep('whatsapp-phone');
-                }}
-                className="w-full h-11 px-4 rounded-xl border border-emerald-300/80 dark:border-emerald-700/50 bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <MessageSquare className="w-4 h-4 shrink-0" />
-                <span>Continue with WhatsApp OTP</span>
-              </button>
             </div>
           ) : step === 'whatsapp-phone' ? (
             <form
@@ -1110,6 +1136,127 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <span>Thibitisha &amp; {mode === 'signup' ? 'Unda Akaunti' : 'Ingia'}</span>
               </button>
             </form>
+          ) : step === 'verify-signup' ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (signupVerifyBusy) return;
+                setError(null);
+                setSignupVerifyBusy(true);
+                try {
+                  const res = await verifySignupOtp({
+                    email: email.trim().toLowerCase(),
+                    otpCode: signupVerifyCode.replace(/\D/g, ''),
+                  });
+                  onAuthenticated(res.user, 'email');
+                } catch (err) {
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : 'Code ya OTP si sahihi au imeisha muda wake.'
+                  );
+                } finally {
+                  setSignupVerifyBusy(false);
+                }
+              }}
+              className="space-y-4"
+            >
+              {/* Dual delivery badges */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="rounded-xl border border-blue-200 dark:border-blue-800/50 bg-blue-50/70 dark:bg-blue-950/25 px-3 py-2 flex items-center gap-2 text-xs">
+                  <Mail className="w-4 h-4 text-[#0B57D0] dark:text-blue-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                      Email {signupEmailSent ? '• Sent' : ''}
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-700 dark:text-slate-200 truncate">
+                      {signupMaskedEmail || email}
+                    </div>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/25 px-3 py-2 flex items-center gap-2 text-xs">
+                  <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                      WhatsApp {signupWaSent ? '• Sent' : ''}
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-700 dark:text-slate-200 truncate">
+                      {waMaskedPhone || '***'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>6-Digit Verification Code</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={otpCooldown > 0 || signupVerifyBusy}
+                    onClick={async () => {
+                      if (otpCooldown > 0 || signupVerifyBusy) return;
+                      setError(null);
+                      setSignupVerifyBusy(true);
+                      try {
+                        const res = await resendSignupOtp(email.trim().toLowerCase());
+                        setSignupEmailSent(res.emailSent);
+                        setSignupWaSent(res.whatsappSent);
+                        setOtpCooldown(res.resendCooldownSeconds || 60);
+                        setResetSent(res.message);
+                      } catch (err) {
+                        setError(
+                          err instanceof Error ? err.message : 'Imeshindikana kutuma tena OTP.'
+                        );
+                      } finally {
+                        setSignupVerifyBusy(false);
+                      }
+                    }}
+                    className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#60A5FA] hover:underline disabled:opacity-50 cursor-pointer"
+                  >
+                    {otpCooldown > 0 ? `Tuma tena (${otpCooldown}s)` : 'Tuma tena OTP'}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="\d{6}"
+                  maxLength={6}
+                  required
+                  value={signupVerifyCode}
+                  onChange={(e) =>
+                    setSignupVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                  }
+                  placeholder="••••••"
+                  className="w-full h-12 px-3.5 rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-slate-50/70 dark:bg-[#060B16] text-center font-mono text-xl font-bold tracking-[0.45em] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                <p className="text-[11px] text-slate-500 mt-1.5 text-center">
+                  Tumia code iliyotumwa kwenye Email au WhatsApp yako. Inaisha muda wake ndani ya dakika 10.
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={signupVerifyBusy}
+                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {signupVerifyBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Thibitisha &amp; Anza Kutumia</span>
+              </button>
+
+              {signupPendingUser && !signupEmailSent && !signupWaSent && (
+                <button
+                  type="button"
+                  onClick={() => onAuthenticated(signupPendingUser, 'email')}
+                  className="w-full text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline cursor-pointer"
+                >
+                  Endelea na uthibitishe baadaye
+                </button>
+              )}
+            </form>
           ) : step === 'password' ? (
             <form onSubmit={handleEmailPasswordSubmit} className="space-y-3">
               <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#060B16] text-xs">
@@ -1129,20 +1276,41 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               </div>
 
               {mode === 'signup' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    Full Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="e.g. Asha Mwangi"
-                    autoComplete="name"
-                    className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B57D0]"
-                  />
-                </div>
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      Full Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="e.g. Asha Mwangi"
+                      autoComplete="name"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B57D0]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Namba ya WhatsApp</span>
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      value={waPhone}
+                      onChange={(e) => setWaPhone(e.target.value)}
+                      placeholder="0750012345"
+                      autoComplete="tel"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50/70 dark:bg-[#060B16] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Tutakutumia code ya uthibitisho kwenye WhatsApp na Email yako (hata ukisahau nenosiri).
+                    </p>
+                  </div>
+                </>
               )}
 
               <div>
@@ -1219,7 +1387,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                     <KeyRound className="w-3.5 h-3.5 text-[#0B57D0]" />
-                    <span>6-Digit Email OTP</span>
+                    <span>6-Digit OTP (Email &amp; WhatsApp)</span>
                   </label>
                   <button
                     type="button"
