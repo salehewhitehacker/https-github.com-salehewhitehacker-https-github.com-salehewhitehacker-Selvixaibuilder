@@ -668,6 +668,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   // Security & Audit Logs state
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditLogsError, setAuditLogsError] = useState('');
+  const [refreshingAuditLogs, setRefreshingAuditLogs] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
   const [twoFaSetup, setTwoFaSetup] = useState<{
     secret: string;
@@ -931,7 +933,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         fetchAdminTemplates(token),
         fetchAdminPlans(token),
         fetchAdminAIConfig(token),
-        fetchAdminAuditLogs(token),
+        fetchAdminAuditLogs(token)
+          .then((items) => {
+            setAuditLogsError('');
+            return Array.isArray(items) ? items : [];
+          })
+          .catch((err) => {
+            setAuditLogsError(
+              err instanceof Error ? err.message : 'Failed to load audit logs.'
+            );
+            return [] as AuditLogEntry[];
+          }),
         fetchAdminAnalytics(token, analyticsRange),
         fetchAdminReferrals(token),
         fetchAdminDeployments(token).catch(() => [] as AdminDeploymentRecord[]),
@@ -1133,14 +1145,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     });
   }, [usersList, userSearch, roleFilter]);
 
+  const refreshAuditLogsOnly = useCallback(async () => {
+    setRefreshingAuditLogs(true);
+    setAuditLogsError('');
+    try {
+      const latestLogs = await fetchAdminAuditLogs(token);
+      setAuditLogs(Array.isArray(latestLogs) ? latestLogs : []);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load audit logs.';
+      setAuditLogsError(msg);
+      notify('err', msg);
+    } finally {
+      setRefreshingAuditLogs(false);
+    }
+  }, [token]);
+
   const filteredLogs = useMemo(() => {
+    const safeList = Array.isArray(auditLogs) ? auditLogs : [];
     const q = auditSearch.trim().toLowerCase();
-    if (!q) return auditLogs;
-    return auditLogs.filter(
+    if (!q) return safeList;
+    return safeList.filter(
       (l) =>
-        l.action.toLowerCase().includes(q) ||
-        l.actorEmail.toLowerCase().includes(q) ||
-        l.targetId.toLowerCase().includes(q)
+        String(l.action ?? '').toLowerCase().includes(q) ||
+        String(l.actorEmail ?? '').toLowerCase().includes(q) ||
+        String(l.targetType ?? '').toLowerCase().includes(q) ||
+        String(l.targetId ?? '').toLowerCase().includes(q) ||
+        String(l.ipAddress ?? '').toLowerCase().includes(q)
     );
   }, [auditLogs, auditSearch]);
 
@@ -3100,6 +3130,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   token={token}
                   isSuperAdmin={isSuperAdmin}
                   onNotify={notify}
+                  onOpenAuditLogs={() => setActiveTab('security')}
                 />
               )}
               {activeTab === 'system-health' && (
@@ -8185,13 +8216,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               {/* 6. SECURITY, 2FA & IMMUTABLE AUDIT LOGS TAB */}
               {activeTab === 'security' && (
                 <div className="max-w-6xl space-y-6">
-                  <div>
-                    <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                      Security, 2FA &amp; Immutable Audit Logs
-                    </h1>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Configure optional TOTP Two-Factor Authentication, rotate credentials, and inspect database-enforced immutable audit logs.
-                    </p>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+                        Security, 2FA &amp; Immutable Audit Logs
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Configure optional TOTP Two-Factor Authentication, rotate credentials, and inspect database-enforced immutable audit logs.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('security-ops')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] hover:bg-slate-50 dark:hover:bg-white/5 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5 text-[#F59E0B]" />
+                      <span>Security &amp; RBAC</span>
+                    </button>
                   </div>
 
                   {isSuperAdmin && (
@@ -8313,10 +8354,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           <button
                             type="button"
                             onClick={async () => {
+                              if (newPassword.length < 5) {
+                                notify('err', 'New password must be at least 5 characters.');
+                                return;
+                              }
                               try {
                                 await changeAdminPassword(token, newPassword);
                                 setNewPassword('');
                                 notify('ok', 'Super Admin password updated.');
+                                await refreshAuditLogsOnly();
                               } catch (err) {
                                 notify(
                                   'err',
@@ -8343,56 +8389,97 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <span className="text-sm font-bold">
                         Immutable Audit Logs ({filteredLogs.length})
                       </span>
-                      <div className="relative w-64">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={auditSearch}
-                          onChange={(e) => setAuditSearch(e.target.value)}
-                          placeholder="Filter action, actor, or target..."
-                          className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
-                        />
+                      <div className="flex items-center gap-2">
+                        <div className="relative w-64">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={auditSearch}
+                            onChange={(e) => setAuditSearch(e.target.value)}
+                            placeholder="Filter action, actor, target, or IP..."
+                            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void refreshAuditLogsOnly()}
+                          disabled={refreshingAuditLogs}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] hover:bg-slate-100 dark:hover:bg-white/5 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${refreshingAuditLogs ? 'animate-spin' : ''}`} />
+                          <span>Refresh</span>
+                        </button>
                       </div>
                     </div>
-                    <div className="overflow-x-auto max-h-[480px]">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 dark:bg-[#070B14] border-b border-slate-200 dark:border-white/10 text-slate-500 sticky top-0">
-                          <tr>
-                            <th className="py-2.5 px-4 font-semibold">Timestamp</th>
-                            <th className="py-2.5 px-4 font-semibold">Actor</th>
-                            <th className="py-2.5 px-4 font-semibold">Action</th>
-                            <th className="py-2.5 px-4 font-semibold">Target</th>
-                            <th className="py-2.5 px-4 font-semibold">Details</th>
-                            <th className="py-2.5 px-4 font-semibold">IP</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                          {filteredLogs.map((log) => (
-                            <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
-                              <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
-                                {new Date(log.createdAt).toLocaleString()}
-                              </td>
-                              <td className="py-2.5 px-4">
-                                <div className="font-medium">{log.actorEmail}</div>
-                                <div className="text-[10px] text-slate-400">{log.actorRole}</div>
-                              </td>
-                              <td className="py-2.5 px-4 font-mono text-[11px] text-orange-600 dark:text-orange-400">
-                                {log.action}
-                              </td>
-                              <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
-                                {log.targetType}: {log.targetId}
-                              </td>
-                              <td className="py-2.5 px-4 font-mono text-[10px] text-slate-500 max-w-xs truncate">
-                                {JSON.stringify(log.details)}
-                              </td>
-                              <td className="py-2.5 px-4 font-mono text-[11px] text-slate-400">
-                                {log.ipAddress || '—'}
-                              </td>
+                    {auditLogsError && (
+                      <div className="px-4 py-3 border-b border-red-500/20 bg-red-50/80 dark:bg-red-950/20 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+                        <span>{auditLogsError}</span>
+                        <button
+                          type="button"
+                          onClick={() => void refreshAuditLogsOnly()}
+                          className="px-2.5 py-1 rounded-md bg-red-500/15 border border-red-400/40 font-semibold hover:bg-red-500/25 shrink-0"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+                    {filteredLogs.length === 0 ? (
+                      <div className="py-12 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                        {auditSearch.trim()
+                          ? 'No audit log entries match your current filter.'
+                          : 'No immutable audit logs recorded yet. Admin actions and logins appear here automatically.'}
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto max-h-[480px]">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 dark:bg-[#070B14] border-b border-slate-200 dark:border-white/10 text-slate-500 sticky top-0">
+                            <tr>
+                              <th className="py-2.5 px-4 font-semibold">Timestamp</th>
+                              <th className="py-2.5 px-4 font-semibold">Actor</th>
+                              <th className="py-2.5 px-4 font-semibold">Action</th>
+                              <th className="py-2.5 px-4 font-semibold">Target</th>
+                              <th className="py-2.5 px-4 font-semibold">Details</th>
+                              <th className="py-2.5 px-4 font-semibold">IP</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                            {filteredLogs.map((log) => {
+                              const ts = log.createdAt ? new Date(log.createdAt) : null;
+                              const tsLabel = ts && !Number.isNaN(ts.getTime()) ? ts.toLocaleString() : '—';
+                              let detailsText = '{}';
+                              try {
+                                detailsText = JSON.stringify(log.details ?? {});
+                              } catch {
+                                detailsText = '[unserializable]';
+                              }
+                              return (
+                                <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
+                                  <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                                    {tsLabel}
+                                  </td>
+                                  <td className="py-2.5 px-4">
+                                    <div className="font-medium">{log.actorEmail || '—'}</div>
+                                    <div className="text-[10px] text-slate-400">{log.actorRole || 'unknown'}</div>
+                                  </td>
+                                  <td className="py-2.5 px-4 font-mono text-[11px] text-orange-600 dark:text-orange-400">
+                                    {log.action || '—'}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
+                                    {log.targetType || 'system'}: {log.targetId || '—'}
+                                  </td>
+                                  <td className="py-2.5 px-4 font-mono text-[10px] text-slate-500 max-w-xs truncate" title={detailsText}>
+                                    {detailsText}
+                                  </td>
+                                  <td className="py-2.5 px-4 font-mono text-[11px] text-slate-400">
+                                    {log.ipAddress || '—'}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

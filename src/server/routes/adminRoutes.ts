@@ -4,6 +4,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { withRlsContext } from '../../db/index.ts';
 import { sanitizeWatermarkTargetUrl } from '../../shared/watermark/selvixBadge.ts';
 import {
+  adminCredentials,
   aiSystemSettings,
   auditLogs,
   paymentTransactions,
@@ -36,6 +37,7 @@ import {
 import { getAdminPlatformAnalytics } from '../services/admin/analyticsService.ts';
 import { recordAuditLog } from '../services/admin/auditService.ts';
 import { encryptSecret } from '../services/admin/cryptoSecurity.ts';
+import { maskEmailAddress } from '../services/nextsmsService.ts';
 import {
   createAdminNotification,
   deleteAdminNotification,
@@ -1640,11 +1642,61 @@ adminRouter.get('/audit-logs', async (req: AdminRequest, res) => {
       return tx.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(150);
     });
 
+    let protectedOwnerEmails = new Set<string>();
+    try {
+      const creds = await withRlsContext(actor.uid, actor.role, async (tx) => {
+        return tx.select({ ownerEmail: adminCredentials.ownerEmail }).from(adminCredentials);
+      });
+      protectedOwnerEmails = new Set(
+        creds
+          .map((c) => (typeof c.ownerEmail === 'string' ? c.ownerEmail.trim().toLowerCase() : ''))
+          .filter(Boolean)
+      );
+    } catch {
+      // Non-super_admin roles may not have SELECT access to admin_credentials; ignore safely.
+    }
+
+    const redactProtectedEmail = (value: string): string => {
+      let next = value;
+      for (const ownerEmail of protectedOwnerEmails) {
+        if (!ownerEmail) continue;
+        const escaped = ownerEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        next = next.replace(new RegExp(escaped, 'gi'), maskEmailAddress(ownerEmail));
+      }
+      return next;
+    };
+
+    const sanitizeDetails = (input: unknown): unknown => {
+      if (typeof input === 'string') return redactProtectedEmail(input);
+      if (Array.isArray(input)) return input.map(sanitizeDetails);
+      if (input && typeof input === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+          out[k] = sanitizeDetails(v);
+        }
+        return out;
+      }
+      return input;
+    };
+
     res.json({
-      logs: logs.map((l) => ({
-        ...l,
-        createdAt: l.createdAt.toISOString(),
-      })),
+      logs: logs.map((l) => {
+        const rawEmail = typeof l.actorEmail === 'string' ? l.actorEmail : '';
+        const isProtectedOwner =
+          (rawEmail && protectedOwnerEmails.has(rawEmail.trim().toLowerCase())) ||
+          l.actorRole === 'super_admin';
+        const safeEmail = isProtectedOwner
+          ? maskEmailAddress(rawEmail)
+          : redactProtectedEmail(rawEmail || 'unknown');
+        const safeTargetId = redactProtectedEmail(typeof l.targetId === 'string' ? l.targetId : '');
+        return {
+          ...l,
+          actorEmail: safeEmail,
+          targetId: safeTargetId,
+          details: l.details && typeof l.details === 'object' ? sanitizeDetails(l.details) : {},
+          createdAt: l.createdAt instanceof Date ? l.createdAt.toISOString() : String(l.createdAt || ''),
+        };
+      }),
     });
   } catch (err) {
     console.error('[Admin Audit Logs Error]', err);

@@ -35,6 +35,7 @@ import {
   maskIpAddress,
 } from './enterpriseTelemetryService.ts';
 import { getEffectiveGeminiRuntimeConfig } from './platformCatalogService.ts';
+import { maskEmailAddress } from '../nextsmsService.ts';
 
 export type ExecutiveTimeframe = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
@@ -932,6 +933,20 @@ export async function getSecurityCenterData(adminUid: string, adminRole: string)
       .innerJoin(userRoles, eq(users.id, userRoles.userId));
 
     const profileMap = new Map(profiles.map((p) => [p.userUid, p.enterpriseRole]));
+    const protectedOwnerEmails = new Set(
+      creds
+        .map((c) => (typeof c.ownerEmail === 'string' ? c.ownerEmail.trim().toLowerCase() : ''))
+        .filter(Boolean)
+    );
+    const maskIfProtectedEmail = (raw: string | null | undefined): string | null => {
+      if (!raw || typeof raw !== 'string') return raw ?? null;
+      return protectedOwnerEmails.has(raw.trim().toLowerCase()) ? maskEmailAddress(raw) : raw;
+    };
+    const maskAdminUsername = (raw: string | null | undefined): string => {
+      const trimmed = typeof raw === 'string' ? raw.trim() : '';
+      if (!trimmed) return '***';
+      return trimmed.length <= 2 ? `${trimmed[0]}***` : `${trimmed.slice(0, 2)}***`;
+    };
 
     return {
       summary: {
@@ -945,7 +960,7 @@ export async function getSecurityCenterData(adminUid: string, adminRole: string)
       events: events.map((e) => ({
         id: e.id,
         userUid: e.userUid,
-        email: e.email,
+        email: maskIfProtectedEmail(e.email),
         eventType: e.eventType,
         severity: e.severity,
         riskScore: e.riskScore,
@@ -956,7 +971,7 @@ export async function getSecurityCenterData(adminUid: string, adminRole: string)
         os: e.os,
         browser: e.browser,
         status: e.status,
-        createdAt: e.createdAt.toISOString(),
+        createdAt: e.createdAt instanceof Date ? e.createdAt.toISOString() : String(e.createdAt || ''),
       })),
       activeSessions: activeSessions.map((s) => ({
         id: s.id,
@@ -964,26 +979,36 @@ export async function getSecurityCenterData(adminUid: string, adminRole: string)
         role: s.role,
         authMethod: s.authMethod,
         ipMasked: maskIpAddress(s.ipAddress),
-        expiresAt: s.expiresAt.toISOString(),
-        createdAt: s.createdAt?.toISOString() ?? null,
+        expiresAt: s.expiresAt instanceof Date ? s.expiresAt.toISOString() : String(s.expiresAt || ''),
+        createdAt: s.createdAt ? (s.createdAt instanceof Date ? s.createdAt.toISOString() : String(s.createdAt)) : null,
       })),
-      twoFactorAccounts: creds,
+      twoFactorAccounts: creds.map((c) => ({
+        username: maskAdminUsername(c.username),
+        ownerEmail: maskEmailAddress(c.ownerEmail),
+        twoFactorEnabled: Boolean(c.twoFactorEnabled),
+      })),
       auditTimeline: audits.map((a) => ({
         id: a.id,
-        actorEmail: a.actorEmail,
+        actorEmail:
+          a.actorRole === 'super_admin'
+            ? maskEmailAddress(a.actorEmail)
+            : maskIfProtectedEmail(a.actorEmail) || '***@***.***',
         actorRole: a.actorRole,
         action: a.action,
         targetType: a.targetType,
-        targetId: a.targetId,
+        targetId: maskIfProtectedEmail(a.targetId) || a.targetId,
         ipMasked: maskIpAddress(a.ipAddress),
-        createdAt: a.createdAt.toISOString(),
+        createdAt: a.createdAt instanceof Date ? a.createdAt.toISOString() : String(a.createdAt || ''),
       })),
       rbacMatrix: ENTERPRISE_ROLE_MATRIX,
       adminTeam: adminRoleUsers
         .filter((u) => u.role !== 'user')
         .map((u) => ({
           uid: u.uid,
-          email: u.email,
+          email:
+            u.role === 'super_admin'
+              ? maskEmailAddress(u.email)
+              : maskIfProtectedEmail(u.email) || '***@***.***',
           fullName: u.fullName,
           baseRole: u.role,
           enterpriseRole:
