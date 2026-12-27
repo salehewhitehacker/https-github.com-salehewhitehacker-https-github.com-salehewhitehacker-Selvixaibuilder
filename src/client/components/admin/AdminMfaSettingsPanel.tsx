@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -36,11 +36,17 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
   onNotify,
 }) => {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [savingNextSms, setSavingNextSms] = useState(false);
   const [testing, setTesting] = useState(false);
   const [refreshingLogs, setRefreshingLogs] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+  const onNotifyRef = useRef(onNotify);
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+  }, [onNotify]);
 
   const [settings, setSettings] = useState<AdminMfaSettingsDTO | null>(null);
   const [nextsms, setNextsms] = useState<NextSmsConfigStatusDTO | null>(null);
@@ -83,21 +89,25 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
   }, []);
 
   const loadData = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const [mfaRes, logsRes] = await Promise.all([
         fetchAdminMfaSettings(token),
-        fetchOtpDeliveryLogs(token, 25),
+        fetchOtpDeliveryLogs(token, 25).catch(() => ({ logs: [] as OtpDeliveryLogDTO[] })),
       ]);
       setSettings(mfaRes.settings);
       setNextsms(mfaRes.nextsms);
       hydrateNextSmsForm(mfaRes.nextsms);
-      setLogs(logsRes.logs || []);
+      setLogs(Array.isArray(logsRes.logs) ? logsRes.logs : []);
     } catch (err) {
-      onNotify('err', err instanceof Error ? err.message : 'Failed to load MFA settings.');
+      const msg = err instanceof Error ? err.message : 'Failed to load MFA settings.';
+      setLoadError(msg);
+      onNotifyRef.current('err', msg);
     } finally {
       setLoading(false);
     }
-  }, [token, onNotify, hydrateNextSmsForm]);
+  }, [token, hydrateNextSmsForm]);
 
   useEffect(() => {
     void loadData();
@@ -238,7 +248,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
     }
   };
 
-  if (loading || !settings) {
+  if (loading && !settings) {
     return (
       <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 flex items-center gap-2 text-xs text-slate-500">
         <Loader2 className="w-4 h-4 animate-spin text-[#0B57D0]" />
@@ -246,6 +256,23 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
       </div>
     );
   }
+
+  if (loadError && !settings) {
+    return (
+      <div className="rounded-xl border border-red-500/30 bg-red-50/70 dark:bg-red-950/20 p-5 text-xs text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-3">
+        <span>{loadError}</span>
+        <button
+          type="button"
+          onClick={() => void loadData()}
+          className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-400/40 font-semibold hover:bg-red-500/25 shrink-0"
+        >
+          Jaribu Tena
+        </button>
+      </div>
+    );
+  }
+
+  if (!settings) return null;
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-5 space-y-6">
@@ -921,7 +948,10 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
                       {log.errorSummary || log.errorCode || '—'}
                     </td>
                     <td className="py-1.5 text-slate-400 whitespace-nowrap">
-                      {new Date(log.createdAt).toLocaleString()}
+                      {(() => {
+                        const d = log.createdAt ? new Date(log.createdAt) : null;
+                        return d && !Number.isNaN(d.getTime()) ? d.toLocaleString() : '—';
+                      })()}
                     </td>
                   </tr>
                 ))}
