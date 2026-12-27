@@ -67,7 +67,9 @@ function sanitizeLoadedProjects(list: Project[]): Project[] {
     if (
       !proj.templateId &&
       !proj.publishedAt &&
+      !proj.lastPrompt &&
       proj.messages.length === 0 &&
+      proj.versions.length === 0 &&
       isPlaceholderStarterFiles(proj.files)
     ) {
       return {

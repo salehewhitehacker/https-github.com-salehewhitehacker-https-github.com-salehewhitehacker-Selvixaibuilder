@@ -436,12 +436,22 @@ export async function runMultiAgentAIBuilder(
 
   const executionEvents: AIExecutionStreamEvent[] = [];
   const metrics = new ExecutionMetricsTracker();
+  let thoughtBuffer = '';
+  let thinkingStartedAt: number | null = null;
+  let thinkingClosed = false;
+  let finalThoughtDurationMs = 0;
 
   const emit = (
     stage: AIExecutionStageId,
     status: AIExecutionStreamEvent['status'],
     message: string,
-    extra?: { detail?: string; agent?: string; executionMode?: AIBuildResponse['executionMode'] }
+    extra?: {
+      detail?: string;
+      agent?: string;
+      executionMode?: AIBuildResponse['executionMode'];
+      thoughtDelta?: string;
+      thoughtDurationMs?: number;
+    }
   ) => {
     slot.heartbeat();
     metrics.setStage(stage);
@@ -453,8 +463,39 @@ export async function runMultiAgentAIBuilder(
       timestamp: new Date().toISOString(),
       ...extra,
     };
-    executionEvents.push(event);
+    // Avoid bloating persisted executionEvents with tiny per-token thoughtDelta chunks
+    if (!extra?.thoughtDelta) {
+      executionEvents.push(event);
+    }
     options?.onEvent?.(event);
+  };
+
+  const appendThoughtChunk = (chunk: string) => {
+    const clean = chunk;
+    if (!clean) return;
+    if (thinkingStartedAt === null) {
+      thinkingStartedAt = Date.now();
+    }
+    if (thoughtBuffer.length < 16_000) {
+      thoughtBuffer += clean;
+    }
+    emit('thinking', 'active', 'Thinking...', {
+      agent: 'SELVIX AI',
+      thoughtDelta: clean,
+    });
+  };
+
+  const closeThinkingPhase = (executionMode?: AIBuildResponse['executionMode']) => {
+    if (thinkingClosed) return;
+    thinkingClosed = true;
+    const dur = thinkingStartedAt !== null ? Math.max(400, Date.now() - thinkingStartedAt) : 0;
+    finalThoughtDurationMs = dur;
+    const secs = Math.max(1, Math.round(dur / 1000));
+    emit('thinking', 'done', `Thought for ${secs}s`, {
+      agent: 'SELVIX AI',
+      executionMode,
+      thoughtDurationMs: dur,
+    });
   };
 
   try {
@@ -575,6 +616,39 @@ export async function runMultiAgentAIBuilder(
       request.existingFiles ?? [],
       projectMemory?.designSystem
     );
+
+    // Emit initial real Deep Thinking reasoning BEFORE building (Lovable-style thinking phase)
+    thinkingStartedAt = Date.now();
+    const initialThoughtLines: string[] = [
+      `Analyzing request (${strategy.complexity}, depth: ${deepThinking.planningDepth})...`,
+    ];
+    if (deepThinking.explicitRequirements.length > 0) {
+      initialThoughtLines.push(
+        `Goals: ${deepThinking.explicitRequirements.slice(0, 3).join(' · ')}`
+      );
+    }
+    if (!deepThinking.skippedHeavyPlanning && deepThinking.implicitRequirements.length > 0) {
+      initialThoughtLines.push(
+        `Considerations: ${deepThinking.implicitRequirements.slice(0, 2).join(' · ')}`
+      );
+    }
+    if (projectMemory) {
+      initialThoughtLines.push('Loaded project memory & previous design decisions.');
+    }
+    if (request.mode === 'build' || request.mode === 'plan') {
+      initialThoughtLines.push(
+        `UI Direction: ${activeDesignSystem.industry} (${activeDesignSystem.colors.primary} / ${activeDesignSystem.typography.headingFont}).`
+      );
+      if (deepThinking.selectedStrategy) {
+        initialThoughtLines.push(`Plan: ${deepThinking.selectedStrategy}`);
+      }
+    } else if (request.mode === 'fix') {
+      initialThoughtLines.push('Locating root cause in reported error and affected files...');
+    }
+    if (deepThinking.risks.length > 0 && !deepThinking.skippedHeavyPlanning) {
+      initialThoughtLines.push(`Watchouts: ${deepThinking.risks.slice(0, 2).join(' · ')}`);
+    }
+    appendThoughtChunk(`${initialThoughtLines.join('\n')}\n`);
 
     emit('inspecting_files', 'done', selectedContext.retrievalReason, {
       detail: `${structureCache.cacheHit ? 'Cached structure' : structureCache.summary}${
@@ -723,6 +797,9 @@ export async function runMultiAgentAIBuilder(
           totalTokens: archResponse.usageMetadata?.totalTokenCount ?? 0,
         });
         architectPlanNote = (archResponse.text ?? '').trim().slice(0, 2000);
+        if (architectPlanNote) {
+          appendThoughtChunk(`\nArchitecture:\n${architectPlanNote.slice(0, 800)}\n`);
+        }
         toolSteps.push({
           tool: 'Architect Agent',
           detail: `Analyzed architecture with SELVIX AI (${dur}ms)`,
@@ -839,32 +916,92 @@ export async function runMultiAgentAIBuilder(
       try {
         if (candidate.provider === 'gemini') {
           if (!geminiClient) continue;
+          const runGeminiStream = async (withThinking: boolean) => {
+            const config: Record<string, unknown> = {
+              systemInstruction: studioSystemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: activeResponseSchema,
+            };
+            if (withThinking) {
+              config.thinkingConfig = { includeThoughts: true };
+            }
+            const stream = await geminiClient.models.generateContentStream({
+              model: candidate.model,
+              contents: { parts: [...multimodalParts, { text: enrichedPromptPayload }] },
+              config,
+            });
+            let accumulatedText = '';
+            let usageMeta: {
+              promptTokenCount?: number;
+              candidatesTokenCount?: number;
+              totalTokenCount?: number;
+            } | undefined;
+            let sawThoughtHeader = false;
+            let startedOutput = false;
+
+            for await (const chunk of stream) {
+              throwIfAborted(abortController.signal);
+              if (chunk.usageMetadata) {
+                usageMeta = chunk.usageMetadata;
+              }
+              const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+              if (parts.length > 0) {
+                for (const part of parts as Array<{ text?: string; thought?: boolean }>) {
+                  if (typeof part.text !== 'string' || !part.text) continue;
+                  if (part.thought) {
+                    if (!sawThoughtHeader) {
+                      sawThoughtHeader = true;
+                      appendThoughtChunk('\n');
+                    }
+                    appendThoughtChunk(part.text);
+                  } else {
+                    if (!startedOutput) {
+                      startedOutput = true;
+                      closeThinkingPhase(strategy.executionMode);
+                    }
+                    accumulatedText += part.text;
+                  }
+                }
+              } else if (typeof chunk.text === 'string' && chunk.text) {
+                if (!startedOutput) {
+                  startedOutput = true;
+                  closeThinkingPhase(strategy.executionMode);
+                }
+                accumulatedText += chunk.text;
+              }
+            }
+            return { text: accumulatedText, usageMetadata: usageMeta };
+          };
+
           const { result: response } = await runWithExponentialBackoff(
             `${primaryExecAgent} (${candidate.model})`,
-            async () =>
-              geminiClient.models.generateContent({
-                model: candidate.model,
-                contents: { parts: [...multimodalParts, { text: enrichedPromptPayload }] },
-                config: {
-                  systemInstruction: studioSystemInstruction,
-                  responseMimeType: 'application/json',
-                  responseSchema: activeResponseSchema,
-                },
-              }),
+            async () => {
+              try {
+                return await runGeminiStream(true);
+              } catch (thinkErr) {
+                const msg = thinkErr instanceof Error ? thinkErr.message : String(thinkErr);
+                // Safe fallback if the selected Gemini model does not support thinkingConfig
+                if (/thinking|thought|unknown field|invalid argument|unsupported/i.test(msg)) {
+                  return await runGeminiStream(false);
+                }
+                throw thinkErr;
+              }
+            },
             {
               maxRetries: 2,
               baseDelayMs: 600,
               maxDelayMs: 3200,
               timeoutMs:
                 request.mode === 'chat'
-                  ? 30_000
-                  : strategy.executionMode === 'fast_build'
                   ? 35_000
-                  : 60_000,
+                  : strategy.executionMode === 'fast_build'
+                  ? 45_000
+                  : 75_000,
               onRetry: () => metrics.recordRetry(1),
             },
             abortController.signal
           );
+          closeThinkingPhase(strategy.executionMode);
           const rawText = (response.text ?? '').trim();
           if (!rawText) {
             throw new Error('Gemini returned an empty response.');
@@ -893,6 +1030,7 @@ export async function runMultiAgentAIBuilder(
           });
           break;
         } else {
+          closeThinkingPhase(strategy.executionMode);
           const apiKey = getProviderKey(candidate.provider, cfg);
           if (!apiKey) continue;
           const { result: extRes } = await runWithExponentialBackoff(
@@ -1531,6 +1669,8 @@ export async function runMultiAgentAIBuilder(
       selectedAgents: strategy.selectedAgents,
       executionEvents,
       executionMetrics: metricsSnapshot,
+      thoughtText: thoughtBuffer.trim() ? thoughtBuffer.trim().slice(0, 16_000) : undefined,
+      thoughtDurationMs: finalThoughtDurationMs > 0 ? finalThoughtDurationMs : undefined,
       reviewWarnings: reviewWarnings.length > 0 ? reviewWarnings : undefined,
       intelligence,
       agentPipeline: {

@@ -84,27 +84,37 @@ function safeWriteJson<T>(key: string, value: T): void {
 
 function compactProjectsForStorage(
   projects: Project[],
-  maxVersionsPerProject: number
+  maxVersionsPerProject: number,
+  stripHeavyTelemetry = false
 ): Project[] {
   return projects.map((proj) => ({
     ...proj,
-    messages: (proj.messages ?? []).map((msg) => ({
-      ...msg,
-      attachments: msg.attachments?.map((att) => ({
-        id: att.id,
-        name: att.name,
-        category: att.category,
-        mimeType: att.mimeType,
-        sizeBytes: att.sizeBytes,
-        ...(att.assetUrl ? { assetUrl: att.assetUrl } : {}),
-        ...(att.previewUrl &&
-        (!att.previewUrl.startsWith('data:') || (!att.assetUrl && att.previewUrl.length <= 24_000))
-          ? { previewUrl: att.previewUrl }
-          : {}),
-        scanStatus: att.scanStatus,
-        ...(att.securityNote ? { securityNote: att.securityNote } : {}),
-      })),
-    })),
+    messages: (proj.messages ?? []).map((msg) => {
+      const base = stripHeavyTelemetry
+        ? {
+            ...msg,
+            executionEvents: undefined,
+            executionMetrics: undefined,
+          }
+        : msg;
+      return {
+        ...base,
+        attachments: msg.attachments?.map((att) => ({
+          id: att.id,
+          name: att.name,
+          category: att.category,
+          mimeType: att.mimeType,
+          sizeBytes: att.sizeBytes,
+          ...(att.assetUrl ? { assetUrl: att.assetUrl } : {}),
+          ...(att.previewUrl &&
+          (!att.previewUrl.startsWith('data:') || (!att.assetUrl && att.previewUrl.length <= 24_000))
+            ? { previewUrl: att.previewUrl }
+            : {}),
+          scanStatus: att.scanStatus,
+          ...(att.securityNote ? { securityNote: att.securityNote } : {}),
+        })),
+      };
+    }),
     versions:
       maxVersionsPerProject > 0
         ? (proj.versions ?? []).slice(0, maxVersionsPerProject)
@@ -145,16 +155,24 @@ export const localProjectStorage: ProjectStorageAdapter = {
   saveProjects(projects: Project[], uid?: string): void {
     const key = scopedKey(KEYS.projectsBase, uid);
     const filtered = dedupeStorageProjects(projects);
-    const versionBudgets = [15, 6, 2, 1, 0];
-    for (const budget of versionBudgets) {
+    const attempts: Array<{ versions: number; stripTelemetry: boolean }> = [
+      { versions: 12, stripTelemetry: false },
+      { versions: 5, stripTelemetry: false },
+      { versions: 2, stripTelemetry: false },
+      { versions: 1, stripTelemetry: true },
+      { versions: 0, stripTelemetry: true },
+    ];
+    for (const attempt of attempts) {
       try {
         localStorage.setItem(
           key,
-          JSON.stringify(compactProjectsForStorage(filtered, budget))
+          JSON.stringify(
+            compactProjectsForStorage(filtered, attempt.versions, attempt.stripTelemetry)
+          )
         );
         return;
       } catch {
-        // Try tighter snapshot budget while keeping all chat messages and active files intact
+        // Progressively trim snapshots and bulky logs while keeping every chat message & active file intact
       }
     }
     console.warn('[Selvix Storage] Unable to persist projects to localStorage.');

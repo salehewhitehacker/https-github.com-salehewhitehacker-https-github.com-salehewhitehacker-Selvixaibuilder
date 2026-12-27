@@ -514,14 +514,8 @@ export async function fetchOwnedProjectsApi(): Promise<Project[]> {
   return Array.isArray(data.projects) ? (data.projects as Project[]) : [];
 }
 
-export async function syncUserProjectsToServer(params: {
-  ownerUid: string;
-  ownerEmail?: string;
-  projects: Project[];
-}): Promise<void> {
-  if (!params.ownerUid || params.projects.length === 0) return;
-  const authHeaders = await getPublicAuthBearerHeader();
-  const payloadProjects = params.projects.slice(0, 40).map((p) => ({
+function serializeProjectForSync(p: Project, maxVersions: number) {
+  return {
     id: p.id,
     name: p.name,
     description: p.description,
@@ -531,9 +525,9 @@ export async function syncUserProjectsToServer(params: {
     publishedAt: p.publishedAt,
     visibility: p.visibility,
     linkAccess: p.linkAccess,
-    filesCount: Object.keys(p.files).length,
+    filesCount: Object.keys(p.files ?? {}).length,
     files: p.files,
-    messages: (p.messages ?? []).slice(-120).map((m) => ({
+    messages: (p.messages ?? []).slice(-140).map((m) => ({
       ...m,
       attachments: m.attachments?.map((a) => ({
         id: a.id,
@@ -549,26 +543,74 @@ export async function syncUserProjectsToServer(params: {
         ...(a.securityNote ? { securityNote: a.securityNote } : {}),
       })),
     })),
-    versions: (p.versions ?? []).slice(0, 10),
+    versions: maxVersions > 0 ? (p.versions ?? []).slice(0, maxVersions) : undefined,
     lastPrompt: p.lastPrompt,
     starred: p.starred,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
-  }));
+  };
+}
 
-  await fetch('/api/auth/projects/sync', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...authHeaders,
-    },
-    body: JSON.stringify({
-      ownerUid: params.ownerUid,
-      ownerEmail: params.ownerEmail,
-      projects: payloadProjects,
-    }),
-  });
+export async function syncUserProjectsToServer(params: {
+  ownerUid: string;
+  ownerEmail?: string;
+  projects: Project[];
+  keepalive?: boolean;
+}): Promise<void> {
+  if (!params.ownerUid || params.projects.length === 0) return;
+  const authHeaders = await getPublicAuthBearerHeader();
+
+  // Keep full messages & active files for every project; only attach version snapshots to the 4 newest
+  const sorted = [...params.projects]
+    .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+    .slice(0, 40);
+
+  const sendBatch = async (payloadProjects: Array<ReturnType<typeof serializeProjectForSync>>) => {
+    const res = await fetch('/api/auth/projects/sync', {
+      method: 'POST',
+      credentials: 'include',
+      keepalive: Boolean(params.keepalive),
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({
+        ownerUid: params.ownerUid,
+        ownerEmail: params.ownerEmail,
+        projects: payloadProjects,
+      }),
+    });
+    if (!res.ok) {
+      const err = new Error(`Project sync failed (${res.status}).`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+  };
+
+  try {
+    await sendBatch(
+      sorted.map((p, idx) => serializeProjectForSync(p, idx < 4 ? 6 : 0))
+    );
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (status === 413 && sorted.length > 0 && !params.keepalive) {
+      // Batch exceeded payload limit — sync each project individually so nothing is dropped
+      for (const p of sorted) {
+        try {
+          await sendBatch([serializeProjectForSync(p, 2)]);
+        } catch (singleErr) {
+          const singleStatus = (singleErr as { status?: number })?.status;
+          if (singleStatus === 413) {
+            await sendBatch([serializeProjectForSync(p, 0)]);
+          } else {
+            throw singleErr;
+          }
+        }
+      }
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function deleteUserProjectApi(projectId: string): Promise<void> {

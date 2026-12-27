@@ -1309,20 +1309,83 @@ function sanitizeMessagesForDb(raw: unknown): ConversationMessage[] | undefined 
           }))
       : undefined;
 
+    const executionEvents = Array.isArray(m.executionEvents)
+      ? m.executionEvents
+          .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+          .slice(-40)
+          .map((e) => ({
+            runId: typeof e.runId === 'string' ? e.runId.slice(0, 120) : 'run',
+            stage: (typeof e.stage === 'string' ? e.stage.slice(0, 40) : 'completed') as ConversationMessage['executionEvents'] extends Array<infer U> ? U extends { stage: infer S } ? S : never : never,
+            status: (e.status === 'active' || e.status === 'skipped' || e.status === 'error' ? e.status : 'done') as 'active' | 'done' | 'skipped' | 'error',
+            message: typeof e.message === 'string' ? e.message.slice(0, 400) : '',
+            timestamp: typeof e.timestamp === 'string' ? e.timestamp : now,
+            ...(typeof e.detail === 'string' ? { detail: e.detail.slice(0, 400) } : {}),
+            ...(typeof e.agent === 'string' ? { agent: e.agent.slice(0, 80) } : {}),
+            ...(typeof e.thoughtDurationMs === 'number' && Number.isFinite(e.thoughtDurationMs)
+              ? { thoughtDurationMs: Math.max(0, Math.round(e.thoughtDurationMs)) }
+              : {}),
+          }))
+      : undefined;
+
+    const reviewWarnings = Array.isArray(m.reviewWarnings)
+      ? m.reviewWarnings
+          .filter((s): s is string => typeof s === 'string')
+          .slice(0, 20)
+          .map((s) => s.slice(0, 400))
+      : undefined;
+
+    const selectedAgents = Array.isArray(m.selectedAgents)
+      ? m.selectedAgents
+          .filter((s): s is string => typeof s === 'string')
+          .slice(0, 12)
+          .map((s) => s.slice(0, 60))
+      : undefined;
+
+    const validExecutionMode =
+      m.executionMode === 'chat_only' ||
+      m.executionMode === 'fast_build' ||
+      m.executionMode === 'assisted' ||
+      m.executionMode === 'multi_agent' ||
+      m.executionMode === 'parallel_decomposed'
+        ? m.executionMode
+        : undefined;
+
+    const planSpec =
+      m.planSpec && typeof m.planSpec === 'object' && !Array.isArray(m.planSpec)
+        ? (m.planSpec as ConversationMessage['planSpec'])
+        : undefined;
+
+    const executionMetrics =
+      m.executionMetrics && typeof m.executionMetrics === 'object' && !Array.isArray(m.executionMetrics)
+        ? (m.executionMetrics as ConversationMessage['executionMetrics'])
+        : undefined;
+
     out.push({
       id,
       role,
       content: m.content.slice(0, 60_000),
-      ...(m.mode === 'build' || m.mode === 'plan' || m.mode === 'fix' ? { mode: m.mode } : {}),
+      ...(m.mode === 'build' || m.mode === 'chat' || m.mode === 'plan' || m.mode === 'fix' ? { mode: m.mode } : {}),
       ...(attachments ? { attachments } : {}),
       ...(generatedImages && generatedImages.length > 0 ? { generatedImages } : {}),
       ...(plan && plan.length > 0 ? { plan } : {}),
+      ...(planSpec ? { planSpec } : {}),
       ...(modifiedFiles && modifiedFiles.length > 0 ? { modifiedFiles } : {}),
       ...(typeof m.versionId === 'string' ? { versionId: m.versionId.slice(0, 120) } : {}),
       ...(typeof m.versionLabel === 'string' ? { versionLabel: m.versionLabel.slice(0, 200) } : {}),
       ...(m.feedback === 'up' || m.feedback === 'down' ? { feedback: m.feedback } : {}),
       ...(suggestedFollowUps && suggestedFollowUps.length > 0 ? { suggestedFollowUps } : {}),
       ...(toolSteps && toolSteps.length > 0 ? { toolSteps } : {}),
+      ...(typeof m.thoughtText === 'string' && m.thoughtText.trim()
+        ? { thoughtText: m.thoughtText.slice(0, 16_000) }
+        : {}),
+      ...(typeof m.thoughtDurationMs === 'number' && Number.isFinite(m.thoughtDurationMs)
+        ? { thoughtDurationMs: Math.max(0, Math.round(m.thoughtDurationMs)) }
+        : {}),
+      ...(validExecutionMode ? { executionMode: validExecutionMode } : {}),
+      ...(selectedAgents && selectedAgents.length > 0 ? { selectedAgents } : {}),
+      ...(executionEvents && executionEvents.length > 0 ? { executionEvents } : {}),
+      ...(executionMetrics ? { executionMetrics } : {}),
+      ...(reviewWarnings && reviewWarnings.length > 0 ? { reviewWarnings } : {}),
       ...(typeof m.errorDetail === 'string' ? { errorDetail: m.errorDetail.slice(0, 1000) } : {}),
       ...(typeof m.tokensUsed === 'number' ? { tokensUsed: m.tokensUsed } : {}),
       ...(typeof m.creditsCharged === 'number' ? { creditsCharged: m.creditsCharged } : {}),
@@ -1330,6 +1393,56 @@ function sanitizeMessagesForDb(raw: unknown): ConversationMessage[] | undefined 
     });
   }
   return out;
+}
+
+function mergeMessagesPreserveAll(
+  existing: ConversationMessage[] | null | undefined,
+  incoming: ConversationMessage[] | undefined
+): ConversationMessage[] {
+  const byId = new Map<string, ConversationMessage>();
+  for (const m of existing ?? []) {
+    if (m && m.id) byId.set(m.id, m);
+  }
+  for (const m of incoming ?? []) {
+    if (!m || !m.id) continue;
+    const prev = byId.get(m.id);
+    if (!prev) {
+      byId.set(m.id, m);
+    } else {
+      byId.set(m.id, {
+        ...prev,
+        ...m,
+        // Never lose longer text or persisted thought/execution data
+        content: m.content.length >= prev.content.length ? m.content : prev.content,
+        thoughtText: m.thoughtText || prev.thoughtText,
+        thoughtDurationMs: m.thoughtDurationMs ?? prev.thoughtDurationMs,
+        executionEvents:
+          m.executionEvents && m.executionEvents.length > 0
+            ? m.executionEvents
+            : prev.executionEvents,
+        planSpec: m.planSpec ?? prev.planSpec,
+      });
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0))
+    .slice(-140);
+}
+
+function mergeVersionsPreserveAll(
+  existing: ProjectVersion[] | null | undefined,
+  incoming: ProjectVersion[] | undefined
+): ProjectVersion[] {
+  const byId = new Map<string, ProjectVersion>();
+  for (const v of existing ?? []) {
+    if (v && v.id) byId.set(v.id, v);
+  }
+  for (const v of incoming ?? []) {
+    if (v && v.id) byId.set(v.id, v);
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+    .slice(0, 12);
 }
 
 function sanitizeVersionsForDb(raw: unknown): ProjectVersion[] | undefined {
@@ -1385,29 +1498,87 @@ export async function syncUserProjectsMetadata(params: {
   await withRlsContext(ownerUid, 'system_auth', async (tx) => {
     for (const proj of params.projects.slice(0, 60)) {
       const projectId = typeof proj.id === 'string' ? proj.id.trim().slice(0, 120) : '';
-      const name = typeof proj.name === 'string' && proj.name.trim() ? proj.name.trim().slice(0, 120) : 'Untitled App';
+      if (!projectId) continue;
+
+      const existingRows = await tx
+        .select()
+        .from(userProjects)
+        .where(eq(userProjects.projectId, projectId))
+        .limit(1);
+      const existing = existingRows[0] ?? null;
+
+      // Never allow another user to overwrite someone else's project record
+      if (existing && existing.ownerUid !== ownerUid) {
+        continue;
+      }
+
+      const name =
+        typeof proj.name === 'string' && proj.name.trim()
+          ? proj.name.trim().slice(0, 120)
+          : existing?.name || 'Untitled App';
       const subdomainSlug =
-        typeof proj.subdomainSlug === 'string' ? proj.subdomainSlug.trim().slice(0, 100) : '';
+        typeof proj.subdomainSlug === 'string' && proj.subdomainSlug.trim()
+          ? proj.subdomainSlug.trim().slice(0, 100)
+          : existing?.subdomainSlug || '';
+
       const sanitizedFiles = proj.files !== undefined ? sanitizeProjectFilesForDb(proj.files) : undefined;
       const sanitizedMessages = proj.messages !== undefined ? sanitizeMessagesForDb(proj.messages) : undefined;
       const sanitizedVersions = proj.versions !== undefined ? sanitizeVersionsForDb(proj.versions) : undefined;
 
+      // NEVER overwrite non-empty DB messages/files/versions with empty arrays/objects from stale clients
+      const existingMessages = sanitizeMessagesForDb(existing?.messagesJson);
+      const mergedMessages =
+        sanitizedMessages !== undefined || (existingMessages && existingMessages.length > 0)
+          ? mergeMessagesPreserveAll(existingMessages, sanitizedMessages)
+          : undefined;
+
+      const existingFiles = sanitizeProjectFilesForDb(existing?.filesJson);
+      const incomingFilesCount = sanitizedFiles ? Object.keys(sanitizedFiles).length : 0;
+      const existingFilesCount = existingFiles ? Object.keys(existingFiles).length : 0;
+      const finalFiles =
+        incomingFilesCount > 0
+          ? sanitizedFiles
+          : existingFilesCount > 0
+          ? existingFiles
+          : sanitizedFiles;
+
+      const existingVersions = sanitizeVersionsForDb(existing?.versionsJson);
+      const mergedVersions =
+        (sanitizedVersions && sanitizedVersions.length > 0) ||
+        (existingVersions && existingVersions.length > 0)
+          ? mergeVersionsPreserveAll(existingVersions, sanitizedVersions)
+          : sanitizedVersions;
+
       const filesCount =
-        sanitizedFiles !== undefined
-          ? Object.keys(sanitizedFiles).length
+        finalFiles !== undefined
+          ? Math.max(Object.keys(finalFiles).length, existingFilesCount)
           : typeof proj.filesCount === 'number' && Number.isFinite(proj.filesCount)
-          ? Math.max(0, Math.round(proj.filesCount))
-          : 0;
-      if (!projectId) continue;
+          ? Math.max(existing?.filesCount ?? 0, Math.round(proj.filesCount))
+          : existing?.filesCount ?? 0;
+
+      const lastUserPrompt = mergedMessages
+        ? [...mergedMessages].reverse().find((m) => m.role === 'user')?.content
+        : undefined;
+      const finalLastPrompt =
+        (typeof proj.lastPrompt === 'string' && proj.lastPrompt.trim()
+          ? proj.lastPrompt.slice(0, 2000)
+          : undefined) ||
+        lastUserPrompt ||
+        existing?.lastPrompt ||
+        undefined;
 
       const parsedUpdatedAt =
         typeof proj.updatedAt === 'string' && !Number.isNaN(Date.parse(proj.updatedAt))
           ? new Date(proj.updatedAt)
           : new Date();
+      const effectiveUpdatedAt =
+        existing && existing.updatedAt && existing.updatedAt.getTime() > parsedUpdatedAt.getTime()
+          ? existing.updatedAt
+          : parsedUpdatedAt;
       const parsedCreatedAt =
         typeof proj.createdAt === 'string' && !Number.isNaN(Date.parse(proj.createdAt))
           ? new Date(proj.createdAt)
-          : new Date();
+          : existing?.createdAt || new Date();
       const parsedPublishedAt =
         typeof proj.publishedAt === 'string' && !Number.isNaN(Date.parse(proj.publishedAt))
           ? new Date(proj.publishedAt)
@@ -1420,21 +1591,24 @@ export async function syncUserProjectsMetadata(params: {
           ownerUid,
           ownerEmail,
           name,
-          description: typeof proj.description === 'string' ? proj.description.slice(0, 1000) : '',
+          description:
+            typeof proj.description === 'string'
+              ? proj.description.slice(0, 1000)
+              : existing?.description || '',
           subdomainSlug,
           visibility:
             proj.visibility === 'workspace' || proj.visibility === 'public'
               ? proj.visibility
-              : 'private',
+              : existing?.visibility || 'private',
           linkAccess:
-            proj.linkAccess === 'none' || proj.linkAccess === 'edit' ? proj.linkAccess : 'view',
+            proj.linkAccess === 'none' || proj.linkAccess === 'edit'
+              ? proj.linkAccess
+              : existing?.linkAccess || 'view',
           filesCount,
-          ...(sanitizedFiles !== undefined ? { filesJson: sanitizedFiles } : {}),
-          ...(sanitizedMessages !== undefined ? { messagesJson: sanitizedMessages } : {}),
-          ...(sanitizedVersions !== undefined ? { versionsJson: sanitizedVersions } : {}),
-          ...(typeof proj.lastPrompt === 'string'
-            ? { lastPrompt: proj.lastPrompt.slice(0, 2000) }
-            : {}),
+          ...(finalFiles !== undefined ? { filesJson: finalFiles } : {}),
+          ...(mergedMessages !== undefined ? { messagesJson: mergedMessages } : {}),
+          ...(mergedVersions !== undefined ? { versionsJson: mergedVersions } : {}),
+          ...(finalLastPrompt ? { lastPrompt: finalLastPrompt } : {}),
           ...(typeof proj.templateId === 'string'
             ? { templateId: proj.templateId.slice(0, 120) }
             : {}),
@@ -1445,27 +1619,24 @@ export async function syncUserProjectsMetadata(params: {
           ...(parsedPublishedAt ? { publishedAt: parsedPublishedAt } : {}),
           watermarkOverride: 'auto',
           createdAt: parsedCreatedAt,
-          updatedAt: parsedUpdatedAt,
+          updatedAt: effectiveUpdatedAt,
         })
         .onConflictDoUpdate({
           target: userProjects.projectId,
           set: {
-            ownerUid,
             ...(ownerEmail ? { ownerEmail } : {}),
             name,
-            ...(typeof proj.description === 'string'
+            ...(typeof proj.description === 'string' && proj.description.trim()
               ? { description: proj.description.slice(0, 1000) }
               : {}),
             subdomainSlug,
             ...(proj.visibility ? { visibility: proj.visibility } : {}),
             ...(proj.linkAccess ? { linkAccess: proj.linkAccess } : {}),
             filesCount,
-            ...(sanitizedFiles !== undefined ? { filesJson: sanitizedFiles } : {}),
-            ...(sanitizedMessages !== undefined ? { messagesJson: sanitizedMessages } : {}),
-            ...(sanitizedVersions !== undefined ? { versionsJson: sanitizedVersions } : {}),
-            ...(typeof proj.lastPrompt === 'string'
-              ? { lastPrompt: proj.lastPrompt.slice(0, 2000) }
-              : {}),
+            ...(finalFiles !== undefined ? { filesJson: finalFiles } : {}),
+            ...(mergedMessages !== undefined ? { messagesJson: mergedMessages } : {}),
+            ...(mergedVersions !== undefined ? { versionsJson: mergedVersions } : {}),
+            ...(finalLastPrompt ? { lastPrompt: finalLastPrompt } : {}),
             ...(typeof proj.templateId === 'string'
               ? { templateId: proj.templateId.slice(0, 120) }
               : {}),
@@ -1474,7 +1645,7 @@ export async function syncUserProjectsMetadata(params: {
               : {}),
             ...(typeof proj.starred === 'boolean' ? { starred: proj.starred } : {}),
             ...(parsedPublishedAt ? { publishedAt: parsedPublishedAt } : {}),
-            updatedAt: parsedUpdatedAt,
+            updatedAt: effectiveUpdatedAt,
           },
         });
     }

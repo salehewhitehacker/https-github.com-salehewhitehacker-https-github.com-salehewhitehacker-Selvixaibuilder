@@ -24,6 +24,7 @@ import type {
   PlanConfigDTO,
   PlanTier,
   PlatformTemplateSummary,
+  Project,
   ProjectStackId,
   PromptAttachment,
   ReferralSettingsDTO,
@@ -720,7 +721,13 @@ export default function App() {
     };
   }, [isAuthenticated, userProfile.id, mergeOwnedProjectsFromServer]);
 
-  // Keep user's PostgreSQL owned projects, AI chat messages & snapshots synced
+  // Keep user's PostgreSQL owned projects, AI chat messages & snapshots synced (with retry + tab-close flush)
+  const latestSyncPayloadRef = useRef<{
+    ownerUid: string;
+    ownerEmail: string;
+    projects: Project[];
+  } | null>(null);
+
   useEffect(() => {
     const ownedProjects = projects.filter((p) => !p.isShared);
     if (
@@ -730,17 +737,54 @@ export default function App() {
       ownedSyncReadyUid !== userProfile.id ||
       ownedProjects.length === 0
     ) {
+      latestSyncPayloadRef.current = null;
       return;
     }
+
+    const payload = {
+      ownerUid: userProfile.id,
+      ownerEmail: userProfile.email,
+      projects: ownedProjects,
+    };
+    latestSyncPayloadRef.current = payload;
+
+    let cancelled = false;
+    let retryTimer: number | undefined;
     const timer = window.setTimeout(() => {
-      syncUserProjectsToServer({
-        ownerUid: userProfile.id,
-        ownerEmail: userProfile.email,
-        projects: ownedProjects,
-      }).catch(() => {});
-    }, 600);
-    return () => window.clearTimeout(timer);
+      syncUserProjectsToServer(payload).catch((err) => {
+        if (cancelled) return;
+        console.warn('[Selvix Sync] Retrying project sync after error:', err instanceof Error ? err.message : err);
+        retryTimer = window.setTimeout(() => {
+          if (!cancelled && latestSyncPayloadRef.current) {
+            syncUserProjectsToServer(latestSyncPayloadRef.current).catch(() => {});
+          }
+        }, 2000);
+      });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
   }, [isAuthenticated, ownedSyncReadyUid, userProfile.id, userProfile.email, projects]);
+
+  useEffect(() => {
+    const flushPendingSync = () => {
+      const payload = latestSyncPayloadRef.current;
+      if (!payload || payload.projects.length === 0) return;
+      void syncUserProjectsToServer({ ...payload, keepalive: true }).catch(() => {});
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flushPendingSync();
+    };
+    window.addEventListener('pagehide', flushPendingSync);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   // Firebase Auth readiness gate + quota-safe Firestore mirror sync (only when signed into Firebase with verified email)
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);

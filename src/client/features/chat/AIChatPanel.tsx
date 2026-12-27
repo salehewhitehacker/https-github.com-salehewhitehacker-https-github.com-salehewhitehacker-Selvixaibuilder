@@ -64,6 +64,7 @@ import {
 import { useAttachments } from '../../hooks/useAttachments.ts';
 import { ExecutionProgressCard } from './ExecutionProgressCard.tsx';
 import { ImplementationPlanCard } from './ImplementationPlanCard.tsx';
+import { ThinkingBlock } from './ThinkingBlock.tsx';
 
 export type ChatComposerMode = 'build' | 'chat' | 'plan';
 
@@ -80,6 +81,12 @@ interface AIChatPanelProps {
   liveStartedAtMs?: number | null;
   liveExecutionMode?: AIExecutionMode;
   liveSelectedAgents?: string[];
+  liveThoughtText?: string;
+  isThinking?: boolean;
+  liveThoughtDurationMs?: number;
+  projectLastPrompt?: string;
+  projectDescription?: string;
+  projectFilesCount?: number;
   errorMessage: string | null;
   aiConfigured: boolean | null;
   historyOpen?: boolean;
@@ -252,6 +259,12 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
   liveStartedAtMs = null,
   liveExecutionMode,
   liveSelectedAgents = [],
+  liveThoughtText = '',
+  isThinking = false,
+  liveThoughtDurationMs = 0,
+  projectLastPrompt,
+  projectDescription,
+  projectFilesCount = 0,
   errorMessage,
   aiConfigured,
   historyOpen: controlledHistoryOpen,
@@ -456,7 +469,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
 
   useEffect(() => {
     scrollToBottom('smooth');
-  }, [messages.length, isGenerating, liveEvents.length, projectId]);
+  }, [messages.length, isGenerating, liveEvents.length, liveThoughtText.length, projectId]);
 
   const handleFeedScroll = () => {
     const el = feedRef.current;
@@ -875,6 +888,8 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                           <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-snug">
                             {lastUserMsg
                               ? `Prompt: "${lastUserMsg.content}"`
+                              : proj.lastPrompt
+                              ? `Prompt: "${proj.lastPrompt}"`
                               : lastMsg
                               ? lastMsg.content
                               : proj.description}
@@ -918,13 +933,35 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   {projectName}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  No AI prompts asked in this workspace yet
+                  {projectLastPrompt || projectFilesCount > 0
+                    ? `Project saved${projectFilesCount > 0 ? ` · ${projectFilesCount} files` : ''}`
+                    : 'No AI prompts asked in this workspace yet'}
                 </div>
               </div>
             </div>
 
+            {projectLastPrompt ? (
+              <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] px-3 py-2 space-y-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Last saved prompt
+                </div>
+                <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+                  {projectLastPrompt}
+                </p>
+              </div>
+            ) : projectDescription && projectDescription !== 'Multi-language software workspace' ? (
+              <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#070B14] px-3 py-2 space-y-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Project summary
+                </div>
+                <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+                  {projectDescription}
+                </p>
+              </div>
+            ) : null}
+
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Describe what you want to build below. All prompts you ask, AI replies, and code versions stay saved here automatically.
+              Describe what you want to build below. All prompts you ask, AI thinking, replies, and code versions stay saved here automatically.
             </p>
 
             {otherProjectsWithChats.length > 0 && (
@@ -1118,6 +1155,16 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                   </span>
                   <span className="tabular-nums">{formatVersionTimestamp(msg.createdAt)}</span>
                 </div>
+
+                {/* Persisted Lovable-style collapsible AI thinking block */}
+                {msg.thoughtText && msg.thoughtText.trim() && (
+                  <ThinkingBlock
+                    thoughtText={msg.thoughtText}
+                    isThinking={false}
+                    durationMs={msg.thoughtDurationMs}
+                    defaultExpanded={false}
+                  />
+                )}
 
                 {/* Compact collapsible execution summary from the real run */}
                 {msg.executionEvents && msg.executionEvents.length > 0 && (
@@ -1598,15 +1645,26 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
           })}
 
         {isGenerating && (
-          <ExecutionProgressCard
-            isRunning={true}
-            events={liveEvents}
-            executionMode={liveExecutionMode}
-            selectedAgents={liveSelectedAgents}
-            startedAtMs={liveStartedAtMs}
-            onStop={onStopGeneration}
-            defaultExpanded={true}
-          />
+          <div className="space-y-2.5">
+            {(isThinking || liveThoughtText.trim().length > 0) && (
+              <ThinkingBlock
+                thoughtText={liveThoughtText}
+                isThinking={isThinking}
+                durationMs={liveThoughtDurationMs || undefined}
+                startedAtMs={liveStartedAtMs}
+                defaultExpanded={true}
+              />
+            )}
+            <ExecutionProgressCard
+              isRunning={true}
+              events={liveEvents}
+              executionMode={liveExecutionMode}
+              selectedAgents={liveSelectedAgents}
+              startedAtMs={liveStartedAtMs}
+              onStop={onStopGeneration}
+              defaultExpanded={true}
+            />
+          </div>
         )}
 
         {errorMessage && (

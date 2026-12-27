@@ -186,6 +186,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
   const [liveStartedAtMs, setLiveStartedAtMs] = useState<number | null>(null);
   const [liveExecutionMode, setLiveExecutionMode] = useState<AIExecutionMode | undefined>(undefined);
   const [liveSelectedAgents, setLiveSelectedAgents] = useState<string[]>([]);
+  const [liveThoughtText, setLiveThoughtText] = useState('');
+  const [isThinking, setIsThinking] = useState(false);
+  const [liveThoughtDurationMs, setLiveThoughtDurationMs] = useState(0);
   const [aiError, setAiError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
   const [undoToast, setUndoToast] = useState(false);
@@ -267,6 +270,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
       setLiveStartedAtMs(Date.now());
       setLiveExecutionMode(undefined);
       setLiveSelectedAgents([]);
+      setLiveThoughtText('');
+      setIsThinking(true);
+      setLiveThoughtDurationMs(0);
       activeRunIdRef.current = null;
 
       const controller = new AbortController();
@@ -326,6 +332,23 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               setLiveSelectedAgents((prev) =>
                 prev.includes(evt.agent!) ? prev : [...prev, evt.agent!]
               );
+            }
+            if (evt.stage === 'thinking') {
+              if (evt.thoughtDelta) {
+                setIsThinking(true);
+                setLiveThoughtText((prev) =>
+                  prev.length < 16_000 ? prev + evt.thoughtDelta : prev
+                );
+                return;
+              }
+              if (evt.status === 'done') {
+                setIsThinking(false);
+                if (typeof evt.thoughtDurationMs === 'number' && evt.thoughtDurationMs > 0) {
+                  setLiveThoughtDurationMs(evt.thoughtDurationMs);
+                }
+              }
+            } else if (evt.stage === 'writing_code' || evt.stage === 'completed') {
+              setIsThinking(false);
             }
             setLiveEvents((prev) => [...prev, evt]);
           },
@@ -401,6 +424,8 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           selectedAgents: result.selectedAgents,
           executionEvents: result.executionEvents,
           executionMetrics: result.executionMetrics,
+          thoughtText: result.thoughtText,
+          thoughtDurationMs: result.thoughtDurationMs,
           reviewWarnings: result.reviewWarnings,
           agentPipeline: result.agentPipeline,
           createdAt: new Date().toISOString(),
@@ -463,6 +488,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         }
       } finally {
         setIsGenerating(false);
+        setIsThinking(false);
         setLiveStartedAtMs(null);
         abortRef.current = null;
         activeRunIdRef.current = null;
@@ -1013,6 +1039,12 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             liveStartedAtMs={liveStartedAtMs}
             liveExecutionMode={liveExecutionMode}
             liveSelectedAgents={liveSelectedAgents}
+            liveThoughtText={liveThoughtText}
+            isThinking={isThinking}
+            liveThoughtDurationMs={liveThoughtDurationMs}
+            projectLastPrompt={project.lastPrompt}
+            projectDescription={project.description}
+            projectFilesCount={Object.keys(project.files).length}
             errorMessage={aiError}
             aiConfigured={aiConfigured}
             historyOpen={historyDrawerOpen}

@@ -76,9 +76,11 @@ export const ExecutionProgressCard: React.FC<ExecutionProgressCardProps> = ({
   }
 
   // Deduplicate by stage keeping the latest event per stage in order
+  // (thinking phase is rendered by the dedicated collapsible ThinkingBlock)
   const orderedStageEvents: AIExecutionStreamEvent[] = [];
   const stageIndexMap = new Map<string, number>();
   for (const evt of events) {
+    if (evt.stage === 'thinking') continue;
     const existingIdx = stageIndexMap.get(evt.stage);
     if (existingIdx !== undefined) {
       orderedStageEvents[existingIdx] = evt;

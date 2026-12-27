@@ -310,6 +310,8 @@ export interface ConversationMessage {
   selectedAgents?: string[];
   executionEvents?: AIExecutionStreamEvent[];
   executionMetrics?: AIExecutionMetrics;
+  thoughtText?: string;
+  thoughtDurationMs?: number;
   reviewWarnings?: string[];
   agentPipeline?: {
     architectModel: string;
@@ -428,6 +430,7 @@ export type AIExecutionMode =
   | 'parallel_decomposed';
 export type AIExecutionStageId =
   | 'understanding'
+  | 'thinking'
   | 'selecting_mode'
   | 'inspecting_files'
   | 'planning'
@@ -446,6 +449,8 @@ export interface AIExecutionStreamEvent {
   detail?: string;
   agent?: string;
   executionMode?: AIExecutionMode;
+  thoughtDelta?: string;
+  thoughtDurationMs?: number;
 }
 
 export interface AIExecutionMetrics {
@@ -487,6 +492,8 @@ export interface AIBuildResponse {
   selectedAgents?: string[];
   executionEvents?: AIExecutionStreamEvent[];
   executionMetrics?: AIExecutionMetrics;
+  thoughtText?: string;
+  thoughtDurationMs?: number;
   reviewWarnings?: string[];
   intelligence?: AutonomousIntelligenceSnapshot;
   agentPipeline?: {

@@ -99,7 +99,23 @@ async function startServer() {
     palmPesaCallbackHandler
   );
 
-  app.use(express.json({ limit: '2mb' }));
+  const defaultJsonParser = express.json({ limit: '2mb' });
+  app.use((req, res, next) => {
+    const p = req.path || '';
+    if (
+      p.startsWith('/api/auth/whatsapp') ||
+      p.startsWith('/api/webhooks/nextsms') ||
+      p.startsWith('/api/auth') ||
+      p.startsWith('/api/runtime') ||
+      p.startsWith('/api/deployments') ||
+      p.startsWith('/api/integrations') ||
+      p.startsWith('/api/intelligence') ||
+      p.startsWith('/api/projects')
+    ) {
+      return next();
+    }
+    return defaultJsonParser(req, res, next);
+  });
 
   app.get('/api/health', async (_req, res) => {
     const dbHealth = await checkDatabaseHealth();
