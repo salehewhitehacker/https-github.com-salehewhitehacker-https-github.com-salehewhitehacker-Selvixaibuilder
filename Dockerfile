@@ -22,6 +22,7 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/server.cjs ./server.cjs
 COPY --from=build /app/firebase-applet-config.json ./firebase-applet-config.json
 COPY --from=build /app/supabase ./supabase
+COPY --from=build /app/migrations ./migrations
 
 EXPOSE 3000
 

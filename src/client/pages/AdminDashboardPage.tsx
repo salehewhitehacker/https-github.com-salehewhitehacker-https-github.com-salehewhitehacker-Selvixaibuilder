@@ -928,11 +928,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         stackData,
         emailCenterData,
       ] = await Promise.all([
-        fetchAdminOverview(token),
-        fetchAdminUsers(token),
-        fetchAdminTemplates(token),
-        fetchAdminPlans(token),
-        fetchAdminAIConfig(token),
+        fetchAdminOverview(token).catch(() => null),
+        fetchAdminUsers(token).catch(() => [] as AdminUserRecord[]),
+        fetchAdminTemplates(token).catch(() => [] as PlatformTemplateSummary[]),
+        fetchAdminPlans(token).catch(() => [] as PlanConfigDTO[]),
+        fetchAdminAIConfig(token).catch(() => null),
         fetchAdminAuditLogs(token)
           .then((items) => {
             setAuditLogsError('');
@@ -944,8 +944,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             );
             return [] as AuditLogEntry[];
           }),
-        fetchAdminAnalytics(token, analyticsRange),
-        fetchAdminReferrals(token),
+        fetchAdminAnalytics(token, analyticsRange).catch(() => null),
+        fetchAdminReferrals(token).catch(() => null),
         fetchAdminDeployments(token).catch(() => [] as AdminDeploymentRecord[]),
         fetchAdminProjects(token).catch(() => [] as AdminProjectRecord[]),
         fetchAdminIntegrations(token).catch(() => null),
@@ -968,37 +968,41 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         fetchAdminEmailCenter(token).catch(() => null),
       ]);
 
-      setOverview(ov);
+      if (ov) setOverview(ov);
       setUsersList(usr);
       setTemplatesList(tpls);
       setPlansList(plns);
-      setAiConfig(aiCfg);
-      setWatermarkTargetUrlInput(aiCfg.watermarkTargetUrl || '');
-      if (aiCfg.watermarkTargetUrl) {
-        setClientWatermarkTargetUrl(aiCfg.watermarkTargetUrl);
+      if (aiCfg) {
+        setAiConfig(aiCfg);
+        setWatermarkTargetUrlInput(aiCfg.watermarkTargetUrl || '');
+        if (aiCfg.watermarkTargetUrl) {
+          setClientWatermarkTargetUrl(aiCfg.watermarkTargetUrl);
+        }
+        setAiForm({
+          activeModel: aiCfg.activeModel || 'gemini-4-hydrogen',
+          fallbackModel: aiCfg.fallbackModel || 'gemini-4-hydrogen',
+          freeTierModel: aiCfg.freeTierModel || 'gemini-4-hydrogen',
+          proTierModel: aiCfg.proTierModel || 'gemini-4-hydrogen',
+          architectModel: aiCfg.architectModel || 'gemini-4-hydrogen',
+          coderModel: aiCfg.coderModel || 'gemini-4-hydrogen',
+          debuggerModel: aiCfg.debuggerModel || 'gemini-4-hydrogen',
+          multiAgentEnabled: aiCfg.multiAgentEnabled ?? true,
+          defaultWatermarkEnabled: aiCfg.defaultWatermarkEnabled ?? true,
+          maxTokensPerRequest: aiCfg.maxTokensPerRequest,
+          dailyFreeCredits: aiCfg.dailyFreeCredits,
+          maintenanceMode: aiCfg.maintenanceMode,
+          apiKeyOverride: '',
+          openrouterApiKey: '',
+          deepseekApiKey: '',
+          groqApiKey: '',
+        });
       }
-      setAiForm({
-        activeModel: aiCfg.activeModel || 'gemini-4-hydrogen',
-        fallbackModel: aiCfg.fallbackModel || 'gemini-4-hydrogen',
-        freeTierModel: aiCfg.freeTierModel || 'gemini-4-hydrogen',
-        proTierModel: aiCfg.proTierModel || 'gemini-4-hydrogen',
-        architectModel: aiCfg.architectModel || 'gemini-4-hydrogen',
-        coderModel: aiCfg.coderModel || 'gemini-4-hydrogen',
-        debuggerModel: aiCfg.debuggerModel || 'gemini-4-hydrogen',
-        multiAgentEnabled: aiCfg.multiAgentEnabled ?? true,
-        defaultWatermarkEnabled: aiCfg.defaultWatermarkEnabled ?? true,
-        maxTokensPerRequest: aiCfg.maxTokensPerRequest,
-        dailyFreeCredits: aiCfg.dailyFreeCredits,
-        maintenanceMode: aiCfg.maintenanceMode,
-        apiKeyOverride: '',
-        openrouterApiKey: '',
-        deepseekApiKey: '',
-        groqApiKey: '',
-      });
       setAuditLogs(logs);
-      setAdminAnalytics(admAnalytics);
-      setReferralSettings(refData.settings);
-      setReferralsList(refData.referrals);
+      if (admAnalytics) setAdminAnalytics(admAnalytics);
+      if (refData) {
+        setReferralSettings(refData.settings);
+        setReferralsList(refData.referrals);
+      }
       setDeploymentsList(deps);
       setAdminProjectsList(prjs);
       if (domCfg) {
@@ -3153,6 +3157,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               )}
 
               {/* 1. OVERVIEW TAB */}
+              {activeTab === 'overview' && !overview && (
+                <div className="max-w-3xl rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 flex items-center justify-between gap-4">
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    {loading ? 'Loading Platform Overview...' : 'Platform Overview data could not be loaded yet.'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadAllAdminData()}
+                    className="px-3 py-1.5 rounded-lg bg-[#0B57D0] text-white text-xs font-semibold shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
               {activeTab === 'overview' && overview && (
                 <div className="max-w-6xl space-y-6">
                   <div>
@@ -3262,6 +3280,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               )}
 
               {/* 1B. ADMIN PLATFORM ANALYTICS TAB */}
+              {activeTab === 'analytics' && !adminAnalytics && (
+                <div className="max-w-3xl rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 flex items-center justify-between gap-4">
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    {loading ? 'Loading Platform Analytics...' : 'Platform Analytics data could not be loaded yet.'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadAllAdminData()}
+                    className="px-3 py-1.5 rounded-lg bg-[#0B57D0] text-white text-xs font-semibold shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
               {activeTab === 'analytics' && adminAnalytics && (
                 <div className="max-w-6xl space-y-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -5883,6 +5915,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               )}
 
               {/* 4B. ALL APIS & VAULT (UNIFIED PLATFORM API KEYS & SETTINGS) */}
+              {activeTab === 'api-vault' && !aiConfig && (
+                <div className="max-w-3xl rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 flex items-center justify-between gap-4">
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    {loading ? 'Loading API Vault configuration...' : 'API Vault configuration could not be loaded yet.'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadAllAdminData()}
+                    className="px-3 py-1.5 rounded-lg bg-[#0B57D0] text-white text-xs font-semibold shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
               {activeTab === 'api-vault' && aiConfig && (
                 <form onSubmit={handleSaveAllApis} className="max-w-6xl space-y-6">
                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -6759,6 +6805,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               )}
 
               {/* 5. MULTI-AGENT AI & PROVIDER API KEYS TAB */}
+              {activeTab === 'ai' && !aiConfig && (
+                <div className="max-w-3xl rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-6 flex items-center justify-between gap-4">
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    {loading ? 'Loading Multi-Agent AI settings...' : 'Multi-Agent AI settings could not be loaded yet.'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadAllAdminData()}
+                    className="px-3 py-1.5 rounded-lg bg-[#0B57D0] text-white text-xs font-semibold shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
               {activeTab === 'ai' && aiConfig && (
                 <div className="max-w-5xl space-y-6">
                   <div>
