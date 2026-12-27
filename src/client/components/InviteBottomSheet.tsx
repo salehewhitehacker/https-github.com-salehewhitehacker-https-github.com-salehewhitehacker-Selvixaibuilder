@@ -80,13 +80,137 @@ export const InviteBottomSheet: React.FC<InviteBottomSheetProps> = ({
 
   useEffect(() => {
     if (!showQr || !inviteUrl) return;
-    QRCode.toDataURL(inviteUrl, {
-      width: 220,
-      margin: 2,
-      color: { dark: '#06142E', light: '#FFFFFF' },
-    })
-      .then(setQrDataUrl)
-      .catch(() => {});
+    let cancelled = false;
+
+    const buildBrandedQr = async () => {
+      const size = 512;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+
+      await QRCode.toCanvas(canvas, inviteUrl, {
+        width: size,
+        margin: 2,
+        errorCorrectionLevel: 'H',
+        color: { dark: '#06142E', light: '#FFFFFF' },
+      });
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        if (!cancelled) setQrDataUrl(canvas.toDataURL('image/png'));
+        return;
+      }
+
+      const drawRoundedRect = (
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        r: number
+      ) => {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      };
+
+      // White quiet-zone halo so QR scanners always stay reliable around the center emblem
+      const outerSize = Math.round(size * 0.255);
+      const outerX = Math.round((size - outerSize) / 2);
+      const outerY = Math.round((size - outerSize) / 2);
+      ctx.save();
+      drawRoundedRect(outerX, outerY, outerSize, outerSize, Math.round(outerSize * 0.24));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.stroke();
+      ctx.restore();
+
+      // Dark navy badge matching the top hero emblem container
+      const innerSize = Math.round(size * 0.215);
+      const innerX = Math.round((size - innerSize) / 2);
+      const innerY = Math.round((size - innerSize) / 2);
+      ctx.save();
+      drawRoundedRect(innerX, innerY, innerSize, innerSize, Math.round(innerSize * 0.22));
+      ctx.fillStyle = '#081228';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#155EEF';
+      ctx.stroke();
+      ctx.restore();
+
+      // Exact Selvix AI Builder BrandLogo SVG rendered onto the canvas center
+      const logoSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 80 80" fill="none">
+        <defs>
+          <linearGradient id="svx-qr-blue-top" x1="20" y1="8" x2="62" y2="54" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#38BDF8" />
+            <stop offset="48%" stop-color="#2563EB" />
+            <stop offset="100%" stop-color="#1E3A8A" />
+          </linearGradient>
+          <linearGradient id="svx-qr-blue-inner" x1="22" y1="18" x2="54" y2="66" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#60A5FA" />
+            <stop offset="100%" stop-color="#1D4ED8" />
+          </linearGradient>
+          <linearGradient id="svx-qr-orbit" x1="12" y1="62" x2="68" y2="14" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#EA580C" />
+            <stop offset="50%" stop-color="#F97316" />
+            <stop offset="100%" stop-color="#FDE047" />
+          </linearGradient>
+        </defs>
+        <path d="M27 25H16L12 20M26 32H11M25 39H14L10 44M27 46H17" stroke="#2563EB" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="11" cy="19" r="3" stroke="#38BDF8" stroke-width="2" fill="#0B152E" />
+        <circle cx="9.5" cy="32" r="3" stroke="#38BDF8" stroke-width="2" fill="#0B152E" />
+        <circle cx="9" cy="45" r="3" stroke="#2563EB" stroke-width="2" fill="#0B152E" />
+        <circle cx="15.5" cy="46" r="2.3" fill="#38BDF8" />
+        <path d="M55 19.5C55 14.5 50.8 11 44.5 11H32.5C25.5 11 21 15.2 21 21.2C21 26.8 25.2 30.2 32.8 32L45.5 35C53 36.8 58 40.8 58 48.2C58 55.8 51.8 61.5 42.5 61.5H28.5C23 61.5 19.2 58.6 18.2 54.5" stroke="url(#svx-qr-blue-top)" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M52 20C52 16.6 49 14.5 44.2 14.5H33C28 14.5 24.8 17.4 24.8 21.2C24.8 24.8 27.8 27 33.8 28.4L46.5 31.4" stroke="url(#svx-qr-blue-inner)" stroke-width="3.2" stroke-linecap="round" />
+        <path d="M15 57.5C24.5 66 43 62 56.5 47.5C68 35.2 70.5 21 63 14.5" stroke="url(#svx-qr-orbit)" stroke-width="4.4" stroke-linecap="round" />
+        <circle cx="63" cy="14.5" r="3.2" fill="#FDBA74" />
+      </svg>`;
+
+      const logoDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoSvg)}`;
+      await new Promise<void>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const logoSize = Math.round(innerSize * 0.78);
+          const logoX = Math.round((size - logoSize) / 2);
+          const logoY = Math.round((size - logoSize) / 2);
+          ctx.drawImage(img, logoX, logoY, logoSize, logoSize);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = logoDataUrl;
+      });
+
+      if (!cancelled) {
+        setQrDataUrl(canvas.toDataURL('image/png'));
+      }
+    };
+
+    buildBrandedQr().catch(() => {
+      QRCode.toDataURL(inviteUrl, {
+        width: 512,
+        margin: 2,
+        errorCorrectionLevel: 'H',
+        color: { dark: '#06142E', light: '#FFFFFF' },
+      })
+        .then((url) => {
+          if (!cancelled) setQrDataUrl(url);
+        })
+        .catch(() => {});
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [showQr, inviteUrl]);
 
   const triggerToast = (msg: string) => {
@@ -479,8 +603,8 @@ export const InviteBottomSheet: React.FC<InviteBottomSheetProps> = ({
                     <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1526] p-4 flex items-center gap-4">
                       <img
                         src={qrDataUrl}
-                        alt="SELVIX Invite QR Code"
-                        className="w-24 h-24 rounded-xl bg-white p-1.5 border border-slate-200 shrink-0"
+                        alt="SELVIX AI Builder Invite QR Code"
+                        className="w-28 h-28 rounded-xl bg-white p-1.5 border border-slate-200 shadow-sm shrink-0"
                       />
                       <div className="space-y-2 min-w-0">
                         <div className="text-xs font-bold text-slate-900 dark:text-white">

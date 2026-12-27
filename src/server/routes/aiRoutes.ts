@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { extractClientIp } from '../middleware/adminAuth.ts';
 import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import { validateAIBuildRequest } from '../middleware/validateInput.ts';
 import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
@@ -127,7 +128,8 @@ aiRouter.post('/generate', aiRateLimiter, aiDailyIpLimiter, requireAiAuth, valid
     const caller = res.locals.aiCaller as { uid: string };
     const payload: AIBuildRequest = { ...(req.body as AIBuildRequest), userId: caller.uid };
     const result = await runAIBuilder(payload);
-    qualifyAndRewardReferral(caller.uid).catch((err) => {
+    const deviceFp = typeof req.headers['x-device-fp'] === 'string' ? req.headers['x-device-fp'] : null;
+    qualifyAndRewardReferral(caller.uid, extractClientIp(req), deviceFp).catch((err) => {
       console.warn('[Referral Qualify Warning]', err instanceof Error ? err.message : err);
     });
     res.json(result);
@@ -169,7 +171,8 @@ aiRouter.post('/generate/stream', aiRateLimiter, aiDailyIpLimiter, requireAiAuth
       onEvent: (evt) => writeSse('step', evt),
     });
 
-    qualifyAndRewardReferral(caller.uid).catch((err) => {
+    const deviceFp = typeof req.headers['x-device-fp'] === 'string' ? req.headers['x-device-fp'] : null;
+    qualifyAndRewardReferral(caller.uid, extractClientIp(req), deviceFp).catch((err) => {
       console.warn('[Referral Qualify Warning]', err instanceof Error ? err.message : err);
     });
 

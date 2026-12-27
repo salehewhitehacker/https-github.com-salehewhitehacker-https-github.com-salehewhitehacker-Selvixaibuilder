@@ -434,10 +434,29 @@ export async function fetchReferralOfferInfo(): Promise<ReferralSettingsDTO> {
   return data.settings;
 }
 
+function getOrCreateClientDeviceFp(): string {
+  const key = 'svx_dev_fp';
+  try {
+    const existing = window.localStorage.getItem(key);
+    if (existing && /^[a-zA-Z0-9_-]{16,128}$/.test(existing)) {
+      return existing;
+    }
+    const bytes = new Uint8Array(18);
+    window.crypto.getRandomValues(bytes);
+    const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    window.localStorage.setItem(key, token);
+    return token;
+  } catch {
+    return '';
+  }
+}
+
 export async function fetchReferralSummary(uid: string): Promise<ReferralSummaryDTO> {
+  const baseHeaders = await buildAuthFetchHeaders(false);
+  const deviceFp = getOrCreateClientDeviceFp();
   const res = await fetch(`/api/referrals/me?uid=${encodeURIComponent(uid)}`, {
     credentials: 'include',
-    headers: await buildAuthFetchHeaders(false),
+    headers: deviceFp ? { ...baseHeaders, 'X-Device-Fp': deviceFp } : baseHeaders,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to load referral summary.');
@@ -449,11 +468,15 @@ export async function claimReferralInviteCode(params: {
   uid: string;
   email: string;
 }): Promise<{ ok: boolean; status: string; message: string }> {
+  const baseHeaders = await buildAuthFetchHeaders(true);
+  const deviceFp = getOrCreateClientDeviceFp();
   const res = await fetch('/api/referrals/claim', {
     method: 'POST',
     credentials: 'include',
-    headers: await buildAuthFetchHeaders(true),
-    body: JSON.stringify(params),
+    headers: deviceFp ? { ...baseHeaders, 'X-Device-Fp': deviceFp } : baseHeaders,
+    body: JSON.stringify(
+      deviceFp ? { ...params, deviceFingerprint: deviceFp } : params
+    ),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to claim referral invite.');
