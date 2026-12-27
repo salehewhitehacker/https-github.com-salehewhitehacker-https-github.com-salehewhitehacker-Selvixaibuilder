@@ -30,6 +30,7 @@ import {
   Loader2,
   LogOut,
   Mail,
+  MessageSquare,
   Minus,
   Plug,
   Plus,
@@ -253,7 +254,8 @@ type AdminTab =
   | 'legal'
   | 'system-health'
   | 'security-ops'
-  | 'security';
+  | 'security'
+  | 'nextsms';
 
 interface AdminDashboardPageProps {
   token: string;
@@ -2957,6 +2959,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'user-integrations', label: 'User Integrations', icon: Boxes },
     { id: 'legal', label: 'Privacy & Terms', icon: Scale },
     { id: 'security', label: 'Security & Audit Logs', icon: ShieldCheck },
+    { id: 'nextsms', label: 'NextSMS & WhatsApp OTP', icon: MessageSquare },
   ];
 
   const filteredNavItems = navSearch.trim()
@@ -8440,7 +8443,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   )}
 
                   {isSuperAdmin && (
-                    <AdminMfaSettingsPanel token={token} onNotify={notify} />
+                    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0D1322] p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+                        <MessageSquare className="w-4 h-4 text-[#0B57D0] shrink-0" />
+                        <span>
+                          NextSMS API v2, WhatsApp OTP, Dual-Channel MFA &amp; Delivery Logs zimehamishiwa kwenye menu yake maalum chini.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('nextsms')}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-blue-600 text-white text-xs font-semibold shrink-0"
+                      >
+                        Fungua NextSMS
+                      </button>
+                    </div>
                   )}
 
                   {/* Audit Logs Table */}
@@ -8541,6 +8558,42 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+
+              {/* NEXTSMS & WHATSAPP OTP DEDICATED TAB (BOTTOM MENU) */}
+              {activeTab === 'nextsms' && (
+                <div className="max-w-6xl space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <MessageSquare className="w-5 h-5 text-[#0B57D0]" />
+                        <span>NextSMS &amp; WhatsApp OTP</span>
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Jaza na udhibiti API zote za NextSMS v2, WhatsApp OTP, Dual-Channel MFA backup, majaribio, na kumbukumbu za utumaji.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('security')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322] hover:bg-slate-50 dark:hover:bg-white/5 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Security &amp; Audit Logs</span>
+                    </button>
+                  </div>
+
+                  {isSuperAdmin ? (
+                    <AdminMfaSettingsPanel token={token} onNotify={notify} />
+                  ) : (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 p-5 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2.5">
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span>
+                        Sehemu ya mipangilio ya NextSMS API v2 na WhatsApp OTP inapatikana kwa Super Admin pekee kwa ajili ya usalama.
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
