@@ -147,6 +147,14 @@ export interface AdminMfaSettingsDTO {
 
 export interface NextSmsConfigStatusDTO {
   configured: boolean;
+  smsConfigured: boolean;
+  smsOtpEnabled: boolean;
+  hasSmsSenderId: boolean;
+  smsSenderId: string;
+  smsLivePath: string;
+  smsTestPath: string;
+  smsMessageTemplate: string;
+  activeOtpChannel: 'sms' | 'whatsapp' | 'none';
   baseUrlValid: boolean;
   baseUrl: string;
   allowCustomHost: boolean;
@@ -178,6 +186,11 @@ export interface NextSmsConfigUpdatePayload {
   apiToken?: string | null;
   username?: string | null;
   password?: string | null;
+  smsOtpEnabled?: boolean;
+  smsSenderId?: string | null;
+  smsLivePath?: string | null;
+  smsTestPath?: string | null;
+  smsMessageTemplate?: string | null;
   whatsappFrom?: string | null;
   waAuthTemplate?: string | null;
   waTemplateLang?: string | null;
@@ -330,10 +343,13 @@ export async function updateNextSmsConfig(
 
 export async function testNextSmsDispatch(
   token: string,
-  phone?: string
+  phone?: string,
+  channel: 'sms' | 'whatsapp' | 'auto' = 'auto',
+  useTestEndpoint?: boolean
 ): Promise<{
   ok: boolean;
   status: string;
+  channel?: 'sms' | 'whatsapp';
   maskedPhone: string;
   providerMessageId: string | null;
   errorCode: string | null;
@@ -346,7 +362,11 @@ export async function testNextSmsDispatch(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ phone: phone || undefined }),
+    body: JSON.stringify({
+      phone: phone || undefined,
+      channel,
+      ...(typeof useTestEndpoint === 'boolean' ? { useTestEndpoint } : {}),
+    }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok && data.ok === undefined) {

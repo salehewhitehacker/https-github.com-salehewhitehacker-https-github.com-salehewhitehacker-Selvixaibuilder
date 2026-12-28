@@ -41,8 +41,10 @@ import {
   normalizePhoneNumber,
   recordOtpDeliveryLog,
   saveNextSmsCredentials,
+  sendNextSmsOtp,
+  sendNextSmsSecurityAlert,
+  sendSmsOtpMessage,
   sendWhatsAppAuthTemplate,
-  sendWhatsAppSecurityAlert,
 } from '../services/nextsmsService.ts';
 import {
   checkResendCooldown,
@@ -2859,7 +2861,7 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
 
     const waVerifyPromise =
       normalizedPhone && waVerifyChallengeId
-        ? sendWhatsAppAuthTemplate({
+        ? sendNextSmsOtp({
             toPhone: normalizedPhone,
             otpCode: verifyOtpCode,
             purpose: 'user_register',
@@ -3172,7 +3174,7 @@ publicAuthRouter.post(
           ipAddress,
           userAgent,
         });
-        const waRes = await sendWhatsAppAuthTemplate({
+        const waRes = await sendNextSmsOtp({
           toPhone: account.authRow.phoneNormalized,
           otpCode,
           purpose: 'user_register_resend',
@@ -3439,9 +3441,9 @@ publicAuthRouter.post(
       expiresMinutes: 15,
     });
 
-    // Also deliver the same 6-digit reset OTP via WhatsApp when the user has a linked phone number
+    // Also deliver the same 6-digit reset OTP via active NextSMS channel (SMS or WhatsApp)
     const waPromise = authAccount?.phoneNormalized
-      ? sendWhatsAppAuthTemplate({
+      ? sendNextSmsOtp({
           toPhone: authAccount.phoneNormalized,
           otpCode,
           purpose: 'user_reset',
@@ -4403,16 +4405,16 @@ adminAuthRouter.post('/login', async (req, res) => {
           userAgent,
         });
         dispatchTasks.push(
-          sendWhatsAppAuthTemplate({
+          sendNextSmsOtp({
             toPhone: targetWa,
             otpCode: pair.whatsappCode,
             purpose: 'admin_login',
             challengeId: waChallengeId,
           }).then(async (result) => {
             waSent = result.ok;
-            // Fallback to backup WhatsApp if configured and primary failed
+            // Fallback to backup phone if configured and primary failed
             if (!result.ok && mfaDest.backupWhatsapp && mfaDest.backupWhatsapp !== targetWa) {
-              const backupRes = await sendWhatsAppAuthTemplate({
+              const backupRes = await sendNextSmsOtp({
                 toPhone: mfaDest.backupWhatsapp,
                 otpCode: pair.whatsappCode,
                 purpose: 'admin_login_backup',
@@ -5133,7 +5135,7 @@ adminAuthRouter.post('/mfa/verify', adminMfaVerifyLimiter, async (req: Request, 
       }).catch(() => undefined);
     }
     if (mfaSettings.loginAlertWhatsappEnabled && mfaDest.primaryWhatsapp) {
-      void sendWhatsAppSecurityAlert({
+      void sendNextSmsSecurityAlert({
         toPhone: mfaDest.primaryWhatsapp,
         purpose: 'admin_login_alert',
         messageText: `Selvix Admin Alert: Umeingia kwenye Admin Console (${deviceInfo.browser}/${deviceInfo.os}). IP: ${ipAddress}. Kama si wewe, badilisha nenosiri mara moja.`,
@@ -5228,7 +5230,7 @@ adminAuthRouter.post('/mfa/resend', adminMfaResendLimiter, async (req: Request, 
         userAgent,
       });
       tasks.push(
-        sendWhatsAppAuthTemplate({
+        sendNextSmsOtp({
           toPhone: mfaDest.primaryWhatsapp,
           otpCode: pair.whatsappCode,
           purpose: 'admin_login_resend',
@@ -5423,6 +5425,12 @@ adminAuthRouter.put(
         apiToken: strOrNullOrUndef(body.apiToken),
         username: strOrNullOrUndef(body.username),
         password: strOrNullOrUndef(body.password),
+        smsOtpEnabled:
+          typeof body.smsOtpEnabled === 'boolean' ? body.smsOtpEnabled : undefined,
+        smsSenderId: strOrNullOrUndef(body.smsSenderId),
+        smsLivePath: strOrNullOrUndef(body.smsLivePath),
+        smsTestPath: strOrNullOrUndef(body.smsTestPath),
+        smsMessageTemplate: strOrNullOrUndef(body.smsMessageTemplate),
         whatsappFrom: strOrNullOrUndef(body.whatsappFrom),
         waAuthTemplate: strOrNullOrUndef(body.waAuthTemplate),
         waTemplateLang: strOrNullOrUndef(body.waTemplateLang),
@@ -5441,6 +5449,10 @@ adminAuthRouter.put(
         {
           updatedFields,
           configured: status.configured,
+          smsConfigured: status.smsConfigured,
+          smsOtpEnabled: status.smsOtpEnabled,
+          hasSmsSenderId: status.hasSmsSenderId,
+          activeOtpChannel: status.activeOtpChannel,
           authMode: status.authMode,
           hasSender: status.hasSender,
           hasAuthTemplate: status.hasAuthTemplate,
@@ -5477,31 +5489,57 @@ adminAuthRouter.post(
 
       if (!targetPhone) {
         res.status(400).json({
-          error: 'Weka namba ya WhatsApp ya majaribio au hifadhi namba kuu kwanza.',
+          error: 'Weka namba ya simu ya majaribio (SMS / WhatsApp) au hifadhi namba kuu kwanza.',
         });
         return;
       }
 
+      const bodyChannel =
+        typeof req.body?.channel === 'string' ? req.body.channel.trim().toLowerCase() : '';
+      const rawChannel =
+        bodyChannel === 'sms' || bodyChannel === 'whatsapp' ? bodyChannel : 'auto';
+      const useTestEndpoint =
+        typeof req.body?.useTestEndpoint === 'boolean' ? req.body.useTestEndpoint : undefined;
+
       const testOtp = generateNumericOtp(6);
-      const result = await sendWhatsAppAuthTemplate({
-        toPhone: targetPhone,
-        otpCode: testOtp,
-        purpose: 'admin_test_nextsms',
-        useTestEndpoint: true,
-      });
+      const result =
+        rawChannel === 'sms'
+          ? await sendSmsOtpMessage({
+              toPhone: targetPhone,
+              otpCode: testOtp,
+              purpose: 'admin_test_nextsms_sms',
+              useTestEndpoint,
+            })
+          : rawChannel === 'whatsapp'
+            ? {
+                ...(await sendWhatsAppAuthTemplate({
+                  toPhone: targetPhone,
+                  otpCode: testOtp,
+                  purpose: 'admin_test_nextsms_wa',
+                  useTestEndpoint: useTestEndpoint ?? true,
+                })),
+                channel: 'whatsapp' as const,
+              }
+            : await sendNextSmsOtp({
+                toPhone: targetPhone,
+                otpCode: testOtp,
+                purpose: 'admin_test_nextsms',
+                useTestEndpoint,
+              });
 
       await recordAuditLog(
         adminUser,
         'NEXTSMS_TEST_DISPATCH',
         'auth',
         maskPhoneNumber(targetPhone),
-        { ok: result.ok, status: result.status, errorCode: result.errorCode },
+        { ok: result.ok, status: result.status, channel: result.channel || rawChannel, errorCode: result.errorCode },
         adminUser.ipAddress
       );
 
       res.status(result.ok ? 200 : 502).json({
         ok: result.ok,
         status: result.status,
+        channel: result.channel || rawChannel,
         maskedPhone: maskPhoneNumber(targetPhone),
         providerMessageId: result.providerMessageId,
         errorCode: result.errorCode,

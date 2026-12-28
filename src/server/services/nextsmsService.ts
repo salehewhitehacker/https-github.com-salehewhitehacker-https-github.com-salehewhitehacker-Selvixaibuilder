@@ -12,6 +12,10 @@ import {
 const DEFAULT_NEXTSMS_BASE_URL = 'https://messaging-service.co.tz';
 const DEFAULT_WHATSAPP_ENDPOINT_PATH = '/api/whatsapp/v2/text/single';
 const DEFAULT_TEST_ENDPOINT_PATH = '/api/whatsapp/v2/test/text/single';
+const DEFAULT_SMS_LIVE_PATH = '/api/sms/v1/text/single';
+const DEFAULT_SMS_TEST_PATH = '/api/sms/v1/test/text/single';
+const DEFAULT_SMS_MESSAGE_TEMPLATE =
+  'Selvix AI Builder: Code yako ya uthibitisho ni {{code}}. Itaisha baada ya dakika 5. Usimpe mtu yeyote.';
 const DEFAULT_CALLBACK_WEBHOOK_URL = 'https://builder.selvixtech.online/api/webhooks/nextsms/delivery';
 const ALLOWED_NEXTSMS_HOSTS = new Set(['messaging-service.co.tz', 'www.messaging-service.co.tz']);
 
@@ -21,6 +25,13 @@ export interface NextSmsStoredConfig {
   apiToken?: string;
   username?: string;
   password?: string;
+  // SMS OTP (Sender ID) — ready to use immediately while WhatsApp template is pending
+  smsOtpEnabled?: boolean;
+  smsSenderId?: string;
+  smsLivePath?: string;
+  smsTestPath?: string;
+  smsMessageTemplate?: string;
+  // WhatsApp API v2
   whatsappFrom?: string;
   waAuthTemplate?: string;
   waTemplateLang?: string;
@@ -36,6 +47,11 @@ export interface NextSmsEffectiveConfig {
   apiToken: string;
   username: string;
   password: string;
+  smsOtpEnabled: boolean;
+  smsSenderId: string;
+  smsLivePath: string;
+  smsTestPath: string;
+  smsMessageTemplate: string;
   whatsappFrom: string;
   waAuthTemplate: string;
   waTemplateLang: string;
@@ -48,6 +64,14 @@ export interface NextSmsEffectiveConfig {
 
 export interface NextSmsConfigStatus {
   configured: boolean;
+  smsConfigured: boolean;
+  smsOtpEnabled: boolean;
+  hasSmsSenderId: boolean;
+  smsSenderId: string;
+  smsLivePath: string;
+  smsTestPath: string;
+  smsMessageTemplate: string;
+  activeOtpChannel: 'sms' | 'whatsapp' | 'none';
   baseUrlValid: boolean;
   baseUrl: string;
   allowCustomHost: boolean;
@@ -79,6 +103,11 @@ export interface NextSmsCredentialsPatch {
   apiToken?: string | null;
   username?: string | null;
   password?: string | null;
+  smsOtpEnabled?: boolean;
+  smsSenderId?: string | null;
+  smsLivePath?: string | null;
+  smsTestPath?: string | null;
+  smsMessageTemplate?: string | null;
   whatsappFrom?: string | null;
   waAuthTemplate?: string | null;
   waTemplateLang?: string | null;
@@ -91,6 +120,7 @@ export interface NextSmsCredentialsPatch {
 export interface WhatsAppOtpSendResult {
   ok: boolean;
   status: 'sent' | 'failed' | 'test_mode';
+  channel?: 'sms' | 'whatsapp';
   providerMessageId: string | null;
   errorCode: string | null;
   errorSummary: string | null;
@@ -314,6 +344,18 @@ export async function getEffectiveNextSmsConfig(): Promise<NextSmsEffectiveConfi
   const apiToken = pickStr(db?.apiToken, process.env.NEXTSMS_API_TOKEN);
   const username = pickStr(db?.username, process.env.NEXTSMS_USERNAME);
   const password = pickStr(db?.password, process.env.NEXTSMS_PASSWORD);
+  const smsOtpEnabled =
+    typeof db?.smsOtpEnabled === 'boolean'
+      ? db.smsOtpEnabled
+      : (process.env.NEXTSMS_SMS_OTP_ENABLED || 'false').trim().toLowerCase() === 'true';
+  const smsSenderId = pickStr(db?.smsSenderId, process.env.NEXTSMS_SMS_SENDER_ID);
+  const smsLivePath = pickStr(db?.smsLivePath, process.env.NEXTSMS_SMS_LIVE_PATH, DEFAULT_SMS_LIVE_PATH);
+  const smsTestPath = pickStr(db?.smsTestPath, process.env.NEXTSMS_SMS_TEST_PATH, DEFAULT_SMS_TEST_PATH);
+  const smsMessageTemplate = pickStr(
+    db?.smsMessageTemplate,
+    process.env.NEXTSMS_SMS_OTP_TEMPLATE,
+    DEFAULT_SMS_MESSAGE_TEMPLATE
+  );
   const whatsappFrom = pickStr(db?.whatsappFrom, process.env.NEXTSMS_WHATSAPP_FROM);
   const waAuthTemplate = pickStr(db?.waAuthTemplate, process.env.NEXTSMS_WA_AUTH_TEMPLATE);
   const waTemplateLang = pickStr(db?.waTemplateLang, process.env.NEXTSMS_WA_TEMPLATE_LANG, 'en');
@@ -337,6 +379,11 @@ export async function getEffectiveNextSmsConfig(): Promise<NextSmsEffectiveConfi
     apiToken,
     username,
     password,
+    smsOtpEnabled,
+    smsSenderId,
+    smsLivePath,
+    smsTestPath,
+    smsMessageTemplate,
     whatsappFrom,
     waAuthTemplate,
     waTemplateLang,
@@ -374,6 +421,16 @@ export async function isNextSmsConfigured(): Promise<boolean> {
   return status.configured;
 }
 
+export async function isNextSmsSmsConfigured(): Promise<boolean> {
+  const status = await getNextSmsConfigStatus();
+  return status.smsConfigured;
+}
+
+export async function isAnyNextSmsOtpConfigured(): Promise<boolean> {
+  const status = await getNextSmsConfigStatus();
+  return status.activeOtpChannel !== 'none';
+}
+
 /**
  * Returns non-sensitive configuration fields & masked secret indicators only.
  * NEVER exposes plaintext tokens, passwords, or callback secrets.
@@ -384,10 +441,27 @@ export async function getNextSmsConfigStatus(): Promise<NextSmsConfigStatus> {
   const auth = getAuthHeaderFromConfig(cfg);
   const hasSender = Boolean(cfg.whatsappFrom);
   const hasAuthTemplate = Boolean(cfg.waAuthTemplate);
+  const hasSmsSenderId = Boolean(cfg.smsSenderId);
+  const whatsappConfigured = Boolean(validatedBaseUrl && auth.header && hasAuthTemplate);
+  const smsConfigured = Boolean(validatedBaseUrl && auth.header && hasSmsSenderId);
+  const activeOtpChannel: 'sms' | 'whatsapp' | 'none' =
+    cfg.smsOtpEnabled && smsConfigured
+      ? 'sms'
+      : whatsappConfigured
+        ? 'whatsapp'
+        : 'none';
   const callbackTokenConfigured = Boolean(cfg.callbackToken);
 
   return {
-    configured: Boolean(validatedBaseUrl && auth.header && hasAuthTemplate),
+    configured: whatsappConfigured,
+    smsConfigured,
+    smsOtpEnabled: cfg.smsOtpEnabled,
+    hasSmsSenderId,
+    smsSenderId: cfg.smsSenderId,
+    smsLivePath: cfg.smsLivePath || DEFAULT_SMS_LIVE_PATH,
+    smsTestPath: cfg.smsTestPath || DEFAULT_SMS_TEST_PATH,
+    smsMessageTemplate: cfg.smsMessageTemplate || DEFAULT_SMS_MESSAGE_TEMPLATE,
+    activeOtpChannel,
     baseUrlValid: Boolean(validatedBaseUrl),
     baseUrl: cfg.baseUrl,
     allowCustomHost: cfg.allowCustomHost,
@@ -487,6 +561,63 @@ export async function saveNextSmsCredentials(
   applySecret('username', patch.username, 2);
   applySecret('password', patch.password, 3);
   applySecret('callbackToken', patch.callbackToken, 8);
+
+  if (typeof patch.smsOtpEnabled === 'boolean') {
+    next.smsOtpEnabled = patch.smsOtpEnabled;
+    updatedFields.push('smsOtpEnabled');
+  }
+
+  if (patch.smsSenderId !== undefined) {
+    if (patch.smsSenderId === null || patch.smsSenderId.trim() === '') {
+      delete next.smsSenderId;
+    } else {
+      const cleaned = patch.smsSenderId.trim();
+      if (!/^[a-zA-Z0-9 ._-]{1,32}$/.test(cleaned)) {
+        throw new Error('SMS Sender ID ina herufi zisizoruhusiwa (tumia herufi, namba, -, _ au nafasi; max 32).');
+      }
+      next.smsSenderId = cleaned;
+    }
+    updatedFields.push('smsSenderId');
+  }
+
+  if (patch.smsLivePath !== undefined) {
+    if (patch.smsLivePath === null || patch.smsLivePath.trim() === '') {
+      delete next.smsLivePath;
+    } else {
+      const cleaned = patch.smsLivePath.trim();
+      if (!cleaned.startsWith('/') || cleaned.startsWith('//') || cleaned.includes('..')) {
+        throw new Error('SMS live path lazima ianze na "/" (mfano: /api/sms/v1/text/single).');
+      }
+      next.smsLivePath = cleaned.slice(0, 160);
+    }
+    updatedFields.push('smsLivePath');
+  }
+
+  if (patch.smsTestPath !== undefined) {
+    if (patch.smsTestPath === null || patch.smsTestPath.trim() === '') {
+      delete next.smsTestPath;
+    } else {
+      const cleaned = patch.smsTestPath.trim();
+      if (!cleaned.startsWith('/') || cleaned.startsWith('//') || cleaned.includes('..')) {
+        throw new Error('SMS test path lazima ianze na "/" (mfano: /api/sms/v1/test/text/single).');
+      }
+      next.smsTestPath = cleaned.slice(0, 160);
+    }
+    updatedFields.push('smsTestPath');
+  }
+
+  if (patch.smsMessageTemplate !== undefined) {
+    if (patch.smsMessageTemplate === null || patch.smsMessageTemplate.trim() === '') {
+      delete next.smsMessageTemplate;
+    } else {
+      const cleaned = patch.smsMessageTemplate.trim();
+      if (!cleaned.includes('{{code}}')) {
+        throw new Error('SMS OTP template lazima iwe na {{code}} (mfano: Code yako ni {{code}}).');
+      }
+      next.smsMessageTemplate = cleaned.slice(0, 320);
+    }
+    updatedFields.push('smsMessageTemplate');
+  }
 
   if (patch.whatsappFrom !== undefined) {
     if (patch.whatsappFrom === null || patch.whatsappFrom.trim() === '') {
@@ -697,7 +828,7 @@ export interface CallbackUpdateResult {
 
 export async function recordOtpDeliveryLog(params: {
   challengeId?: string | null;
-  provider: 'nextsms_whatsapp' | 'email';
+  provider: 'nextsms_whatsapp' | 'nextsms_sms' | 'email';
   providerMessageId?: string | null;
   destinationMasked: string;
   purpose: string;
@@ -1146,4 +1277,351 @@ export async function sendWhatsAppSecurityAlert(params: {
   } catch {
     return false;
   }
+}
+
+/**
+ * Dispatches an OTP SMS using the configured NextSMS Sender ID (`POST /api/sms/v1/text/single`).
+ * Works immediately even while WhatsApp templates are still pending approval.
+ * Never logs or returns the OTP plaintext or API credentials.
+ */
+export async function sendSmsOtpMessage(params: {
+  toPhone: string;
+  otpCode: string;
+  purpose: string;
+  challengeId?: string;
+  useTestEndpoint?: boolean;
+}): Promise<WhatsAppOtpSendResult> {
+  const normalizedTo = normalizePhoneNumber(params.toPhone);
+  if (!normalizedTo) {
+    return {
+      ok: false,
+      status: 'failed',
+      channel: 'sms',
+      providerMessageId: null,
+      errorCode: 'INVALID_PHONE',
+      errorSummary: 'Namba ya simu si sahihi.',
+      isTest: Boolean(params.useTestEndpoint),
+    };
+  }
+
+  const cfg = await getEffectiveNextSmsConfig();
+  const destinationMasked = maskPhoneNumber(normalizedTo);
+  const baseUrl = validateBaseUrlValue(cfg.baseUrl, cfg.allowCustomHost);
+  const auth = getAuthHeaderFromConfig(cfg);
+  const senderId = cfg.smsSenderId.trim();
+  const isTest =
+    typeof params.useTestEndpoint === 'boolean' ? params.useTestEndpoint : Boolean(cfg.testMode);
+
+  if (!baseUrl) {
+    await recordOtpDeliveryLog({
+      challengeId: params.challengeId,
+      provider: 'nextsms_sms',
+      destinationMasked,
+      purpose: params.purpose,
+      status: 'failed',
+      isTest,
+      errorCode: 'INVALID_BASE_URL',
+      errorSummary: 'Base URL must use HTTPS and an allowed NextSMS host.',
+    });
+    return {
+      ok: false,
+      status: 'failed',
+      channel: 'sms',
+      providerMessageId: null,
+      errorCode: 'INVALID_BASE_URL',
+      errorSummary: 'NextSMS base URL configuration is invalid.',
+      isTest,
+    };
+  }
+
+  if (!auth.header || !senderId) {
+    await recordOtpDeliveryLog({
+      challengeId: params.challengeId,
+      provider: 'nextsms_sms',
+      destinationMasked,
+      purpose: params.purpose,
+      status: 'failed',
+      isTest,
+      errorCode: 'SMS_NOT_CONFIGURED',
+      errorSummary: 'NextSMS credentials or SMS Sender ID are not configured.',
+    });
+    return {
+      ok: false,
+      status: 'failed',
+      channel: 'sms',
+      providerMessageId: null,
+      errorCode: 'SMS_NOT_CONFIGURED',
+      errorSummary: 'Jaza API Token (au Username+Password) na SMS Sender ID kwenye Admin Panel.',
+      isTest,
+    };
+  }
+
+  const endpointPath = isTest
+    ? resolveSafePath(cfg.smsTestPath, DEFAULT_SMS_TEST_PATH)
+    : resolveSafePath(cfg.smsLivePath, DEFAULT_SMS_LIVE_PATH);
+
+  const template = (cfg.smsMessageTemplate || DEFAULT_SMS_MESSAGE_TEMPLATE).trim();
+  const text = (template.includes('{{code}}') ? template : DEFAULT_SMS_MESSAGE_TEMPLATE).replace(
+    /\{\{code\}\}/g,
+    params.otpCode
+  );
+
+  const payload = {
+    from: senderId,
+    to: normalizedTo,
+    text: text.slice(0, 480),
+  };
+
+  try {
+    const response = await fetch(`${baseUrl}${endpointPath}`, {
+      method: 'POST',
+      headers: {
+        Authorization: auth.header,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const rawText = await response.text().catch(() => '');
+    let parsed: unknown = null;
+    try {
+      parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (!response.ok) {
+      const errorCode = `HTTP_${response.status}`;
+      let providerHint = '';
+      if (parsed && typeof parsed === 'object') {
+        const pObj = parsed as Record<string, unknown>;
+        const reqErr =
+          pObj.requestError && typeof pObj.requestError === 'object'
+            ? (pObj.requestError as Record<string, unknown>)
+            : null;
+        const svcExc =
+          reqErr?.serviceException && typeof reqErr.serviceException === 'object'
+            ? (reqErr.serviceException as Record<string, unknown>)
+            : null;
+        const rawMsg =
+          typeof pObj.message === 'string' && pObj.message
+            ? pObj.message
+            : typeof pObj.error === 'string' && pObj.error
+              ? pObj.error
+              : typeof svcExc?.text === 'string' && svcExc.text
+                ? svcExc.text
+                : '';
+        if (rawMsg) {
+          providerHint = ` (${rawMsg.replace(/Bearer\s+\S+/gi, '[redacted]').slice(0, 140)})`;
+        }
+      }
+      const errorSummary = `NextSMS SMS API rejected request with status ${response.status}${providerHint}.`;
+      await recordOtpDeliveryLog({
+        challengeId: params.challengeId,
+        provider: 'nextsms_sms',
+        destinationMasked,
+        purpose: params.purpose,
+        status: 'failed',
+        isTest,
+        errorCode,
+        errorSummary,
+      });
+      return {
+        ok: false,
+        status: 'failed',
+        channel: 'sms',
+        providerMessageId: null,
+        errorCode,
+        errorSummary,
+        isTest,
+      };
+    }
+
+    // Check NextSMS per-message status rejections returned inside HTTP 200
+    let rejectedHint: string | null = null;
+    if (parsed && typeof parsed === 'object') {
+      const pObj = parsed as Record<string, unknown>;
+      if (Array.isArray(pObj.messages) && pObj.messages.length > 0) {
+        const first = pObj.messages[0] as Record<string, unknown> | undefined;
+        const st = first?.status as Record<string, unknown> | undefined;
+        const groupName = typeof st?.groupName === 'string' ? st.groupName.toUpperCase() : '';
+        if (groupName === 'REJECTED' || groupName === 'UNDELIVERABLE') {
+          rejectedHint =
+            typeof st?.description === 'string' && st.description
+              ? st.description
+              : `NextSMS status: ${groupName}`;
+        }
+      }
+    }
+
+    if (rejectedHint) {
+      await recordOtpDeliveryLog({
+        challengeId: params.challengeId,
+        provider: 'nextsms_sms',
+        providerMessageId: extractMessageId(parsed),
+        destinationMasked,
+        purpose: params.purpose,
+        status: 'failed',
+        isTest,
+        errorCode: 'PROVIDER_REJECTED',
+        errorSummary: rejectedHint.slice(0, 200),
+      });
+      return {
+        ok: false,
+        status: 'failed',
+        channel: 'sms',
+        providerMessageId: extractMessageId(parsed),
+        errorCode: 'PROVIDER_REJECTED',
+        errorSummary: rejectedHint.slice(0, 200),
+        isTest,
+      };
+    }
+
+    const messageId = extractMessageId(parsed);
+    const finalStatus: 'sent' | 'test_mode' = isTest ? 'test_mode' : 'sent';
+    await recordOtpDeliveryLog({
+      challengeId: params.challengeId,
+      provider: 'nextsms_sms',
+      providerMessageId: messageId,
+      destinationMasked,
+      purpose: params.purpose,
+      status: finalStatus,
+      isTest,
+    });
+
+    return {
+      ok: true,
+      status: finalStatus,
+      channel: 'sms',
+      providerMessageId: messageId,
+      errorCode: null,
+      errorSummary: null,
+      isTest,
+    };
+  } catch (err) {
+    const errorCode = err instanceof Error && err.name === 'TimeoutError' ? 'TIMEOUT' : 'NETWORK_ERROR';
+    const errorSummary = 'Unable to reach NextSMS SMS API within timeout.';
+    await recordOtpDeliveryLog({
+      challengeId: params.challengeId,
+      provider: 'nextsms_sms',
+      destinationMasked,
+      purpose: params.purpose,
+      status: 'failed',
+      isTest,
+      errorCode,
+      errorSummary,
+    });
+    return {
+      ok: false,
+      status: 'failed',
+      channel: 'sms',
+      providerMessageId: null,
+      errorCode,
+      errorSummary,
+      isTest,
+    };
+  }
+}
+
+/**
+ * Dispatches a lightweight SMS security alert using the configured NextSMS Sender ID.
+ */
+export async function sendSmsSecurityAlert(params: {
+  toPhone: string;
+  messageText: string;
+  purpose: string;
+}): Promise<boolean> {
+  const normalizedTo = normalizePhoneNumber(params.toPhone);
+  if (!normalizedTo) return false;
+
+  const cfg = await getEffectiveNextSmsConfig();
+  const baseUrl = validateBaseUrlValue(cfg.baseUrl, cfg.allowCustomHost);
+  const auth = getAuthHeaderFromConfig(cfg);
+  const senderId = cfg.smsSenderId.trim();
+  if (!baseUrl || !auth.header || !senderId) return false;
+
+  const endpointPath = cfg.testMode
+    ? resolveSafePath(cfg.smsTestPath, DEFAULT_SMS_TEST_PATH)
+    : resolveSafePath(cfg.smsLivePath, DEFAULT_SMS_LIVE_PATH);
+
+  try {
+    const response = await fetch(`${baseUrl}${endpointPath}`, {
+      method: 'POST',
+      headers: {
+        Authorization: auth.header,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        from: senderId,
+        to: normalizedTo,
+        text: params.messageText.slice(0, 480),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    await recordOtpDeliveryLog({
+      provider: 'nextsms_sms',
+      destinationMasked: maskPhoneNumber(normalizedTo),
+      purpose: params.purpose,
+      status: response.ok ? (cfg.testMode ? 'test_mode' : 'sent') : 'failed',
+      isTest: cfg.testMode,
+      errorCode: response.ok ? null : `HTTP_${response.status}`,
+      errorSummary: response.ok ? null : `SMS alert dispatch returned HTTP ${response.status}.`,
+    });
+
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Smart NextSMS OTP dispatcher:
+ * - Prefers NextSMS SMS OTP (Sender ID) whenever `smsOtpEnabled` is ON and configured.
+ * - Uses NextSMS WhatsApp v2 when SMS OTP is off and WhatsApp template is configured.
+ */
+export async function sendNextSmsOtp(params: {
+  toPhone: string;
+  otpCode: string;
+  purpose: string;
+  challengeId?: string;
+  useTestEndpoint?: boolean;
+}): Promise<WhatsAppOtpSendResult> {
+  const status = await getNextSmsConfigStatus();
+  if (status.smsOtpEnabled && status.smsConfigured) {
+    return sendSmsOtpMessage(params);
+  }
+  if (status.configured) {
+    const res = await sendWhatsAppAuthTemplate(params);
+    return { ...res, channel: 'whatsapp' };
+  }
+  return {
+    ok: false,
+    status: 'failed',
+    providerMessageId: null,
+    errorCode: 'NOT_CONFIGURED',
+    errorSummary: 'Washa na ujaze SMS OTP (Sender ID) au WhatsApp Template kwenye Admin Panel.',
+    isTest: Boolean(params.useTestEndpoint),
+  };
+}
+
+/**
+ * Smart NextSMS security alert dispatcher (SMS Sender ID when enabled, else WhatsApp v2).
+ */
+export async function sendNextSmsSecurityAlert(params: {
+  toPhone: string;
+  messageText: string;
+  purpose: string;
+}): Promise<boolean> {
+  const status = await getNextSmsConfigStatus();
+  if (status.smsOtpEnabled && status.smsConfigured) {
+    return sendSmsSecurityAlert(params);
+  }
+  if (status.configured) {
+    return sendWhatsAppSecurityAlert(params);
+  }
+  return false;
 }

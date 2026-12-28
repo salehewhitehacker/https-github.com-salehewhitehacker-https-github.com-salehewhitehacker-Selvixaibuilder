@@ -13,11 +13,11 @@ import { recordSecurityEvent } from '../services/admin/enterpriseTelemetryServic
 import { ensureWelcomeNotificationForUser } from '../services/admin/notificationService.ts';
 import { issuePublicSessionToken } from '../services/publicSessionService.ts';
 import {
-  isNextSmsConfigured,
+  isAnyNextSmsOtpConfigured,
   maskPhoneNumber,
   normalizePhoneNumber,
-  sendWhatsAppAuthTemplate,
-  sendWhatsAppSecurityAlert,
+  sendNextSmsOtp,
+  sendNextSmsSecurityAlert,
 } from '../services/nextsmsService.ts';
 import {
   checkResendCooldown,
@@ -133,9 +133,9 @@ whatsappAuthRouter.post(
         return;
       }
 
-      if (!(await isNextSmsConfigured())) {
+      if (!(await isAnyNextSmsOtpConfigured())) {
         res.status(503).json({
-          error: 'Huduma ya WhatsApp OTP haijakamilishwa kwenye server kwa sasa. Tumia Email au Google.',
+          error: 'Huduma ya SMS / WhatsApp OTP haijakamilishwa kwenye server kwa sasa. Tumia Email au Google.',
         });
         return;
       }
@@ -175,7 +175,7 @@ whatsappAuthRouter.post(
       });
 
       if (!existingAccount) {
-        await sendWhatsAppAuthTemplate({
+        await sendNextSmsOtp({
           toPhone: normalizedPhone,
           otpCode,
           purpose: 'user_register',
@@ -412,9 +412,9 @@ whatsappAuthRouter.post(
         return;
       }
 
-      if (!(await isNextSmsConfigured())) {
+      if (!(await isAnyNextSmsOtpConfigured())) {
         res.status(503).json({
-          error: 'Huduma ya WhatsApp OTP haijakamilishwa kwenye server kwa sasa. Tumia Email au Google.',
+          error: 'Huduma ya SMS / WhatsApp OTP haijakamilishwa kwenye server kwa sasa. Tumia Email au Google.',
         });
         return;
       }
@@ -451,7 +451,7 @@ whatsappAuthRouter.post(
           userAgent,
         });
 
-        await sendWhatsAppAuthTemplate({
+        await sendNextSmsOtp({
           toPhone: normalizedPhone,
           otpCode,
           purpose: 'user_login',
@@ -605,8 +605,8 @@ whatsappAuthRouter.post(
         details: { channel: 'whatsapp_otp', maskedPhone },
       });
 
-      // Best-effort login alert via WhatsApp
-      void sendWhatsAppSecurityAlert({
+      // Best-effort login alert via active NextSMS channel (SMS or WhatsApp)
+      void sendNextSmsSecurityAlert({
         toPhone: normalizedPhone,
         purpose: 'user_login_alert',
         messageText: `Selvix AI Builder: Akaunti yako imeingia kwa mafanikio (${maskedPhone}). IP: ${ipAddress}. Kama si wewe, wasiliana na support mara moja.`,

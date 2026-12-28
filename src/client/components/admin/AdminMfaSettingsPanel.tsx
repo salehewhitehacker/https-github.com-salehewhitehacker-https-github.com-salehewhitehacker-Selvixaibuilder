@@ -58,6 +58,15 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
   const [backupEmailInput, setBackupEmailInput] = useState('');
   const [testPhoneInput, setTestPhoneInput] = useState('');
 
+  // NextSMS SMS OTP (Sender ID) inputs — works immediately while WhatsApp is pending
+  const [smsOtpEnabledInput, setSmsOtpEnabledInput] = useState(false);
+  const [smsSenderIdInput, setSmsSenderIdInput] = useState('');
+  const [smsLivePathInput, setSmsLivePathInput] = useState('/api/sms/v1/text/single');
+  const [smsTestPathInput, setSmsTestPathInput] = useState('/api/sms/v1/test/text/single');
+  const [smsMessageTemplateInput, setSmsMessageTemplateInput] = useState(
+    'Selvix AI Builder: Code yako ya uthibitisho ni {{code}}. Itaisha baada ya dakika 5. Usimpe mtu yeyote.'
+  );
+
   // NextSMS API v2 configuration inputs (non-secret fields pre-fill, secrets stay blank)
   const [baseUrlInput, setBaseUrlInput] = useState('https://messaging-service.co.tz');
   const [allowCustomHostInput, setAllowCustomHostInput] = useState(false);
@@ -80,6 +89,14 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
   const hydrateNextSmsForm = useCallback((cfg: NextSmsConfigStatusDTO) => {
     setBaseUrlInput(cfg.baseUrl || 'https://messaging-service.co.tz');
     setAllowCustomHostInput(Boolean(cfg.allowCustomHost));
+    setSmsOtpEnabledInput(Boolean(cfg.smsOtpEnabled));
+    setSmsSenderIdInput(cfg.smsSenderId || '');
+    setSmsLivePathInput(cfg.smsLivePath || '/api/sms/v1/text/single');
+    setSmsTestPathInput(cfg.smsTestPath || '/api/sms/v1/test/text/single');
+    setSmsMessageTemplateInput(
+      cfg.smsMessageTemplate ||
+        'Selvix AI Builder: Code yako ya uthibitisho ni {{code}}. Itaisha baada ya dakika 5. Usimpe mtu yeyote.'
+    );
     setWhatsappFromInput(cfg.whatsappFrom || '');
     setWaAuthTemplateInput(cfg.waAuthTemplate || '');
     setWaTemplateLangInput(cfg.templateLanguage || 'en');
@@ -153,6 +170,11 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
         apiToken: apiTokenInput.trim() ? apiTokenInput.trim() : undefined,
         username: usernameInput.trim() ? usernameInput.trim() : undefined,
         password: passwordInput.trim() ? passwordInput.trim() : undefined,
+        smsOtpEnabled: smsOtpEnabledInput,
+        smsSenderId: smsSenderIdInput.trim(),
+        smsLivePath: smsLivePathInput.trim(),
+        smsTestPath: smsTestPathInput.trim(),
+        smsMessageTemplate: smsMessageTemplateInput.trim(),
         whatsappFrom: whatsappFromInput.trim(),
         waAuthTemplate: waAuthTemplateInput.trim(),
         waTemplateLang: waTemplateLangInput.trim() || 'en',
@@ -169,9 +191,11 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
       setCallbackTokenInput('');
       onNotify(
         'ok',
-        res.nextsms.configured
-          ? 'Mipangilio ya NextSMS API v2 imehifadhiwa kwa usalama (encrypted) na iko tayari kutumika!'
-          : 'Mipangilio imehifadhiwa. Hakikisha umejaza API Token (au Username+Password) na jina la WhatsApp Template.'
+        res.nextsms.activeOtpChannel === 'sms'
+          ? `NextSMS SMS OTP imewashwa kwa Sender ID "${res.nextsms.smsSenderId}" na iko tayari kutumika!`
+          : res.nextsms.activeOtpChannel === 'whatsapp'
+            ? 'Mipangilio ya NextSMS WhatsApp v2 imehifadhiwa na iko tayari kutumika!'
+            : 'Mipangilio imehifadhiwa. Washa SMS OTP (weka Sender ID + API Token/User+Pass) au kamilisha WhatsApp Template.'
       );
     } catch (err) {
       onNotify(
@@ -214,17 +238,26 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
     }
   };
 
-  const handleTestNextSms = async () => {
+  const handleTestNextSms = async (channel: 'sms' | 'whatsapp' = 'sms') => {
     if (testing) return;
     setTesting(true);
     try {
-      const res = await testNextSmsDispatch(token, testPhoneInput.trim() || undefined);
+      const res = await testNextSmsDispatch(
+        token,
+        testPhoneInput.trim() || undefined,
+        channel,
+        channel === 'sms' ? testModeInput : true
+      );
+      const label = channel === 'sms' ? 'SMS OTP' : 'WhatsApp OTP';
       if (res.ok) {
-        onNotify('ok', `NextSMS test imefanikiwa kwenda ${res.maskedPhone} (${res.status}).`);
+        onNotify(
+          'ok',
+          `NextSMS ${label} test imefanikiwa kwenda ${res.maskedPhone} (${res.status}).`
+        );
       } else {
         onNotify(
           'err',
-          `NextSMS test imeshindwa (${res.errorCode || 'ERR'}): ${res.errorSummary || 'Angalia mipangilio ya NextSMS API.'}`
+          `NextSMS ${label} test imeshindwa (${res.errorCode || 'ERR'}): ${res.errorSummary || 'Angalia mipangilio ya NextSMS API.'}`
         );
       }
       const logsRes = await fetchOtpDeliveryLogs(token, 25);
@@ -289,17 +322,31 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-          {nextsms?.configured ? (
+          {nextsms?.activeOtpChannel === 'sms' ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              NextSMS Connected
+              Active: SMS ({nextsms.smsSenderId})
+            </span>
+          ) : nextsms?.activeOtpChannel === 'whatsapp' ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Active: WhatsApp v2
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
               <AlertTriangle className="w-3.5 h-3.5" />
-              NextSMS Secrets Missing
+              NextSMS Not Active
             </span>
           )}
+          <span
+            className={`px-2.5 py-1 rounded-full border ${
+              nextsms?.configured
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/50'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/50'
+            }`}
+          >
+            WhatsApp: {nextsms?.configured ? 'Ready' : 'Pending / Unset'}
+          </span>
           <span
             className={`px-2.5 py-1 rounded-full border ${
               nextsms?.callbackTokenConfigured
@@ -355,13 +402,27 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
           </span>
           <span
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
+              nextsms?.smsOtpEnabled && nextsms?.smsConfigured
+                ? 'border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30'
+                : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 bg-white/60 dark:bg-white/[0.03]'
+            }`}
+          >
+            {nextsms?.smsOtpEnabled && nextsms?.smsConfigured ? (
+              <CheckCircle2 className="w-3 h-3" />
+            ) : (
+              <AlertTriangle className="w-3 h-3" />
+            )}
+            SMS OTP: {nextsms?.smsOtpEnabled ? (nextsms.hasSmsSenderId ? 'ON' : 'Sender ID Missing') : 'OFF'}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
               nextsms?.hasAuthTemplate
                 ? 'border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30'
                 : 'border-amber-200 dark:border-amber-800/50 text-amber-700 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30'
             }`}
           >
             {nextsms?.hasAuthTemplate ? <CheckCircle2 className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
-            Auth Template
+            WA Template
           </span>
           <span
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
@@ -370,8 +431,81 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
                 : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 bg-white/60 dark:bg-white/[0.03]'
             }`}
           >
-            Sender ID: {nextsms?.hasSender ? 'Set' : 'Optional'}
+            WA From: {nextsms?.hasSender ? 'Set' : 'Optional'}
           </span>
+        </div>
+
+        {/* NextSMS SMS OTP (Sender ID) — Use immediately while WhatsApp is pending */}
+        <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={smsOtpEnabledInput}
+                onChange={(e) => setSmsOtpEnabledInput(e.target.checked)}
+                className="rounded border-emerald-400 w-4 h-4 accent-emerald-600"
+              />
+              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                Washa SMS OTP (NextSMS Sender ID)
+              </span>
+            </label>
+            <span className="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200">
+              {smsOtpEnabledInput ? 'Inatumika Sasa' : 'Imezimwa'}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-600 dark:text-slate-300">
+            Tumia SMS OTP kupitia Sender ID yako iliyoidhinishwa wakati WhatsApp template bado iko <strong>pending</strong>. Ikiwa ON, OTP zote (Admin Login, User Signup/Login/Reset) zitatumwa kwa SMS mara moja kupitia <code className="font-mono">/api/sms/v1/text/single</code>.
+          </p>
+          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                SMS Sender ID *
+              </label>
+              <input
+                type="text"
+                value={smsSenderIdInput}
+                onChange={(e) => setSmsSenderIdInput(e.target.value)}
+                placeholder="mfano: SELVIX au NEXTSMS"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                SMS Live Endpoint Path
+              </label>
+              <input
+                type="text"
+                value={smsLivePathInput}
+                onChange={(e) => setSmsLivePathInput(e.target.value)}
+                placeholder="/api/sms/v1/text/single"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                SMS Test Endpoint Path
+              </label>
+              <input
+                type="text"
+                value={smsTestPathInput}
+                onChange={(e) => setSmsTestPathInput(e.target.value)}
+                placeholder="/api/sms/v1/test/text/single"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+              />
+            </div>
+            <div className="space-y-1 md:col-span-2 lg:col-span-4">
+              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                SMS OTP Message Template (lazima iwe na <code className="font-mono">{'{{code}}'}</code>)
+              </label>
+              <input
+                type="text"
+                value={smsMessageTemplateInput}
+                onChange={(e) => setSmsMessageTemplateInput(e.target.value)}
+                placeholder="Selvix AI Builder: Code yako ya uthibitisho ni {{code}}. Itaisha baada ya dakika 5."
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
+              />
+            </div>
+          </div>
         </div>
 
         {/* Inputs Grid */}
@@ -669,7 +803,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
             <span>Save NextSMS API Configuration</span>
           </button>
           <span className="text-[11px] text-slate-500">
-            Baada ya kuhifadhi, bonyeza <strong>Test NextSMS</strong> hapo chini kuthibitisha utumaji wa WhatsApp OTP.
+            Baada ya kuhifadhi, bonyeza <strong>Test SMS OTP</strong> (au <strong>Test WhatsApp</strong>) hapo chini kuthibitisha utumaji.
           </span>
         </div>
       </div>
@@ -686,10 +820,10 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
           <div className="space-y-0.5">
             <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
               <MessageSquare className="w-3.5 h-3.5 text-emerald-500" />
-              WhatsApp OTP (NextSMS)
+              Phone OTP (SMS / WhatsApp)
             </div>
             <div className="text-[11px] text-slate-500">
-              Tuma code kwenye WhatsApp kupitia NextSMS v2.
+              Tuma code kwenye simu kupitia channel iliyo active (SMS Sender ID au WhatsApp v2).
             </div>
           </div>
         </label>
@@ -880,12 +1014,21 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
           />
           <button
             type="button"
-            onClick={() => void handleTestNextSms()}
+            onClick={() => void handleTestNextSms('sms')}
             disabled={testing}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 text-xs font-semibold disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
           >
             {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-            <span>Test NextSMS</span>
+            <span>Test SMS OTP</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleTestNextSms('whatsapp')}
+            disabled={testing}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] text-slate-700 dark:text-slate-300 text-xs font-semibold disabled:opacity-50"
+          >
+            {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+            <span>Test WhatsApp</span>
           </button>
         </div>
       </div>
@@ -926,7 +1069,11 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
                 {logs.map((log) => (
                   <tr key={log.id}>
                     <td className="py-1.5 pr-3 font-medium">
-                      {log.provider === 'nextsms_whatsapp' ? 'WhatsApp' : 'Email'}
+                      {log.provider === 'nextsms_sms'
+                        ? 'SMS'
+                        : log.provider === 'nextsms_whatsapp'
+                          ? 'WhatsApp'
+                          : 'Email'}
                       {log.isTest ? ' (test)' : ''}
                     </td>
                     <td className="py-1.5 pr-3 font-mono">{log.destinationMasked}</td>
