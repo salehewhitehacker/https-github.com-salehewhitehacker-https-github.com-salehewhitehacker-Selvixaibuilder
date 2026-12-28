@@ -479,7 +479,24 @@ export async function getAdminMfaSettings(): Promise<AdminMfaSettingsPublicDTO> 
   try {
     const rows = await withRlsContext('system', 'system_auth', async (tx) => {
       return tx
-        .select()
+        .select({
+          id: adminMfaSettings.id,
+          whatsappOtpEnabled: adminMfaSettings.whatsappOtpEnabled,
+          emailOtpEnabled: adminMfaSettings.emailOtpEnabled,
+          requireBothChannels: adminMfaSettings.requireBothChannels,
+          otpExpiryMinutes: adminMfaSettings.otpExpiryMinutes,
+          resendCooldownSec: adminMfaSettings.resendCooldownSec,
+          primaryWhatsappEncrypted: adminMfaSettings.primaryWhatsappEncrypted,
+          primaryWhatsappMasked: adminMfaSettings.primaryWhatsappMasked,
+          backupWhatsappEncrypted: adminMfaSettings.backupWhatsappEncrypted,
+          backupWhatsappMasked: adminMfaSettings.backupWhatsappMasked,
+          backupEmailEncrypted: adminMfaSettings.backupEmailEncrypted,
+          backupEmailMasked: adminMfaSettings.backupEmailMasked,
+          loginAlertWhatsappEnabled: adminMfaSettings.loginAlertWhatsappEnabled,
+          loginAlertEmailEnabled: adminMfaSettings.loginAlertEmailEnabled,
+          updatedBy: adminMfaSettings.updatedBy,
+          updatedAt: adminMfaSettings.updatedAt,
+        })
         .from(adminMfaSettings)
         .where(eq(adminMfaSettings.id, 'default'))
         .limit(1);
@@ -555,7 +572,22 @@ export async function updateAdminMfaSettings(params: {
 }): Promise<AdminMfaSettingsPublicDTO> {
   await withRlsContext(params.actorUid, 'super_admin', async (tx) => {
     const existingRows = await tx
-      .select()
+      .select({
+        id: adminMfaSettings.id,
+        whatsappOtpEnabled: adminMfaSettings.whatsappOtpEnabled,
+        emailOtpEnabled: adminMfaSettings.emailOtpEnabled,
+        requireBothChannels: adminMfaSettings.requireBothChannels,
+        otpExpiryMinutes: adminMfaSettings.otpExpiryMinutes,
+        resendCooldownSec: adminMfaSettings.resendCooldownSec,
+        primaryWhatsappEncrypted: adminMfaSettings.primaryWhatsappEncrypted,
+        primaryWhatsappMasked: adminMfaSettings.primaryWhatsappMasked,
+        backupWhatsappEncrypted: adminMfaSettings.backupWhatsappEncrypted,
+        backupWhatsappMasked: adminMfaSettings.backupWhatsappMasked,
+        backupEmailEncrypted: adminMfaSettings.backupEmailEncrypted,
+        backupEmailMasked: adminMfaSettings.backupEmailMasked,
+        loginAlertWhatsappEnabled: adminMfaSettings.loginAlertWhatsappEnabled,
+        loginAlertEmailEnabled: adminMfaSettings.loginAlertEmailEnabled,
+      })
       .from(adminMfaSettings)
       .where(eq(adminMfaSettings.id, 'default'))
       .limit(1);

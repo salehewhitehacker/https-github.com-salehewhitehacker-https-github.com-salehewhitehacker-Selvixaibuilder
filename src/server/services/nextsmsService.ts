@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { desc, eq } from 'drizzle-orm';
-import { withRlsContext } from '../../db/index.ts';
+import { ensureAdminMfaNextSmsColumn, withRlsContext } from '../../db/index.ts';
 import { adminMfaSettings, otpDeliveryLogs } from '../../db/schema.ts';
 import {
   constantTimeCompare,
@@ -235,6 +235,19 @@ export function invalidateNextSmsConfigCache(): void {
   cachedDbConfig = null;
 }
 
+function isMissingNextSmsColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; message?: unknown; cause?: unknown };
+  if (record.code === '42703') return true;
+  if (
+    typeof record.message === 'string' &&
+    record.message.toLowerCase().includes('nextsms_config_encrypted')
+  ) {
+    return true;
+  }
+  return record.cause ? isMissingNextSmsColumnError(record.cause) : false;
+}
+
 async function loadStoredNextSmsConfigFromDb(): Promise<NextSmsStoredConfig | null> {
   const now = Date.now();
   if (cachedDbConfig && now - cachedDbConfig.fetchedAt < CONFIG_CACHE_TTL_MS) {
@@ -265,7 +278,10 @@ async function loadStoredNextSmsConfigFromDb(): Promise<NextSmsStoredConfig | nu
         : null;
     cachedDbConfig = { value: result, fetchedAt: now };
     return result;
-  } catch {
+  } catch (err) {
+    if (isMissingNextSmsColumnError(err)) {
+      await ensureAdminMfaNextSmsColumn();
+    }
     return null;
   }
 }
@@ -528,6 +544,13 @@ export async function saveNextSmsCredentials(
   if (typeof patch.testMode === 'boolean') {
     next.testMode = patch.testMode;
     updatedFields.push('testMode');
+  }
+
+  const columnReady = await ensureAdminMfaNextSmsColumn();
+  if (!columnReady) {
+    throw new Error(
+      'Safu ya database "nextsms_config_encrypted" haipo bado kwenye table admin_mfa_settings. Endesha migration 0003_admin_mfa_nextsms_config.sql (ALTER TABLE IF EXISTS public.admin_mfa_settings ADD COLUMN IF NOT EXISTS nextsms_config_encrypted TEXT;) kwenye database yako kisha jaribu tena.'
+    );
   }
 
   const encrypted = encryptSecret(JSON.stringify(next));

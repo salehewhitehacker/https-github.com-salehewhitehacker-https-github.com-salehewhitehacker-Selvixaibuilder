@@ -476,12 +476,13 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
                 (table_name = 'workspace_integrations_catalog' AND column_name = 'provider_rules_url') OR
                 (table_name = 'workspace_integrations_catalog' AND column_name = 'credentials_url') OR
                 (table_name = 'user_auth_accounts' AND column_name = 'phone_normalized') OR
-                (table_name = 'user_auth_accounts' AND column_name = 'phone_verified')
+                (table_name = 'user_auth_accounts' AND column_name = 'phone_verified') OR
+                (table_name = 'admin_mfa_settings' AND column_name = 'nextsms_config_encrypted')
               )) AS col_cnt`
       );
       const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
       const colCount = checkRes.rows[0]?.col_cnt ?? 0;
-      if (tblCount >= 25 && colCount >= 21) {
+      if (tblCount >= 25 && colCount >= 22) {
         global._dbSchemaVerified = true;
         return;
       }
@@ -1058,6 +1059,59 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
 
   global._dbSchemaPromise = schemaPromise;
   return schemaPromise;
+}
+
+let nextSmsColumnEnsured = false;
+let nextSmsColumnRetryAfter = 0;
+
+/**
+ * Ensures the additive `nextsms_config_encrypted` column exists on `public.admin_mfa_settings`.
+ * Safe and idempotent; returns false if the database role lacks DDL permission or table is missing.
+ */
+export async function ensureAdminMfaNextSmsColumn(): Promise<boolean> {
+  if (nextSmsColumnEnsured) return true;
+  if (!isDatabaseConfigured()) return false;
+  if (Date.now() < nextSmsColumnRetryAfter) return false;
+
+  try {
+    const check = await activePool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'admin_mfa_settings'
+           AND column_name = 'nextsms_config_encrypted'
+       ) AS exists`
+    );
+    if (check.rows[0]?.exists) {
+      nextSmsColumnEnsured = true;
+      return true;
+    }
+
+    await activePool.query(
+      `ALTER TABLE IF EXISTS public.admin_mfa_settings ADD COLUMN IF NOT EXISTS nextsms_config_encrypted TEXT;`
+    );
+    const verify = await activePool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'admin_mfa_settings'
+           AND column_name = 'nextsms_config_encrypted'
+       ) AS exists`
+    );
+    if (verify.rows[0]?.exists) {
+      nextSmsColumnEnsured = true;
+      return true;
+    }
+    return false;
+  } catch (err) {
+    // Retry at most once per 60s when DB role cannot run ALTER TABLE
+    nextSmsColumnRetryAfter = Date.now() + 60_000;
+    console.warn(
+      '[PostgreSQL NextSMS Column Check]',
+      formatPostgresConnectionError(err)
+    );
+    return false;
+  }
 }
 
 /**
