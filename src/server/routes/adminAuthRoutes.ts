@@ -34,6 +34,8 @@ import {
 import { ensureWelcomeNotificationForUser } from '../services/admin/notificationService.ts';
 import { parseUserAgent, recordSecurityEvent } from '../services/admin/enterpriseTelemetryService.ts';
 import {
+  fetchNextSmsBalance,
+  fetchNextSmsDashboardSnapshot,
   getNextSmsConfigStatus,
   listRecentOtpDeliveryLogs,
   maskEmailAddress,
@@ -2897,7 +2899,7 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
       Promise.race([
         waVerifyPromise,
         new Promise<{ ok: boolean }>((resolve) =>
-          setTimeout(() => resolve({ ok: false }), 3500)
+          setTimeout(() => resolve({ ok: false }), 6000)
         ),
       ]),
     ]);
@@ -5542,6 +5544,7 @@ adminAuthRouter.post(
         channel: result.channel || rawChannel,
         maskedPhone: maskPhoneNumber(targetPhone),
         providerMessageId: result.providerMessageId,
+        smsCount: result.smsCount ?? 0,
         errorCode: result.errorCode,
         errorSummary: result.errorSummary,
         isTest: result.isTest,
@@ -5549,6 +5552,56 @@ adminAuthRouter.post(
     } catch (err) {
       console.error('[NextSMS Test Dispatch Error]', err);
       res.status(500).json({ error: 'NextSMS test dispatch failed.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/auth/mfa/nextsms-balance
+ * Super Admin only: quick live credit balance fetch from NextSMS API.
+ */
+adminAuthRouter.get(
+  '/mfa/nextsms-balance',
+  requireAdminAuth,
+  requireAdminRole(['super_admin']),
+  async (_req: AdminRequest, res: Response) => {
+    try {
+      const balance = await fetchNextSmsBalance();
+      res.status(200).json({ balance });
+    } catch (err) {
+      console.error('[NextSMS Balance Error]', err);
+      res.status(500).json({ error: 'Imeshindikana kusoma salio la NextSMS.' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/auth/mfa/nextsms-dashboard
+ * Super Admin only: live NextSMS balance, remote SMS history, credits used, and local OTP metrics.
+ */
+adminAuthRouter.get(
+  '/mfa/nextsms-dashboard',
+  requireAdminAuth,
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res: Response) => {
+    try {
+      const limit = Number(req.query?.limit || 50);
+      const from = typeof req.query?.from === 'string' ? req.query.from : undefined;
+      const to = typeof req.query?.to === 'string' ? req.query.to : undefined;
+      const sentSince = typeof req.query?.sentSince === 'string' ? req.query.sentSince : undefined;
+      const sentUntil = typeof req.query?.sentUntil === 'string' ? req.query.sentUntil : undefined;
+
+      const dashboard = await fetchNextSmsDashboardSnapshot({
+        limit,
+        from,
+        to,
+        sentSince,
+        sentUntil,
+      });
+      res.status(200).json({ dashboard });
+    } catch (err) {
+      console.error('[NextSMS Dashboard Error]', err);
+      res.status(500).json({ error: 'Imeshindikana kupakia takwimu za NextSMS.' });
     }
   }
 );

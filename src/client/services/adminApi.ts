@@ -209,10 +209,86 @@ export interface OtpDeliveryLogDTO {
   purpose: string;
   status: string;
   isTest: boolean;
+  smsCount?: number;
+  senderId?: string | null;
+  statusGroup?: string | null;
   errorCode: string | null;
   errorSummary: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface NextSmsBalanceDTO {
+  ok: boolean;
+  balance: number | null;
+  currency: string | null;
+  endpointUsed: string | null;
+  authModeUsed: 'bearer' | 'basic' | 'none';
+  errorCode: string | null;
+  errorSummary: string | null;
+  checkedAt: string;
+}
+
+export interface NextSmsRemoteLogItemDTO {
+  messageId: string | null;
+  from: string;
+  toMasked: string;
+  textPreview: string;
+  sentAt: string | null;
+  doneAt: string | null;
+  smsCount: number;
+  statusGroup: string;
+  statusName: string;
+  statusDescription: string;
+  source: 'logs' | 'reports';
+}
+
+export interface NextSmsDashboardDTO {
+  config: NextSmsConfigStatusDTO;
+  balance: NextSmsBalanceDTO;
+  remoteLogs: {
+    ok: boolean;
+    endpointUsed: string | null;
+    items: NextSmsRemoteLogItemDTO[];
+    summary: {
+      totalMessages: number;
+      totalCreditsUsed: number;
+      todayCreditsUsed: number;
+      deliveredCount: number;
+      pendingCount: number;
+      failedCount: number;
+    };
+    errorCode: string | null;
+    errorSummary: string | null;
+    checkedAt: string;
+  };
+  localMetrics: {
+    totalRecords: number;
+    totalSent: number;
+    delivered: number;
+    failed: number;
+    testMode: number;
+    successRatePercent: number;
+    todaySent: number;
+    todayCreditsUsed: number;
+    totalCreditsUsed: number;
+    byChannel: {
+      sms: { sent: number; failed: number; testMode: number; creditsUsed: number };
+      whatsapp: { sent: number; failed: number; testMode: number };
+      email: { sent: number; failed: number };
+    };
+    recentDaily: Array<{
+      date: string;
+      label: string;
+      smsSent: number;
+      smsCredits: number;
+      waSent: number;
+      emailSent: number;
+      failed: number;
+    }>;
+  };
+  recentDeliveryLogs: OtpDeliveryLogDTO[];
+  generatedAt: string;
 }
 
 export async function getAdminAuthStatus(): Promise<{
@@ -384,6 +460,34 @@ export async function fetchOtpDeliveryLogs(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to load OTP delivery logs.');
+  return data;
+}
+
+export async function fetchNextSmsBalance(token: string): Promise<{ balance: NextSmsBalanceDTO }> {
+  const res = await fetch('/api/admin/auth/mfa/nextsms-balance', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Imeshindikana kusoma salio la NextSMS.');
+  return data;
+}
+
+export async function fetchNextSmsDashboard(
+  token: string,
+  params?: { limit?: number; from?: string; to?: string; sentSince?: string; sentUntil?: string }
+): Promise<{ dashboard: NextSmsDashboardDTO }> {
+  const qs = new URLSearchParams();
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.from) qs.set('from', params.from);
+  if (params?.to) qs.set('to', params.to);
+  if (params?.sentSince) qs.set('sentSince', params.sentSince);
+  if (params?.sentUntil) qs.set('sentUntil', params.sentUntil);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`/api/admin/auth/mfa/nextsms-dashboard${suffix}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Imeshindikana kupakia takwimu za NextSMS.');
   return data;
 }
 

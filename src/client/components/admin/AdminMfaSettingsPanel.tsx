@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  BarChart3,
   Check,
   CheckCircle2,
+  Coins,
   Copy,
   Eye,
   EyeOff,
+  History,
   KeyRound,
   Loader2,
   Mail,
@@ -17,14 +21,32 @@ import {
 } from 'lucide-react';
 import {
   fetchAdminMfaSettings,
+  fetchNextSmsDashboard,
   fetchOtpDeliveryLogs,
   testNextSmsDispatch,
   updateAdminMfaSettings,
   updateNextSmsConfig,
   type AdminMfaSettingsDTO,
   type NextSmsConfigStatusDTO,
+  type NextSmsDashboardDTO,
   type OtpDeliveryLogDTO,
 } from '../../services/adminApi.ts';
+
+function computeSmsSegmentsClient(text: string): { length: number; isGsm7: boolean; segments: number } {
+  const rendered = text.replace(/\{\{code\}\}/g, '123456');
+  const isGsm7 = /^[\x0A\x0D\x20-\x5F\x61-\x7E€£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉäöñüà¡¿§^{}\\[~\]|]*$/.test(
+    rendered
+  );
+  const length = rendered.length;
+  const segments = isGsm7
+    ? length <= 160
+      ? 1
+      : Math.ceil(length / 153)
+    : length <= 70
+      ? 1
+      : Math.ceil(length / 67);
+  return { length, isGsm7, segments };
+}
 
 interface AdminMfaSettingsPanelProps {
   token: string;
@@ -50,7 +72,12 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
 
   const [settings, setSettings] = useState<AdminMfaSettingsDTO | null>(null);
   const [nextsms, setNextsms] = useState<NextSmsConfigStatusDTO | null>(null);
+  const [dashboard, setDashboard] = useState<NextSmsDashboardDTO | null>(null);
+  const [loadingDashboard, setLoadingDashboard] = useState(false);
   const [logs, setLogs] = useState<OtpDeliveryLogDTO[]>([]);
+  const [historyTab, setHistoryTab] = useState<'remote' | 'local'>('remote');
+  const [filterFromDate, setFilterFromDate] = useState('');
+  const [filterToDate, setFilterToDate] = useState('');
 
   // MFA destination inputs (never pre-populate unmasked phones/emails)
   const [primaryWhatsappInput, setPrimaryWhatsappInput] = useState('');
@@ -105,18 +132,46 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
     setTestModeInput(Boolean(cfg.testMode));
   }, []);
 
+  const loadDashboard = useCallback(
+    async (opts?: { sentSince?: string; sentUntil?: string; notifyOnError?: boolean }) => {
+      setLoadingDashboard(true);
+      try {
+        const res = await fetchNextSmsDashboard(token, {
+          limit: 50,
+          sentSince: opts?.sentSince || undefined,
+          sentUntil: opts?.sentUntil || undefined,
+        });
+        setDashboard(res.dashboard);
+        setNextsms(res.dashboard.config);
+        setLogs(res.dashboard.recentDeliveryLogs || []);
+      } catch (err) {
+        if (opts?.notifyOnError) {
+          onNotifyRef.current(
+            'err',
+            err instanceof Error ? err.message : 'Imeshindikana kupakia takwimu za NextSMS.'
+          );
+        }
+      } finally {
+        setLoadingDashboard(false);
+      }
+    },
+    [token]
+  );
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setLoadError('');
     try {
       const [mfaRes, logsRes] = await Promise.all([
         fetchAdminMfaSettings(token),
-        fetchOtpDeliveryLogs(token, 25).catch(() => ({ logs: [] as OtpDeliveryLogDTO[] })),
+        fetchOtpDeliveryLogs(token, 40).catch(() => ({ logs: [] as OtpDeliveryLogDTO[] })),
       ]);
       setSettings(mfaRes.settings);
       setNextsms(mfaRes.nextsms);
       hydrateNextSmsForm(mfaRes.nextsms);
       setLogs(Array.isArray(logsRes.logs) ? logsRes.logs : []);
+      // Load live NextSMS credits/history asynchronously so config form never blocks
+      void loadDashboard();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load MFA settings.';
       setLoadError(msg);
@@ -124,7 +179,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [token, hydrateNextSmsForm]);
+  }, [token, hydrateNextSmsForm, loadDashboard]);
 
   useEffect(() => {
     void loadData();
@@ -197,6 +252,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
             ? 'Mipangilio ya NextSMS WhatsApp v2 imehifadhiwa na iko tayari kutumika!'
             : 'Mipangilio imehifadhiwa. Washa SMS OTP (weka Sender ID + API Token/User+Pass) au kamilisha WhatsApp Template.'
       );
+      void loadDashboard({ sentSince: filterFromDate, sentUntil: filterToDate });
     } catch (err) {
       onNotify(
         'err',
@@ -252,7 +308,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
       if (res.ok) {
         onNotify(
           'ok',
-          `NextSMS ${label} test imefanikiwa kwenda ${res.maskedPhone} (${res.status}).`
+          `NextSMS ${label} test imefanikiwa kwenda ${res.maskedPhone} (${res.status}${res.isTest ? ' — haikukata credit' : ''}).`
         );
       } else {
         onNotify(
@@ -260,8 +316,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
           `NextSMS ${label} test imeshindwa (${res.errorCode || 'ERR'}): ${res.errorSummary || 'Angalia mipangilio ya NextSMS API.'}`
         );
       }
-      const logsRes = await fetchOtpDeliveryLogs(token, 25);
-      setLogs(logsRes.logs || []);
+      void loadDashboard({ sentSince: filterFromDate, sentUntil: filterToDate });
     } catch (err) {
       onNotify('err', err instanceof Error ? err.message : 'NextSMS test failed.');
     } finally {
@@ -272,10 +327,11 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
   const handleRefreshLogs = async () => {
     setRefreshingLogs(true);
     try {
-      const logsRes = await fetchOtpDeliveryLogs(token, 25);
-      setLogs(logsRes.logs || []);
-    } catch (err) {
-      onNotify('err', err instanceof Error ? err.message : 'Failed to refresh delivery logs.');
+      await loadDashboard({
+        sentSince: filterFromDate,
+        sentUntil: filterToDate,
+        notifyOnError: true,
+      });
     } finally {
       setRefreshingLogs(false);
     }
@@ -357,6 +413,193 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
             Callback Token: {nextsms?.callbackTokenConfigured ? 'Active' : 'Unset'}
           </span>
         </div>
+      </div>
+
+      {/* Live NextSMS Credits, Usage & OTP Health Dashboard */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+            <BarChart3 className="w-4 h-4 text-emerald-500" />
+            <span>NextSMS Credits &amp; OTP Usage Dashboard</span>
+            {dashboard?.balance.ok && dashboard.balance.authModeUsed !== 'none' && (
+              <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40">
+                Live ({dashboard.balance.authModeUsed})
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              void loadDashboard({
+                sentSince: filterFromDate,
+                sentUntil: filterToDate,
+                notifyOnError: true,
+              })
+            }
+            disabled={loadingDashboard}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16] hover:bg-slate-100 dark:hover:bg-white/10 text-[11px] font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingDashboard ? 'animate-spin' : ''}`} />
+            <span>Refresh Salio &amp; Historia</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* KPI 1: Credits Remaining */}
+          <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/40 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+              <span>Salio la Credits</span>
+              <Coins className="w-3.5 h-3.5" />
+            </div>
+            <div className="text-xl font-bold font-mono text-slate-900 dark:text-white">
+              {loadingDashboard && !dashboard ? (
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-500 my-1" />
+              ) : dashboard?.balance.ok && dashboard.balance.balance !== null ? (
+                dashboard.balance.balance.toLocaleString()
+              ) : (
+                '—'
+              )}
+            </div>
+            <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
+              {dashboard?.balance.ok ? (
+                dashboard.balance.balance !== null && dashboard.balance.balance < 50 ? (
+                  <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                    Salio liko chini — ongeza credits
+                  </span>
+                ) : (
+                  `${dashboard.balance.currency || 'SMS'} credits zilizobaki`
+                )
+              ) : (
+                dashboard?.balance.errorSummary || 'Weka NextSMS credentials'
+              )}
+            </div>
+          </div>
+
+          {/* KPI 2: Credits Used */}
+          <div className="rounded-xl border border-blue-200/80 dark:border-blue-800/40 bg-blue-50/50 dark:bg-blue-950/20 p-3.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-blue-800 dark:text-blue-300">
+              <span>Credits Zilizotumika</span>
+              <Activity className="w-3.5 h-3.5" />
+            </div>
+            <div className="text-xl font-bold font-mono text-slate-900 dark:text-white">
+              {dashboard?.remoteLogs.ok
+                ? dashboard.remoteLogs.summary.totalCreditsUsed.toLocaleString()
+                : (dashboard?.localMetrics.totalCreditsUsed ?? 0).toLocaleString()}
+            </div>
+            <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
+              {dashboard?.remoteLogs.ok
+                ? `Leo: ${dashboard.remoteLogs.summary.todayCreditsUsed} • Kutoka NextSMS`
+                : `Leo: ${dashboard?.localMetrics.todayCreditsUsed ?? 0} • Makisio ya DB`}
+            </div>
+          </div>
+
+          {/* KPI 3: Total Sent */}
+          <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#060B16] p-3.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              <span>OTP Zilizotumwa</span>
+              <MessageSquare className="w-3.5 h-3.5 text-indigo-500" />
+            </div>
+            <div className="text-xl font-bold font-mono text-slate-900 dark:text-white">
+              {(dashboard?.localMetrics.totalSent ?? 0).toLocaleString()}
+            </div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              SMS: {dashboard?.localMetrics.byChannel.sms.sent ?? 0} • WA:{' '}
+              {dashboard?.localMetrics.byChannel.whatsapp.sent ?? 0} • Email:{' '}
+              {dashboard?.localMetrics.byChannel.email.sent ?? 0}
+            </div>
+          </div>
+
+          {/* KPI 4: Delivery / Success Rate */}
+          <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#060B16] p-3.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              <span>Mafanikio (OTP)</span>
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+            </div>
+            <div className="text-xl font-bold font-mono text-slate-900 dark:text-white">
+              {dashboard ? `${dashboard.localMetrics.successRatePercent}%` : '—'}
+            </div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              {(dashboard?.localMetrics.failed ?? 0) > 0 ? (
+                <span className="text-red-600 dark:text-red-400 font-semibold">
+                  Zilizoshindwa: {dashboard?.localMetrics.failed}
+                </span>
+              ) : (
+                `Zilizoshindwa: 0 • Tests: ${dashboard?.localMetrics.testMode ?? 0}`
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Balance/Logs API diagnostic banner when NextSMS returns an error */}
+        {dashboard &&
+          ((!dashboard.balance.ok && dashboard.balance.errorCode !== 'NOT_CONFIGURED') ||
+            (!dashboard.remoteLogs.ok && dashboard.remoteLogs.errorCode !== 'NOT_CONFIGURED')) && (
+            <div className="rounded-lg border border-amber-200 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                {!dashboard.balance.ok && dashboard.balance.errorSummary && (
+                  <div>
+                    <strong>Salio:</strong> {dashboard.balance.errorSummary}
+                  </div>
+                )}
+                {!dashboard.remoteLogs.ok && dashboard.remoteLogs.errorSummary && (
+                  <div>
+                    <strong>Historia:</strong> {dashboard.remoteLogs.errorSummary}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+        {/* 7-day OTP & SMS credit trend */}
+        {dashboard && dashboard.localMetrics.recentDaily.length > 0 && (
+          <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/50 dark:bg-[#060B16] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-[11px]">
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                Matumizi ya Siku 7 Zilizopita (OTP &amp; Credits)
+              </span>
+              <span className="text-[10px] text-slate-500">
+                Leo: {dashboard.localMetrics.todaySent} OTP / {dashboard.localMetrics.todayCreditsUsed} credits
+              </span>
+            </div>
+            <div className="grid grid-cols-7 gap-2 items-end h-16">
+              {(() => {
+                const days = dashboard.localMetrics.recentDaily;
+                const maxVal = Math.max(
+                  1,
+                  ...days.map((d) => d.smsSent + d.waSent + d.emailSent + d.failed)
+                );
+                return days.map((day) => {
+                  const total = day.smsSent + day.waSent + day.emailSent + day.failed;
+                  const pct = Math.max(total > 0 ? 18 : 6, Math.round((total / maxVal) * 100));
+                  return (
+                    <div
+                      key={day.date}
+                      className="flex flex-col items-center justify-end h-full gap-1"
+                      title={`${day.label}: SMS ${day.smsSent} (${day.smsCredits} cr), WA ${day.waSent}, Email ${day.emailSent}, Failed ${day.failed}`}
+                    >
+                      <div className="w-full flex items-end justify-center h-10">
+                        <div
+                          className={`w-full max-w-[28px] rounded-t-md transition-all ${
+                            day.failed > 0 && day.smsSent === 0
+                              ? 'bg-red-400/80 dark:bg-red-500/70'
+                              : total > 0
+                                ? 'bg-emerald-500/85 dark:bg-emerald-400/80'
+                                : 'bg-slate-200 dark:bg-white/10'
+                          }`}
+                          style={{ height: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="text-[9px] font-mono text-slate-500 leading-none">
+                        {day.label.split(' ')[1] || day.label}
+                      </span>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* NextSMS API v2 Credentials Form (Encrypted Server-Side) */}
@@ -494,9 +737,26 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
               />
             </div>
             <div className="space-y-1 md:col-span-2 lg:col-span-4">
-              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                SMS OTP Message Template (lazima iwe na <code className="font-mono">{'{{code}}'}</code>)
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                  SMS OTP Message Template (lazima iwe na <code className="font-mono">{'{{code}}'}</code>)
+                </label>
+                {(() => {
+                  const seg = computeSmsSegmentsClient(smsMessageTemplateInput);
+                  return (
+                    <span
+                      className={`text-[10px] font-mono font-semibold ${
+                        seg.segments > 1
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {seg.length} chars • {seg.isGsm7 ? 'GSM-7' : 'Unicode'} • {seg.segments}{' '}
+                      {seg.segments === 1 ? 'credit/OTP' : 'credits/OTP'}
+                    </span>
+                  );
+                })()}
+              </div>
               <input
                 type="text"
                 value={smsMessageTemplateInput}
@@ -1016,10 +1276,14 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
             type="button"
             onClick={() => void handleTestNextSms('sms')}
             disabled={testing}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-white text-xs font-semibold disabled:opacity-50 ${
+              testModeInput
+                ? 'border-amber-400 bg-amber-600 hover:bg-amber-700'
+                : 'border-emerald-300 dark:border-emerald-700/60 bg-emerald-600 hover:bg-emerald-700'
+            }`}
           >
             {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-            <span>Test SMS OTP</span>
+            <span>{testModeInput ? 'Test SMS (Dry-run)' : 'Test SMS OTP (Live)'}</span>
           </button>
           <button
             type="button"
@@ -1033,33 +1297,154 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
         </div>
       </div>
 
-      {/* Delivery Logs */}
-      <div className="border-t border-slate-200 dark:border-white/10 pt-4 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-            Recent OTP Delivery &amp; Callback Logs ({logs.length})
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleRefreshLogs()}
-            disabled={refreshingLogs}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B57D0] hover:text-blue-500 disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3 h-3 ${refreshingLogs ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+      {/* Tabbed History: Live NextSMS Logs & Local OTP Delivery Logs */}
+      <div className="border-t border-slate-200 dark:border-white/10 pt-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setHistoryTab('remote')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                historyTab === 'remote'
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-slate-50 dark:bg-[#060B16] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>
+                Historia ya NextSMS ({dashboard?.remoteLogs.items.length ?? 0})
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryTab('local')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                historyTab === 'local'
+                  ? 'bg-[#0B57D0] text-white border-[#0B57D0]'
+                  : 'bg-slate-50 dark:bg-[#060B16] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>OTP Logs ({logs.length})</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {historyTab === 'remote' && (
+              <>
+                <input
+                  type="date"
+                  value={filterFromDate}
+                  onChange={(e) => setFilterFromDate(e.target.value)}
+                  className="px-2 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                  title="Kuanzia tarehe"
+                />
+                <input
+                  type="date"
+                  value={filterToDate}
+                  onChange={(e) => setFilterToDate(e.target.value)}
+                  className="px-2 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#060B16]"
+                  title="Hadi tarehe"
+                />
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleRefreshLogs()}
+              disabled={refreshingLogs || loadingDashboard}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B57D0] hover:text-blue-500 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${refreshingLogs || loadingDashboard ? 'animate-spin' : ''}`}
+              />
+              Refresh
+            </button>
+          </div>
         </div>
 
-        {logs.length === 0 ? (
+        {historyTab === 'remote' ? (
+          loadingDashboard && !dashboard ? (
+            <div className="flex items-center gap-2 text-xs text-slate-500 py-3">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+              <span>Inapakia historia ya SMS kutoka NextSMS API...</span>
+            </div>
+          ) : !dashboard?.remoteLogs.ok ? (
+            <div className="rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#060B16] p-3 text-xs text-slate-600 dark:text-slate-300">
+              {dashboard?.remoteLogs.errorSummary ||
+                'Weka API Token au Username/Password ya NextSMS kuona historia ya SMS na credits zilizotumika.'}
+            </div>
+          ) : dashboard.remoteLogs.items.length === 0 ? (
+            <p className="text-xs text-slate-500 py-2">
+              Hakuna ujumbe uliopatikana kutoka NextSMS ({dashboard.remoteLogs.endpointUsed || 'logs'}).
+            </p>
+          ) : (
+            <div className="overflow-x-auto max-h-72">
+              <table className="w-full text-left text-[11px]">
+                <thead className="text-slate-500 border-b border-slate-200 dark:border-white/10">
+                  <tr>
+                    <th className="py-1.5 pr-3">Sender ID</th>
+                    <th className="py-1.5 pr-3">Destination</th>
+                    <th className="py-1.5 pr-3">Status</th>
+                    <th className="py-1.5 pr-3">Credits</th>
+                    <th className="py-1.5 pr-3">Ujumbe (OTP imefichwa)</th>
+                    <th className="py-1.5">Muda</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                  {dashboard.remoteLogs.items.map((item, idx) => {
+                    const g = item.statusGroup.toUpperCase();
+                    const isOk = g.includes('DELIVER') || g.includes('ACCEPT') || g.includes('SENT');
+                    const isFail = g.includes('REJECT') || g.includes('UNDELIV') || g.includes('FAIL');
+                    return (
+                      <tr key={item.messageId || `rem-${idx}`}>
+                        <td className="py-1.5 pr-3 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                          {item.from}
+                        </td>
+                        <td className="py-1.5 pr-3 font-mono">{item.toMasked}</td>
+                        <td className="py-1.5 pr-3">
+                          <span
+                            className={`font-semibold ${
+                              isOk
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : isFail
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                            title={item.statusDescription || item.statusName}
+                          >
+                            {item.statusName || item.statusGroup}
+                          </span>
+                        </td>
+                        <td className="py-1.5 pr-3 font-mono font-semibold text-blue-600 dark:text-blue-400">
+                          {isFail ? '0' : item.smsCount}
+                        </td>
+                        <td className="py-1.5 pr-3 text-slate-500 truncate max-w-[240px]">
+                          {item.textPreview || item.statusDescription || '—'}
+                        </td>
+                        <td className="py-1.5 text-slate-400 whitespace-nowrap">
+                          {(() => {
+                            const d = item.sentAt ? new Date(item.sentAt) : null;
+                            return d && !Number.isNaN(d.getTime()) ? d.toLocaleString() : '—';
+                          })()}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : logs.length === 0 ? (
           <p className="text-xs text-slate-500 py-2">Hakuna kumbukumbu za utumaji wa OTP bado.</p>
         ) : (
-          <div className="overflow-x-auto max-h-56">
+          <div className="overflow-x-auto max-h-72">
             <table className="w-full text-left text-[11px]">
               <thead className="text-slate-500 border-b border-slate-200 dark:border-white/10">
                 <tr>
                   <th className="py-1.5 pr-3">Channel</th>
                   <th className="py-1.5 pr-3">Destination</th>
                   <th className="py-1.5 pr-3">Purpose</th>
+                  <th className="py-1.5 pr-3">Credits</th>
                   <th className="py-1.5 pr-3">Status</th>
                   <th className="py-1.5 pr-3">Detail</th>
                   <th className="py-1.5">Time</th>
@@ -1070,7 +1455,9 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
                   <tr key={log.id}>
                     <td className="py-1.5 pr-3 font-medium">
                       {log.provider === 'nextsms_sms'
-                        ? 'SMS'
+                        ? log.senderId
+                          ? `SMS (${log.senderId})`
+                          : 'SMS'
                         : log.provider === 'nextsms_whatsapp'
                           ? 'WhatsApp'
                           : 'Email'}
@@ -1078,6 +1465,11 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
                     </td>
                     <td className="py-1.5 pr-3 font-mono">{log.destinationMasked}</td>
                     <td className="py-1.5 pr-3 text-slate-500">{log.purpose}</td>
+                    <td className="py-1.5 pr-3 font-mono text-blue-600 dark:text-blue-400">
+                      {log.provider === 'nextsms_sms' && !log.isTest && log.status !== 'failed'
+                        ? log.smsCount || 1
+                        : '—'}
+                    </td>
                     <td className="py-1.5 pr-3">
                       <span
                         className={`font-semibold ${

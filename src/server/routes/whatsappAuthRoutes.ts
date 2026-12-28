@@ -175,12 +175,19 @@ whatsappAuthRouter.post(
       });
 
       if (!existingAccount) {
-        await sendNextSmsOtp({
+        const sendRes = await sendNextSmsOtp({
           toPhone: normalizedPhone,
           otpCode,
           purpose: 'user_register',
           challengeId,
         });
+        if (!sendRes.ok) {
+          console.warn('[Phone Register OTP Dispatch Failed]', {
+            maskedPhone,
+            errorCode: sendRes.errorCode,
+            errorSummary: sendRes.errorSummary,
+          });
+        }
       }
 
       await recordSecurityEvent({
@@ -196,7 +203,7 @@ whatsappAuthRouter.post(
         maskedPhone,
         expiresInSeconds: OTP_EXPIRY_MINUTES * 60,
         resendCooldownSeconds: RESEND_COOLDOWN_SEC,
-        message: `Kama namba ${maskedPhone} inastahili kusajiliwa, tumetuma code ya tarakimu 6 kwenye WhatsApp.`,
+        message: `Kama namba ${maskedPhone} inastahili kusajiliwa, tumetuma code ya tarakimu 6 kwa SMS / WhatsApp.`,
       });
     } catch (err) {
       if (isDatabaseUnavailableError(err)) {
@@ -451,12 +458,19 @@ whatsappAuthRouter.post(
           userAgent,
         });
 
-        await sendNextSmsOtp({
+        const sendRes = await sendNextSmsOtp({
           toPhone: normalizedPhone,
           otpCode,
           purpose: 'user_login',
           challengeId,
         });
+        if (!sendRes.ok) {
+          console.warn('[Phone Login OTP Dispatch Failed]', {
+            maskedPhone,
+            errorCode: sendRes.errorCode,
+            errorSummary: sendRes.errorSummary,
+          });
+        }
       } else {
         // Still record a dummy challenge timestamp to equalize cooldown/timing
         await createOtpChallenge({
@@ -478,7 +492,7 @@ whatsappAuthRouter.post(
         maskedPhone,
         expiresInSeconds: OTP_EXPIRY_MINUTES * 60,
         resendCooldownSeconds: RESEND_COOLDOWN_SEC,
-        message: `Kama namba ${maskedPhone} imesajiliwa, tumetuma code ya tarakimu 6 kwenye WhatsApp.`,
+        message: `Kama namba ${maskedPhone} imesajiliwa, tumetuma code ya tarakimu 6 kwa SMS / WhatsApp.`,
       });
     } catch (err) {
       if (isDatabaseUnavailableError(err)) {

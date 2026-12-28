@@ -122,9 +122,103 @@ export interface WhatsAppOtpSendResult {
   status: 'sent' | 'failed' | 'test_mode';
   channel?: 'sms' | 'whatsapp';
   providerMessageId: string | null;
+  smsCount?: number;
   errorCode: string | null;
   errorSummary: string | null;
   isTest: boolean;
+}
+
+export interface NextSmsBalanceResult {
+  ok: boolean;
+  balance: number | null;
+  currency: string | null;
+  endpointUsed: string | null;
+  authModeUsed: 'bearer' | 'basic' | 'none';
+  errorCode: string | null;
+  errorSummary: string | null;
+  checkedAt: string;
+}
+
+export interface NextSmsRemoteLogItem {
+  messageId: string | null;
+  from: string;
+  toMasked: string;
+  textPreview: string;
+  sentAt: string | null;
+  doneAt: string | null;
+  smsCount: number;
+  statusGroup: string;
+  statusName: string;
+  statusDescription: string;
+  source: 'logs' | 'reports';
+}
+
+export interface NextSmsRemoteLogsResult {
+  ok: boolean;
+  endpointUsed: string | null;
+  items: NextSmsRemoteLogItem[];
+  summary: {
+    totalMessages: number;
+    totalCreditsUsed: number;
+    todayCreditsUsed: number;
+    deliveredCount: number;
+    pendingCount: number;
+    failedCount: number;
+  };
+  errorCode: string | null;
+  errorSummary: string | null;
+  checkedAt: string;
+}
+
+export interface NextSmsLocalMetrics {
+  totalRecords: number;
+  totalSent: number;
+  delivered: number;
+  failed: number;
+  testMode: number;
+  successRatePercent: number;
+  todaySent: number;
+  todayCreditsUsed: number;
+  totalCreditsUsed: number;
+  byChannel: {
+    sms: { sent: number; failed: number; testMode: number; creditsUsed: number };
+    whatsapp: { sent: number; failed: number; testMode: number };
+    email: { sent: number; failed: number };
+  };
+  recentDaily: Array<{
+    date: string;
+    label: string;
+    smsSent: number;
+    smsCredits: number;
+    waSent: number;
+    emailSent: number;
+    failed: number;
+  }>;
+}
+
+export interface NextSmsDashboardSnapshot {
+  config: NextSmsConfigStatus;
+  balance: NextSmsBalanceResult;
+  remoteLogs: NextSmsRemoteLogsResult;
+  localMetrics: NextSmsLocalMetrics;
+  recentDeliveryLogs: Array<{
+    id: number;
+    challengeId: string | null;
+    provider: string;
+    providerMessageId: string | null;
+    destinationMasked: string;
+    purpose: string;
+    status: string;
+    isTest: boolean;
+    smsCount: number;
+    senderId: string | null;
+    statusGroup: string | null;
+    errorCode: string | null;
+    errorSummary: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }>;
+  generatedAt: string;
 }
 
 /**
@@ -395,18 +489,170 @@ export async function getEffectiveNextSmsConfig(): Promise<NextSmsEffectiveConfi
   };
 }
 
+function sanitizeBearerToken(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/^bearer\s+/i, '')
+    .trim();
+}
+
+function getAuthHeaderCandidates(cfg: NextSmsEffectiveConfig): Array<{
+  header: string;
+  mode: 'bearer' | 'basic';
+}> {
+  const candidates: Array<{ header: string; mode: 'bearer' | 'basic' }> = [];
+  const token = sanitizeBearerToken(cfg.apiToken);
+  if (token) {
+    candidates.push({ header: `Bearer ${token}`, mode: 'bearer' });
+  }
+  const user = cfg.username.trim();
+  const pass = cfg.password;
+  if (user && pass) {
+    const encoded = Buffer.from(`${user}:${pass}`, 'utf8').toString('base64');
+    candidates.push({ header: `Basic ${encoded}`, mode: 'basic' });
+  }
+  return candidates;
+}
+
 function getAuthHeaderFromConfig(cfg: NextSmsEffectiveConfig): {
   header: string | null;
   mode: 'bearer' | 'basic' | 'none';
 } {
-  if (cfg.apiToken) {
-    return { header: `Bearer ${cfg.apiToken}`, mode: 'bearer' };
-  }
-  if (cfg.username && cfg.password) {
-    const encoded = Buffer.from(`${cfg.username}:${cfg.password}`, 'utf8').toString('base64');
-    return { header: `Basic ${encoded}`, mode: 'basic' };
+  const candidates = getAuthHeaderCandidates(cfg);
+  if (candidates[0]) {
+    return candidates[0];
   }
   return { header: null, mode: 'none' };
+}
+
+/**
+ * Estimates SMS credit parts (segments) using GSM-7 (160/153) vs UCS-2 (70/67).
+ */
+export function estimateSmsSegments(text: string): number {
+  if (!text) return 1;
+  // Standard GSM-7 basic character set + common extended characters
+  const isGsm7 = /^[\x0A\x0D\x20-\x5F\x61-\x7E€£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉäöñüà¡¿§^{}\\[~\]|]*$/.test(text);
+  const len = text.length;
+  if (isGsm7) {
+    return len <= 160 ? 1 : Math.ceil(len / 153);
+  }
+  return len <= 70 ? 1 : Math.ceil(len / 67);
+}
+
+function redactOtpFromText(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/Bearer\s+\S+/gi, '[redacted]')
+    .replace(/\b\d{4,8}\b/g, '••••••')
+    .slice(0, 180);
+}
+
+function extractProviderErrorHint(parsed: unknown): string {
+  if (!parsed || typeof parsed !== 'object') return '';
+  const pObj = parsed as Record<string, unknown>;
+  const reqErr =
+    pObj.requestError && typeof pObj.requestError === 'object'
+      ? (pObj.requestError as Record<string, unknown>)
+      : null;
+  const svcExc =
+    reqErr?.serviceException && typeof reqErr.serviceException === 'object'
+      ? (reqErr.serviceException as Record<string, unknown>)
+      : null;
+  const polExc =
+    reqErr?.policyException && typeof reqErr.policyException === 'object'
+      ? (reqErr.policyException as Record<string, unknown>)
+      : null;
+  const rawMsg =
+    typeof pObj.message === 'string' && pObj.message
+      ? pObj.message
+      : typeof pObj.error === 'string' && pObj.error
+        ? pObj.error
+        : typeof pObj.error_description === 'string' && pObj.error_description
+          ? pObj.error_description
+          : typeof svcExc?.text === 'string' && svcExc.text
+            ? svcExc.text
+            : typeof polExc?.text === 'string' && polExc.text
+              ? polExc.text
+              : '';
+  return rawMsg ? rawMsg.replace(/Bearer\s+\S+/gi, '[redacted]').slice(0, 160) : '';
+}
+
+function formatNextSmsHttpError(status: number, hint: string, contextLabel: string): string {
+  const cleanHint = hint ? ` (${hint})` : '';
+  if (status === 401) {
+    return `${contextLabel}: Uthibitisho umekataliwa (HTTP 401). Hakikisha API Token au Username/Password ya NextSMS ni sahihi${cleanHint}.`;
+  }
+  if (status === 402) {
+    return `${contextLabel}: Salio la SMS limeisha kwenye akaunti ya NextSMS (HTTP 402)${cleanHint}.`;
+  }
+  if (status === 403) {
+    return `${contextLabel}: Ruhusa imekataliwa (HTTP 403). Kagua Sender ID na ruhusa za API kwenye NextSMS${cleanHint}.`;
+  }
+  if (status === 404) {
+    return `${contextLabel}: Endpoint haijapatikana (HTTP 404). Kagua URL/Path ya NextSMS API${cleanHint}.`;
+  }
+  if (status === 429) {
+    return `${contextLabel}: Maombi mengi mno kwa muda mfupi (HTTP 429). Jaribu tena baada ya sekunde chache${cleanHint}.`;
+  }
+  return `${contextLabel}: NextSMS API imerudisha HTTP ${status}${cleanHint}.`;
+}
+
+async function fetchNextSmsWithAuth(params: {
+  baseUrl: string;
+  path: string;
+  method: 'GET' | 'POST';
+  cfg: NextSmsEffectiveConfig;
+  body?: unknown;
+  timeoutMs?: number;
+}): Promise<{
+  response: Response;
+  parsed: unknown;
+  rawText: string;
+  authModeUsed: 'bearer' | 'basic';
+}> {
+  const candidates = getAuthHeaderCandidates(params.cfg);
+  if (candidates.length === 0) {
+    throw new Error('NO_AUTH_CREDENTIALS');
+  }
+
+  let lastResult: {
+    response: Response;
+    parsed: unknown;
+    rawText: string;
+    authModeUsed: 'bearer' | 'basic';
+  } | null = null;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const auth = candidates[i]!;
+    const response = await fetch(`${params.baseUrl}${params.path}`, {
+      method: params.method,
+      headers: {
+        Authorization: auth.header,
+        Accept: 'application/json',
+        ...(params.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: params.body !== undefined ? JSON.stringify(params.body) : undefined,
+      signal: AbortSignal.timeout(params.timeoutMs ?? 10000),
+    });
+
+    const rawText = await response.text().catch(() => '');
+    let parsed: unknown = null;
+    try {
+      parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      parsed = null;
+    }
+
+    lastResult = { response, parsed, rawText, authModeUsed: auth.mode };
+    // Auto-retry once with alternate auth header (Bearer <-> Basic) on 401/403
+    if ((response.status === 401 || response.status === 403) && i < candidates.length - 1) {
+      continue;
+    }
+    break;
+  }
+
+  return lastResult!;
 }
 
 function maskShortSecret(raw: string): string | null {
@@ -545,7 +791,10 @@ export async function saveNextSmsCredentials(
       updatedFields.push(`${key}:cleared`);
       return;
     }
-    const trimmed = val.trim();
+    let trimmed = val.trim();
+    if (key === 'apiToken') {
+      trimmed = sanitizeBearerToken(trimmed);
+    }
     if (trimmed === '') return; // Blank secret input means keep existing
     if (trimmed.length < minLen) {
       throw new Error(`${key} ni fupi mno (angalau herufi ${minLen}).`);
@@ -960,7 +1209,7 @@ export async function updateOtpDeliveryFromCallback(params: {
 
 export async function listRecentOtpDeliveryLogs(limit = 30) {
   const safeLimit = Math.max(1, Math.min(100, Number.isFinite(limit) ? limit : 30));
-  return withRlsContext('system', 'system_auth', async (tx) => {
+  const rows = await withRlsContext('system', 'system_auth', async (tx) => {
     return tx
       .select({
         id: otpDeliveryLogs.id,
@@ -973,12 +1222,41 @@ export async function listRecentOtpDeliveryLogs(limit = 30) {
         isTest: otpDeliveryLogs.isTest,
         errorCode: otpDeliveryLogs.errorCode,
         errorSummary: otpDeliveryLogs.errorSummary,
+        callbackPayloadJson: otpDeliveryLogs.callbackPayloadJson,
         createdAt: otpDeliveryLogs.createdAt,
         updatedAt: otpDeliveryLogs.updatedAt,
       })
       .from(otpDeliveryLogs)
       .orderBy(desc(otpDeliveryLogs.createdAt))
       .limit(safeLimit);
+  });
+
+  return rows.map((row) => {
+    const meta = (row.callbackPayloadJson ?? {}) as Record<string, unknown>;
+    const rawCount = Number(meta.smsCount);
+    const smsCount =
+      Number.isFinite(rawCount) && rawCount > 0
+        ? Math.floor(rawCount)
+        : row.provider === 'nextsms_sms' && !row.isTest && row.status !== 'failed'
+          ? 1
+          : 0;
+    return {
+      id: row.id,
+      challengeId: row.challengeId,
+      provider: row.provider,
+      providerMessageId: row.providerMessageId,
+      destinationMasked: row.destinationMasked,
+      purpose: row.purpose,
+      status: row.status,
+      isTest: row.isTest,
+      smsCount,
+      senderId: typeof meta.senderId === 'string' ? meta.senderId : null,
+      statusGroup: typeof meta.statusGroup === 'string' ? meta.statusGroup : null,
+      errorCode: row.errorCode,
+      errorSummary: row.errorSummary,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
   });
 }
 
@@ -1111,51 +1389,19 @@ export async function sendWhatsAppAuthTemplate(params: {
   }
 
   try {
-    const response = await fetch(`${baseUrl}${endpointPath}`, {
+    const { response, parsed } = await fetchNextSmsWithAuth({
+      baseUrl,
+      path: endpointPath,
       method: 'POST',
-      headers: {
-        Authorization: auth.header,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(10000),
+      cfg,
+      body: payload,
+      timeoutMs: 12000,
     });
-
-    const rawText = await response.text().catch(() => '');
-    let parsed: unknown = null;
-    try {
-      parsed = rawText ? JSON.parse(rawText) : null;
-    } catch {
-      parsed = null;
-    }
 
     if (!response.ok) {
       const errorCode = `HTTP_${response.status}`;
-      let providerHint = '';
-      if (parsed && typeof parsed === 'object') {
-        const pObj = parsed as Record<string, unknown>;
-        const reqErr =
-          pObj.requestError && typeof pObj.requestError === 'object'
-            ? (pObj.requestError as Record<string, unknown>)
-            : null;
-        const svcExc =
-          reqErr?.serviceException && typeof reqErr.serviceException === 'object'
-            ? (reqErr.serviceException as Record<string, unknown>)
-            : null;
-        const rawMsg =
-          typeof pObj.message === 'string' && pObj.message
-            ? pObj.message
-            : typeof pObj.error === 'string' && pObj.error
-              ? pObj.error
-              : typeof svcExc?.text === 'string' && svcExc.text
-                ? svcExc.text
-                : '';
-        if (rawMsg) {
-          providerHint = ` (${rawMsg.replace(/Bearer\s+\S+/gi, '[redacted]').slice(0, 140)})`;
-        }
-      }
-      const errorSummary = `NextSMS API rejected request with status ${response.status}${providerHint}.`;
+      const providerHint = extractProviderErrorHint(parsed);
+      const errorSummary = formatNextSmsHttpError(response.status, providerHint, 'NextSMS WhatsApp');
       await recordOtpDeliveryLog({
         challengeId: params.challengeId,
         provider: 'nextsms_whatsapp',
@@ -1371,53 +1617,22 @@ export async function sendSmsOtpMessage(params: {
     to: normalizedTo,
     text: text.slice(0, 480),
   };
+  const estimatedSegments = estimateSmsSegments(payload.text);
 
   try {
-    const response = await fetch(`${baseUrl}${endpointPath}`, {
+    const { response, parsed } = await fetchNextSmsWithAuth({
+      baseUrl,
+      path: endpointPath,
       method: 'POST',
-      headers: {
-        Authorization: auth.header,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(10000),
+      cfg,
+      body: payload,
+      timeoutMs: 12000,
     });
-
-    const rawText = await response.text().catch(() => '');
-    let parsed: unknown = null;
-    try {
-      parsed = rawText ? JSON.parse(rawText) : null;
-    } catch {
-      parsed = null;
-    }
 
     if (!response.ok) {
       const errorCode = `HTTP_${response.status}`;
-      let providerHint = '';
-      if (parsed && typeof parsed === 'object') {
-        const pObj = parsed as Record<string, unknown>;
-        const reqErr =
-          pObj.requestError && typeof pObj.requestError === 'object'
-            ? (pObj.requestError as Record<string, unknown>)
-            : null;
-        const svcExc =
-          reqErr?.serviceException && typeof reqErr.serviceException === 'object'
-            ? (reqErr.serviceException as Record<string, unknown>)
-            : null;
-        const rawMsg =
-          typeof pObj.message === 'string' && pObj.message
-            ? pObj.message
-            : typeof pObj.error === 'string' && pObj.error
-              ? pObj.error
-              : typeof svcExc?.text === 'string' && svcExc.text
-                ? svcExc.text
-                : '';
-        if (rawMsg) {
-          providerHint = ` (${rawMsg.replace(/Bearer\s+\S+/gi, '[redacted]').slice(0, 140)})`;
-        }
-      }
-      const errorSummary = `NextSMS SMS API rejected request with status ${response.status}${providerHint}.`;
+      const providerHint = extractProviderErrorHint(parsed);
+      const errorSummary = formatNextSmsHttpError(response.status, providerHint, 'NextSMS SMS OTP');
       await recordOtpDeliveryLog({
         challengeId: params.challengeId,
         provider: 'nextsms_sms',
@@ -1427,59 +1642,107 @@ export async function sendSmsOtpMessage(params: {
         isTest,
         errorCode,
         errorSummary,
+        callbackPayloadJson: {
+          senderId,
+          smsCount: 0,
+          estimatedSegments,
+        },
       });
       return {
         ok: false,
         status: 'failed',
         channel: 'sms',
         providerMessageId: null,
+        smsCount: 0,
         errorCode,
         errorSummary,
         isTest,
       };
     }
 
-    // Check NextSMS per-message status rejections returned inside HTTP 200
+    // Check NextSMS per-message status rejections & top-level soft errors returned inside HTTP 200
     let rejectedHint: string | null = null;
+    let rejectedCode = 'PROVIDER_REJECTED';
+    let statusGroup = '';
+    let statusName = '';
+    let reportedSmsCount = estimatedSegments;
+
     if (parsed && typeof parsed === 'object') {
       const pObj = parsed as Record<string, unknown>;
+      const topCode = Number(pObj.code);
+      if (Number.isFinite(topCode) && topCode >= 400) {
+        rejectedCode = `API_${topCode}`;
+        rejectedHint = extractProviderErrorHint(parsed) || `NextSMS API error code ${topCode}`;
+      } else if (
+        pObj.success === false ||
+        (typeof pObj.status === 'string' && pObj.status.toLowerCase() === 'error')
+      ) {
+        rejectedHint = extractProviderErrorHint(parsed) || 'NextSMS rejected the SMS request.';
+      }
+
       if (Array.isArray(pObj.messages) && pObj.messages.length > 0) {
         const first = pObj.messages[0] as Record<string, unknown> | undefined;
-        const st = first?.status as Record<string, unknown> | undefined;
-        const groupName = typeof st?.groupName === 'string' ? st.groupName.toUpperCase() : '';
-        if (groupName === 'REJECTED' || groupName === 'UNDELIVERABLE') {
-          rejectedHint =
-            typeof st?.description === 'string' && st.description
-              ? st.description
-              : `NextSMS status: ${groupName}`;
+        if (first) {
+          const rawCount = Number(first.smsCount ?? first.sms_count ?? first.parts);
+          if (Number.isFinite(rawCount) && rawCount > 0) {
+            reportedSmsCount = Math.floor(rawCount);
+          }
+          const st = first.status as Record<string, unknown> | undefined;
+          statusGroup = typeof st?.groupName === 'string' ? st.groupName.toUpperCase() : '';
+          statusName = typeof st?.name === 'string' ? st.name.toUpperCase() : '';
+          if (
+            statusGroup === 'REJECTED' ||
+            statusGroup === 'UNDELIVERABLE' ||
+            statusGroup === 'EXPIRED' ||
+            statusName.includes('REJECTED') ||
+            statusName.includes('NOT_ENOUGH_CREDITS')
+          ) {
+            rejectedCode = statusName.includes('NOT_ENOUGH_CREDITS')
+              ? 'INSUFFICIENT_CREDITS'
+              : 'PROVIDER_REJECTED';
+            rejectedHint =
+              typeof st?.description === 'string' && st.description
+                ? statusName.includes('NOT_ENOUGH_CREDITS')
+                  ? `Salio la SMS halitoshi kwenye NextSMS (${st.description}).`
+                  : `${st.description}`
+                : `NextSMS status: ${statusName || statusGroup}`;
+          }
         }
       }
     }
+
+    const messageId = extractMessageId(parsed);
 
     if (rejectedHint) {
       await recordOtpDeliveryLog({
         challengeId: params.challengeId,
         provider: 'nextsms_sms',
-        providerMessageId: extractMessageId(parsed),
+        providerMessageId: messageId,
         destinationMasked,
         purpose: params.purpose,
         status: 'failed',
         isTest,
-        errorCode: 'PROVIDER_REJECTED',
-        errorSummary: rejectedHint.slice(0, 200),
+        errorCode: rejectedCode,
+        errorSummary: rejectedHint.slice(0, 240),
+        callbackPayloadJson: {
+          senderId,
+          smsCount: 0,
+          statusGroup: statusGroup || 'REJECTED',
+          statusName: statusName || rejectedCode,
+        },
       });
       return {
         ok: false,
         status: 'failed',
         channel: 'sms',
-        providerMessageId: extractMessageId(parsed),
-        errorCode: 'PROVIDER_REJECTED',
-        errorSummary: rejectedHint.slice(0, 200),
+        providerMessageId: messageId,
+        smsCount: 0,
+        errorCode: rejectedCode,
+        errorSummary: rejectedHint.slice(0, 240),
         isTest,
       };
     }
 
-    const messageId = extractMessageId(parsed);
     const finalStatus: 'sent' | 'test_mode' = isTest ? 'test_mode' : 'sent';
     await recordOtpDeliveryLog({
       challengeId: params.challengeId,
@@ -1489,6 +1752,13 @@ export async function sendSmsOtpMessage(params: {
       purpose: params.purpose,
       status: finalStatus,
       isTest,
+      callbackPayloadJson: {
+        senderId,
+        smsCount: isTest ? 0 : reportedSmsCount,
+        estimatedSegments,
+        statusGroup: statusGroup || (isTest ? 'TEST' : 'PENDING'),
+        statusName: statusName || (isTest ? 'TEST_MODE' : 'SENT'),
+      },
     });
 
     return {
@@ -1496,13 +1766,17 @@ export async function sendSmsOtpMessage(params: {
       status: finalStatus,
       channel: 'sms',
       providerMessageId: messageId,
+      smsCount: isTest ? 0 : reportedSmsCount,
       errorCode: null,
       errorSummary: null,
       isTest,
     };
   } catch (err) {
     const errorCode = err instanceof Error && err.name === 'TimeoutError' ? 'TIMEOUT' : 'NETWORK_ERROR';
-    const errorSummary = 'Unable to reach NextSMS SMS API within timeout.';
+    const errorSummary =
+      errorCode === 'TIMEOUT'
+        ? 'Muda wa kuwasiliana na NextSMS SMS API umeisha (timeout). Jaribu tena.'
+        : 'Imeshindikana kufikia NextSMS SMS API. Kagua mtandao au Base URL.';
     await recordOtpDeliveryLog({
       challengeId: params.challengeId,
       provider: 'nextsms_sms',
@@ -1512,12 +1786,14 @@ export async function sendSmsOtpMessage(params: {
       isTest,
       errorCode,
       errorSummary,
+      callbackPayloadJson: { senderId, smsCount: 0 },
     });
     return {
       ok: false,
       status: 'failed',
       channel: 'sms',
       providerMessageId: null,
+      smsCount: 0,
       errorCode,
       errorSummary,
       isTest,
@@ -1546,33 +1822,64 @@ export async function sendSmsSecurityAlert(params: {
     ? resolveSafePath(cfg.smsTestPath, DEFAULT_SMS_TEST_PATH)
     : resolveSafePath(cfg.smsLivePath, DEFAULT_SMS_LIVE_PATH);
 
+  const text = params.messageText.slice(0, 480);
+  const estimatedSegments = estimateSmsSegments(text);
+
   try {
-    const response = await fetch(`${baseUrl}${endpointPath}`, {
+    const { response, parsed } = await fetchNextSmsWithAuth({
+      baseUrl,
+      path: endpointPath,
       method: 'POST',
-      headers: {
-        Authorization: auth.header,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
+      cfg,
+      body: {
         from: senderId,
         to: normalizedTo,
-        text: params.messageText.slice(0, 480),
-      }),
-      signal: AbortSignal.timeout(8000),
+        text,
+      },
+      timeoutMs: 10000,
     });
 
+    let reportedCount = estimatedSegments;
+    let rejected = false;
+    let rejectHint: string | null = null;
+    if (parsed && typeof parsed === 'object') {
+      const pObj = parsed as Record<string, unknown>;
+      if (Array.isArray(pObj.messages) && pObj.messages.length > 0) {
+        const first = pObj.messages[0] as Record<string, unknown> | undefined;
+        const rawCount = Number(first?.smsCount ?? first?.sms_count);
+        if (Number.isFinite(rawCount) && rawCount > 0) {
+          reportedCount = Math.floor(rawCount);
+        }
+        const st = first?.status as Record<string, unknown> | undefined;
+        const grp = typeof st?.groupName === 'string' ? st.groupName.toUpperCase() : '';
+        if (grp === 'REJECTED' || grp === 'UNDELIVERABLE') {
+          rejected = true;
+          rejectHint = typeof st?.description === 'string' ? st.description : grp;
+        }
+      }
+    }
+
+    const ok = response.ok && !rejected;
     await recordOtpDeliveryLog({
       provider: 'nextsms_sms',
+      providerMessageId: extractMessageId(parsed),
       destinationMasked: maskPhoneNumber(normalizedTo),
       purpose: params.purpose,
-      status: response.ok ? (cfg.testMode ? 'test_mode' : 'sent') : 'failed',
+      status: ok ? (cfg.testMode ? 'test_mode' : 'sent') : 'failed',
       isTest: cfg.testMode,
-      errorCode: response.ok ? null : `HTTP_${response.status}`,
-      errorSummary: response.ok ? null : `SMS alert dispatch returned HTTP ${response.status}.`,
+      errorCode: ok ? null : rejected ? 'PROVIDER_REJECTED' : `HTTP_${response.status}`,
+      errorSummary: ok
+        ? null
+        : rejected
+          ? rejectHint || 'SMS alert rejected by provider.'
+          : formatNextSmsHttpError(response.status, extractProviderErrorHint(parsed), 'SMS Alert'),
+      callbackPayloadJson: {
+        senderId,
+        smsCount: ok && !cfg.testMode ? reportedCount : 0,
+      },
     });
 
-    return response.ok;
+    return ok;
   } catch {
     return false;
   }
@@ -1625,3 +1932,605 @@ export async function sendNextSmsSecurityAlert(params: {
   }
   return false;
 }
+
+function parseNumericBalance(parsed: unknown): { balance: number | null; currency: string | null } {
+  if (typeof parsed === 'number' && Number.isFinite(parsed)) {
+    return { balance: parsed, currency: 'SMS' };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { balance: null, currency: null };
+  }
+  const obj = parsed as Record<string, unknown>;
+  const candidates = [
+    obj.sms_balance,
+    obj.smsBalance,
+    obj.balance,
+    obj.credits,
+    obj.remaining_credits,
+    obj.remainingBalance,
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return {
+        balance: val,
+        currency: typeof obj.currency === 'string' && obj.currency ? obj.currency : 'SMS',
+      };
+    }
+    if (typeof val === 'string' && val.trim() && Number.isFinite(Number(val.replace(/,/g, '')))) {
+      return {
+        balance: Number(val.replace(/,/g, '')),
+        currency: typeof obj.currency === 'string' && obj.currency ? obj.currency : 'SMS',
+      };
+    }
+  }
+  if (obj.data && typeof obj.data === 'object') {
+    return parseNumericBalance(obj.data);
+  }
+  if (obj.result && typeof obj.result === 'object') {
+    return parseNumericBalance(obj.result);
+  }
+  return { balance: null, currency: null };
+}
+
+/**
+ * Fetches live remaining SMS credit balance from NextSMS (`GET /api/sms/v1/balance`).
+ * Falls back to `/api/v2/balance` if the v1 path returns 404. Never exposes credentials.
+ */
+export async function fetchNextSmsBalance(): Promise<NextSmsBalanceResult> {
+  const checkedAt = new Date().toISOString();
+  const cfg = await getEffectiveNextSmsConfig();
+  const baseUrl = validateBaseUrlValue(cfg.baseUrl, cfg.allowCustomHost);
+  const candidates = getAuthHeaderCandidates(cfg);
+
+  if (!baseUrl) {
+    return {
+      ok: false,
+      balance: null,
+      currency: null,
+      endpointUsed: null,
+      authModeUsed: 'none',
+      errorCode: 'INVALID_BASE_URL',
+      errorSummary: 'NextSMS Base URL si sahihi.',
+      checkedAt,
+    };
+  }
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      balance: null,
+      currency: null,
+      endpointUsed: null,
+      authModeUsed: 'none',
+      errorCode: 'NOT_CONFIGURED',
+      errorSummary: 'Weka API Token au Username/Password ya NextSMS kuona salio la credits.',
+      checkedAt,
+    };
+  }
+
+  const paths = ['/api/sms/v1/balance', '/api/v2/balance'];
+  let lastError: NextSmsBalanceResult | null = null;
+
+  for (const path of paths) {
+    try {
+      const { response, parsed, authModeUsed } = await fetchNextSmsWithAuth({
+        baseUrl,
+        path,
+        method: 'GET',
+        cfg,
+        timeoutMs: 10000,
+      });
+
+      if (!response.ok) {
+        lastError = {
+          ok: false,
+          balance: null,
+          currency: null,
+          endpointUsed: path,
+          authModeUsed,
+          errorCode: `HTTP_${response.status}`,
+          errorSummary: formatNextSmsHttpError(
+            response.status,
+            extractProviderErrorHint(parsed),
+            'Salio la NextSMS'
+          ),
+          checkedAt,
+        };
+        if (response.status === 404) continue;
+        return lastError;
+      }
+
+      const { balance, currency } = parseNumericBalance(parsed);
+      if (balance === null) {
+        lastError = {
+          ok: false,
+          balance: null,
+          currency: null,
+          endpointUsed: path,
+          authModeUsed,
+          errorCode: 'BALANCE_PARSE_ERROR',
+          errorSummary:
+            extractProviderErrorHint(parsed) ||
+            'NextSMS imerudisha majibu bila uga wa sms_balance.',
+          checkedAt,
+        };
+        continue;
+      }
+
+      return {
+        ok: true,
+        balance,
+        currency: currency || 'SMS',
+        endpointUsed: path,
+        authModeUsed,
+        errorCode: null,
+        errorSummary: null,
+        checkedAt,
+      };
+    } catch (err) {
+      const code = err instanceof Error && err.name === 'TimeoutError' ? 'TIMEOUT' : 'NETWORK_ERROR';
+      lastError = {
+        ok: false,
+        balance: null,
+        currency: null,
+        endpointUsed: path,
+        authModeUsed: candidates[0]!.mode,
+        errorCode: code,
+        errorSummary:
+          code === 'TIMEOUT'
+            ? 'Muda wa kuuliza salio la NextSMS umeisha.'
+            : 'Imeshindikana kufikia endpoint ya salio ya NextSMS.',
+        checkedAt,
+      };
+    }
+  }
+
+  return (
+    lastError ?? {
+      ok: false,
+      balance: null,
+      currency: null,
+      endpointUsed: null,
+      authModeUsed: 'none',
+      errorCode: 'UNKNOWN',
+      errorSummary: 'Salio halikupatikana.',
+      checkedAt,
+    }
+  );
+}
+
+function normalizeRemoteLogRow(raw: unknown, source: 'logs' | 'reports'): NextSmsRemoteLogItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const statusObj =
+    obj.status && typeof obj.status === 'object' ? (obj.status as Record<string, unknown>) : null;
+
+  const statusGroup =
+    typeof statusObj?.groupName === 'string'
+      ? statusObj.groupName.toUpperCase()
+      : typeof obj.status === 'string'
+        ? obj.status.toUpperCase()
+        : 'PENDING';
+  const statusName =
+    typeof statusObj?.name === 'string' ? statusObj.name.toUpperCase() : statusGroup;
+  const statusDescription =
+    typeof statusObj?.description === 'string'
+      ? statusObj.description
+      : typeof obj.error === 'string'
+        ? obj.error
+        : '';
+
+  const rawTo =
+    typeof obj.to === 'string'
+      ? obj.to
+      : typeof obj.destination === 'string'
+        ? obj.destination
+        : typeof obj.phone === 'string'
+          ? obj.phone
+          : '';
+  const rawFrom =
+    typeof obj.from === 'string'
+      ? obj.from
+      : typeof obj.sender === 'string'
+        ? obj.sender
+        : typeof obj.senderId === 'string'
+          ? obj.senderId
+          : '—';
+  const rawText =
+    typeof obj.text === 'string'
+      ? obj.text
+      : typeof obj.message === 'string'
+        ? obj.message
+        : '';
+  const rawCount = Number(obj.smsCount ?? obj.sms_count ?? obj.parts ?? obj.units);
+  const smsCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 1;
+
+  return {
+    messageId:
+      typeof obj.messageId === 'string'
+        ? obj.messageId
+        : typeof obj.message_id === 'string'
+          ? obj.message_id
+          : typeof obj.id === 'string'
+            ? obj.id
+            : null,
+    from: rawFrom.slice(0, 32),
+    toMasked: rawTo ? maskPhoneNumber(rawTo) : '***',
+    textPreview: redactOtpFromText(rawText),
+    sentAt:
+      typeof obj.sentAt === 'string'
+        ? obj.sentAt
+        : typeof obj.sent_at === 'string'
+          ? obj.sent_at
+          : typeof obj.createdAt === 'string'
+            ? obj.createdAt
+            : null,
+    doneAt:
+      typeof obj.doneAt === 'string'
+        ? obj.doneAt
+        : typeof obj.done_at === 'string'
+          ? obj.done_at
+          : null,
+    smsCount,
+    statusGroup,
+    statusName,
+    statusDescription: statusDescription.slice(0, 180),
+    source,
+  };
+}
+
+function isSameUtcDay(isoOrDate: string | Date | null, refDate: Date): boolean {
+  if (!isoOrDate) return false;
+  const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return false;
+  return (
+    d.getUTCFullYear() === refDate.getUTCFullYear() &&
+    d.getUTCMonth() === refDate.getUTCMonth() &&
+    d.getUTCDate() === refDate.getUTCDate()
+  );
+}
+
+/**
+ * Fetches outbound SMS logs & delivery reports from NextSMS (`GET /api/sms/v1/logs`,
+ * falling back to `GET /api/sms/v1/reports` if 404 or empty).
+ * Phone numbers are masked and OTP codes inside SMS bodies are redacted.
+ */
+export async function fetchNextSmsRemoteLogs(options?: {
+  limit?: number;
+  from?: string;
+  to?: string;
+  sentSince?: string;
+  sentUntil?: string;
+}): Promise<NextSmsRemoteLogsResult> {
+  const checkedAt = new Date().toISOString();
+  const emptySummary = {
+    totalMessages: 0,
+    totalCreditsUsed: 0,
+    todayCreditsUsed: 0,
+    deliveredCount: 0,
+    pendingCount: 0,
+    failedCount: 0,
+  };
+
+  const cfg = await getEffectiveNextSmsConfig();
+  const baseUrl = validateBaseUrlValue(cfg.baseUrl, cfg.allowCustomHost);
+  const candidates = getAuthHeaderCandidates(cfg);
+
+  if (!baseUrl || candidates.length === 0) {
+    return {
+      ok: false,
+      endpointUsed: null,
+      items: [],
+      summary: emptySummary,
+      errorCode: !baseUrl ? 'INVALID_BASE_URL' : 'NOT_CONFIGURED',
+      errorSummary: !baseUrl
+        ? 'NextSMS Base URL si sahihi.'
+        : 'Weka API Token au Username/Password ya NextSMS kuona historia kutoka NextSMS.',
+      checkedAt,
+    };
+  }
+
+  const limit = Math.max(1, Math.min(100, Number(options?.limit) || 50));
+  const qs = new URLSearchParams();
+  qs.set('limit', String(limit));
+  if (options?.from && /^[a-zA-Z0-9 ._-]{1,32}$/.test(options.from.trim())) {
+    qs.set('from', options.from.trim());
+  }
+  if (options?.to) {
+    const normTo = normalizePhoneNumber(options.to);
+    if (normTo) qs.set('to', normTo);
+  }
+  if (options?.sentSince && /^\d{4}-\d{2}-\d{2}/.test(options.sentSince.trim())) {
+    qs.set('sentSince', options.sentSince.trim().slice(0, 32));
+  }
+  if (options?.sentUntil && /^\d{4}-\d{2}-\d{2}/.test(options.sentUntil.trim())) {
+    qs.set('sentUntil', options.sentUntil.trim().slice(0, 32));
+  }
+
+  const endpoints: Array<{ path: string; source: 'logs' | 'reports' }> = [
+    { path: `/api/sms/v1/logs?${qs.toString()}`, source: 'logs' },
+    { path: `/api/sms/v1/reports?${qs.toString()}`, source: 'reports' },
+  ];
+
+  let lastError: NextSmsRemoteLogsResult | null = null;
+  const now = new Date();
+
+  for (const ep of endpoints) {
+    try {
+      const { response, parsed } = await fetchNextSmsWithAuth({
+        baseUrl,
+        path: ep.path,
+        method: 'GET',
+        cfg,
+        timeoutMs: 12000,
+      });
+
+      if (!response.ok) {
+        lastError = {
+          ok: false,
+          endpointUsed: ep.path.split('?')[0] || ep.path,
+          items: [],
+          summary: emptySummary,
+          errorCode: `HTTP_${response.status}`,
+          errorSummary: formatNextSmsHttpError(
+            response.status,
+            extractProviderErrorHint(parsed),
+            'Historia ya NextSMS'
+          ),
+          checkedAt,
+        };
+        if (response.status === 404) continue;
+        return lastError;
+      }
+
+      const rawArray: unknown[] = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object'
+          ? (() => {
+              const p = parsed as Record<string, unknown>;
+              if (Array.isArray(p.results)) return p.results;
+              if (Array.isArray(p.logs)) return p.logs;
+              if (Array.isArray(p.reports)) return p.reports;
+              if (Array.isArray(p.messages)) return p.messages;
+              if (Array.isArray(p.data)) return p.data;
+              return [];
+            })()
+          : [];
+
+      const items = rawArray
+        .map((row) => normalizeRemoteLogRow(row, ep.source))
+        .filter((item): item is NextSmsRemoteLogItem => item !== null)
+        .slice(0, limit);
+
+      // If /logs returned empty array and we haven't tried /reports yet, also check /reports
+      if (items.length === 0 && ep.source === 'logs') {
+        lastError = {
+          ok: true,
+          endpointUsed: '/api/sms/v1/logs',
+          items: [],
+          summary: emptySummary,
+          errorCode: null,
+          errorSummary: null,
+          checkedAt,
+        };
+        continue;
+      }
+
+      let totalCreditsUsed = 0;
+      let todayCreditsUsed = 0;
+      let deliveredCount = 0;
+      let pendingCount = 0;
+      let failedCount = 0;
+
+      for (const item of items) {
+        const g = item.statusGroup.toUpperCase();
+        const isFailed = g.includes('REJECT') || g.includes('UNDELIV') || g.includes('FAIL') || g.includes('EXDIR');
+        const isDelivered = g.includes('DELIVER');
+        if (isDelivered) deliveredCount += 1;
+        else if (isFailed) failedCount += 1;
+        else pendingCount += 1;
+
+        if (!isFailed) {
+          totalCreditsUsed += item.smsCount;
+          if (isSameUtcDay(item.sentAt, now)) {
+            todayCreditsUsed += item.smsCount;
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        endpointUsed: ep.path.split('?')[0] || ep.path,
+        items,
+        summary: {
+          totalMessages: items.length,
+          totalCreditsUsed,
+          todayCreditsUsed,
+          deliveredCount,
+          pendingCount,
+          failedCount,
+        },
+        errorCode: null,
+        errorSummary: null,
+        checkedAt,
+      };
+    } catch (err) {
+      const code = err instanceof Error && err.name === 'TimeoutError' ? 'TIMEOUT' : 'NETWORK_ERROR';
+      lastError = {
+        ok: false,
+        endpointUsed: ep.path.split('?')[0] || ep.path,
+        items: [],
+        summary: emptySummary,
+        errorCode: code,
+        errorSummary:
+          code === 'TIMEOUT'
+            ? 'Muda wa kupakia historia kutoka NextSMS umeisha.'
+            : 'Imeshindikana kufikia historia ya NextSMS.',
+        checkedAt,
+      };
+    }
+  }
+
+  return (
+    lastError ?? {
+      ok: true,
+      endpointUsed: null,
+      items: [],
+      summary: emptySummary,
+      errorCode: null,
+      errorSummary: null,
+      checkedAt,
+    }
+  );
+}
+
+/**
+ * Computes local OTP usage, credits spent, delivery success rate, and 7-day breakdown
+ * directly from PostgreSQL `otp_delivery_logs`.
+ */
+export async function computeLocalOtpMetrics(): Promise<NextSmsLocalMetrics> {
+  const now = new Date();
+  const dailyMap = new Map<
+    string,
+    { date: string; label: string; smsSent: number; smsCredits: number; waSent: number; emailSent: number; failed: number }
+  >();
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i));
+    const key = d.toISOString().slice(0, 10);
+    dailyMap.set(key, {
+      date: key,
+      label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+      smsSent: 0,
+      smsCredits: 0,
+      waSent: 0,
+      emailSent: 0,
+      failed: 0,
+    });
+  }
+
+  const rows = await withRlsContext('system', 'system_auth', async (tx) => {
+    return tx
+      .select({
+        provider: otpDeliveryLogs.provider,
+        status: otpDeliveryLogs.status,
+        isTest: otpDeliveryLogs.isTest,
+        callbackPayloadJson: otpDeliveryLogs.callbackPayloadJson,
+        createdAt: otpDeliveryLogs.createdAt,
+      })
+      .from(otpDeliveryLogs)
+      .orderBy(desc(otpDeliveryLogs.createdAt))
+      .limit(500);
+  }).catch(() => []);
+
+  let totalSent = 0;
+  let delivered = 0;
+  let failed = 0;
+  let testMode = 0;
+  let todaySent = 0;
+  let todayCreditsUsed = 0;
+  let totalCreditsUsed = 0;
+
+  const byChannel = {
+    sms: { sent: 0, failed: 0, testMode: 0, creditsUsed: 0 },
+    whatsapp: { sent: 0, failed: 0, testMode: 0 },
+    email: { sent: 0, failed: 0 },
+  };
+
+  for (const row of rows) {
+    const meta = (row.callbackPayloadJson ?? {}) as Record<string, unknown>;
+    const rawCount = Number(meta.smsCount);
+    const credits =
+      row.provider === 'nextsms_sms' && !row.isTest && row.status !== 'failed'
+        ? Number.isFinite(rawCount) && rawCount > 0
+          ? Math.floor(rawCount)
+          : 1
+        : 0;
+
+    const isToday = isSameUtcDay(row.createdAt, now);
+    const dayKey = row.createdAt instanceof Date ? row.createdAt.toISOString().slice(0, 10) : '';
+    const bucket = dailyMap.get(dayKey);
+
+    if (row.isTest || row.status === 'test_mode') {
+      testMode += 1;
+      if (row.provider === 'nextsms_sms') byChannel.sms.testMode += 1;
+      if (row.provider === 'nextsms_whatsapp') byChannel.whatsapp.testMode += 1;
+      continue;
+    }
+
+    if (row.status === 'failed') {
+      failed += 1;
+      if (row.provider === 'nextsms_sms') byChannel.sms.failed += 1;
+      else if (row.provider === 'nextsms_whatsapp') byChannel.whatsapp.failed += 1;
+      else byChannel.email.failed += 1;
+      if (bucket) bucket.failed += 1;
+      continue;
+    }
+
+    totalSent += 1;
+    if (isToday) todaySent += 1;
+    if (row.status === 'delivered' || row.status === 'read') delivered += 1;
+
+    if (row.provider === 'nextsms_sms') {
+      byChannel.sms.sent += 1;
+      byChannel.sms.creditsUsed += credits;
+      totalCreditsUsed += credits;
+      if (isToday) todayCreditsUsed += credits;
+      if (bucket) {
+        bucket.smsSent += 1;
+        bucket.smsCredits += credits;
+      }
+    } else if (row.provider === 'nextsms_whatsapp') {
+      byChannel.whatsapp.sent += 1;
+      if (bucket) bucket.waSent += 1;
+    } else {
+      byChannel.email.sent += 1;
+      if (bucket) bucket.emailSent += 1;
+    }
+  }
+
+  const liveAttempts = totalSent + failed;
+  const successRatePercent = liveAttempts > 0 ? Math.round((totalSent / liveAttempts) * 100) : 100;
+
+  return {
+    totalRecords: rows.length,
+    totalSent,
+    delivered,
+    failed,
+    testMode,
+    successRatePercent,
+    todaySent,
+    todayCreditsUsed,
+    totalCreditsUsed,
+    byChannel,
+    recentDaily: Array.from(dailyMap.values()),
+  };
+}
+
+/**
+ * Unified NextSMS & OTP dashboard snapshot for the Admin Panel.
+ * Never throws on upstream NextSMS API errors so the panel always renders cleanly.
+ */
+export async function fetchNextSmsDashboardSnapshot(options?: {
+  limit?: number;
+  from?: string;
+  to?: string;
+  sentSince?: string;
+  sentUntil?: string;
+}): Promise<NextSmsDashboardSnapshot> {
+  const [config, balance, remoteLogs, localMetrics, recentDeliveryLogs] = await Promise.all([
+    getNextSmsConfigStatus(),
+    fetchNextSmsBalance(),
+    fetchNextSmsRemoteLogs(options),
+    computeLocalOtpMetrics(),
+    listRecentOtpDeliveryLogs(Math.min(100, Number(options?.limit) || 40)).catch(() => []),
+  ]);
+
+  return {
+    config,
+    balance,
+    remoteLogs,
+    localMetrics,
+    recentDeliveryLogs,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
