@@ -21,12 +21,14 @@ import {
 } from 'lucide-react';
 import {
   fetchAdminMfaSettings,
+  fetchNextSmsBalance,
   fetchNextSmsDashboard,
   fetchOtpDeliveryLogs,
   testNextSmsDispatch,
   updateAdminMfaSettings,
   updateNextSmsConfig,
   type AdminMfaSettingsDTO,
+  type NextSmsBalanceDTO,
   type NextSmsConfigStatusDTO,
   type NextSmsDashboardDTO,
   type OtpDeliveryLogDTO,
@@ -73,6 +75,8 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
   const [settings, setSettings] = useState<AdminMfaSettingsDTO | null>(null);
   const [nextsms, setNextsms] = useState<NextSmsConfigStatusDTO | null>(null);
   const [dashboard, setDashboard] = useState<NextSmsDashboardDTO | null>(null);
+  const [fallbackBalance, setFallbackBalance] = useState<NextSmsBalanceDTO | null>(null);
+  const [dashboardError, setDashboardError] = useState('');
   const [loadingDashboard, setLoadingDashboard] = useState(false);
   const [logs, setLogs] = useState<OtpDeliveryLogDTO[]>([]);
   const [historyTab, setHistoryTab] = useState<'remote' | 'local'>('remote');
@@ -88,8 +92,8 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
   // NextSMS SMS OTP (Sender ID) inputs — works immediately while WhatsApp is pending
   const [smsOtpEnabledInput, setSmsOtpEnabledInput] = useState(false);
   const [smsSenderIdInput, setSmsSenderIdInput] = useState('');
-  const [smsLivePathInput, setSmsLivePathInput] = useState('/api/sms/v1/text/single');
-  const [smsTestPathInput, setSmsTestPathInput] = useState('/api/sms/v1/test/text/single');
+  const [smsLivePathInput, setSmsLivePathInput] = useState('/api/sms/v2/text/single');
+  const [smsTestPathInput, setSmsTestPathInput] = useState('/api/sms/v2/test/text/single');
   const [smsMessageTemplateInput, setSmsMessageTemplateInput] = useState(
     'Selvix AI Builder: Code yako ya uthibitisho ni {{code}}. Itaisha baada ya dakika 5. Usimpe mtu yeyote.'
   );
@@ -118,8 +122,8 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
     setAllowCustomHostInput(Boolean(cfg.allowCustomHost));
     setSmsOtpEnabledInput(Boolean(cfg.smsOtpEnabled));
     setSmsSenderIdInput(cfg.smsSenderId || '');
-    setSmsLivePathInput(cfg.smsLivePath || '/api/sms/v1/text/single');
-    setSmsTestPathInput(cfg.smsTestPath || '/api/sms/v1/test/text/single');
+    setSmsLivePathInput(cfg.smsLivePath || '/api/sms/v2/text/single');
+    setSmsTestPathInput(cfg.smsTestPath || '/api/sms/v2/test/text/single');
     setSmsMessageTemplateInput(
       cfg.smsMessageTemplate ||
         'Selvix AI Builder: Code yako ya uthibitisho ni {{code}}. Itaisha baada ya dakika 5. Usimpe mtu yeyote.'
@@ -135,21 +139,35 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
   const loadDashboard = useCallback(
     async (opts?: { sentSince?: string; sentUntil?: string; notifyOnError?: boolean }) => {
       setLoadingDashboard(true);
+      setDashboardError('');
       try {
         const res = await fetchNextSmsDashboard(token, {
           limit: 50,
           sentSince: opts?.sentSince || undefined,
           sentUntil: opts?.sentUntil || undefined,
         });
+        if (!res || !res.dashboard) {
+          throw new Error(
+            'Backend haijarudisha takwimu za NextSMS (hakikisha server ime-build na ku-restart na toleo jipya).'
+          );
+        }
         setDashboard(res.dashboard);
+        setFallbackBalance(null);
         setNextsms(res.dashboard.config);
         setLogs(res.dashboard.recentDeliveryLogs || []);
       } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Imeshindikana kupakia takwimu za NextSMS.';
+        setDashboardError(msg);
+        // Try lightweight balance + local logs fallback so admin still gets real data if available
+        const [balRes, logsRes] = await Promise.all([
+          fetchNextSmsBalance(token).catch(() => null),
+          fetchOtpDeliveryLogs(token, 40).catch(() => null),
+        ]);
+        if (balRes?.balance) setFallbackBalance(balRes.balance);
+        if (logsRes?.logs) setLogs(logsRes.logs);
         if (opts?.notifyOnError) {
-          onNotifyRef.current(
-            'err',
-            err instanceof Error ? err.message : 'Imeshindikana kupakia takwimu za NextSMS.'
-          );
+          onNotifyRef.current('err', msg);
         }
       } finally {
         setLoadingDashboard(false);
@@ -446,34 +464,69 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {/* KPI 1: Credits Remaining */}
-          <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/40 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-              <span>Salio la Credits</span>
-              <Coins className="w-3.5 h-3.5" />
-            </div>
-            <div className="text-xl font-bold font-mono text-slate-900 dark:text-white">
-              {loadingDashboard && !dashboard ? (
-                <Loader2 className="w-4 h-4 animate-spin text-emerald-500 my-1" />
-              ) : dashboard?.balance.ok && dashboard.balance.balance !== null ? (
-                dashboard.balance.balance.toLocaleString()
-              ) : (
-                '—'
-              )}
-            </div>
-            <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
-              {dashboard?.balance.ok ? (
-                dashboard.balance.balance !== null && dashboard.balance.balance < 50 ? (
-                  <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                    Salio liko chini — ongeza credits
-                  </span>
-                ) : (
-                  `${dashboard.balance.currency || 'SMS'} credits zilizobaki`
-                )
-              ) : (
-                dashboard?.balance.errorSummary || 'Weka NextSMS credentials'
-              )}
-            </div>
-          </div>
+          {(() => {
+            const activeBal = dashboard?.balance ?? fallbackBalance;
+            const balDisplay =
+              activeBal?.ok && activeBal.display
+                ? activeBal.display
+                : activeBal?.ok && activeBal.balance !== null
+                  ? activeBal.balance.toLocaleString()
+                  : null;
+            const approxMsgs =
+              activeBal?.ok &&
+              activeBal.balanceType === 'price' &&
+              typeof activeBal.defaultBalance === 'number'
+                ? `≈ ${activeBal.defaultBalance.toLocaleString()} SMS`
+                : null;
+            const isLow =
+              activeBal?.ok &&
+              ((activeBal.balanceType === 'count' &&
+                activeBal.balance !== null &&
+                activeBal.balance < 50) ||
+                (activeBal.balanceType === 'price' &&
+                  typeof activeBal.defaultBalance === 'number' &&
+                  activeBal.defaultBalance < 50));
+            return (
+              <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/40 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                  <span>Salio la Credits</span>
+                  <Coins className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-xl font-bold font-mono text-slate-900 dark:text-white truncate">
+                  {loadingDashboard && !activeBal ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-500 my-1" />
+                  ) : balDisplay ? (
+                    balDisplay
+                  ) : (
+                    '—'
+                  )}
+                </div>
+                <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
+                  {activeBal?.ok ? (
+                    isLow ? (
+                      <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                        Salio liko chini{approxMsgs ? ` (${approxMsgs})` : ''}
+                      </span>
+                    ) : approxMsgs ? (
+                      `${approxMsgs}${activeBal.defaultChannel ? ` • ${activeBal.defaultChannel}` : ''}`
+                    ) : (
+                      `${activeBal.currency || 'SMS'} credits zilizobaki`
+                    )
+                  ) : activeBal?.errorSummary ? (
+                    activeBal.errorSummary
+                  ) : dashboardError ? (
+                    <span className="text-red-600 dark:text-red-400">{dashboardError}</span>
+                  ) : loadingDashboard ? (
+                    'Inasoma salio kutoka NextSMS...'
+                  ) : nextsms?.hasAuthCredentials ? (
+                    'Bonyeza Refresh kusoma salio'
+                  ) : (
+                    'Weka NextSMS credentials'
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* KPI 2: Credits Used */}
           <div className="rounded-xl border border-blue-200/80 dark:border-blue-800/40 bg-blue-50/50 dark:bg-blue-950/20 p-3.5 space-y-1">
@@ -530,26 +583,34 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
           </div>
         </div>
 
-        {/* Balance/Logs API diagnostic banner when NextSMS returns an error */}
-        {dashboard &&
-          ((!dashboard.balance.ok && dashboard.balance.errorCode !== 'NOT_CONFIGURED') ||
-            (!dashboard.remoteLogs.ok && dashboard.remoteLogs.errorCode !== 'NOT_CONFIGURED')) && (
-            <div className="rounded-lg border border-amber-200 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <div className="space-y-0.5">
-                {!dashboard.balance.ok && dashboard.balance.errorSummary && (
-                  <div>
-                    <strong>Salio:</strong> {dashboard.balance.errorSummary}
-                  </div>
-                )}
-                {!dashboard.remoteLogs.ok && dashboard.remoteLogs.errorSummary && (
-                  <div>
-                    <strong>Historia:</strong> {dashboard.remoteLogs.errorSummary}
-                  </div>
-                )}
-              </div>
+        {/* Real dashboard fetch / NextSMS API diagnostic banner */}
+        {(dashboardError ||
+          (dashboard &&
+            ((!dashboard.balance.ok && dashboard.balance.errorCode !== 'NOT_CONFIGURED') ||
+              (!dashboard.remoteLogs.ok && dashboard.remoteLogs.errorCode !== 'NOT_CONFIGURED')))) && (
+          <div className="rounded-lg border border-amber-200 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              {dashboardError && (
+                <div>
+                  <strong>Dashboard API:</strong> {dashboardError}
+                </div>
+              )}
+              {dashboard && !dashboard.balance.ok && dashboard.balance.errorSummary && (
+                <div>
+                  <strong>Salio ({dashboard.balance.endpointUsed || 'balance'}):</strong>{' '}
+                  {dashboard.balance.errorSummary}
+                </div>
+              )}
+              {dashboard && !dashboard.remoteLogs.ok && dashboard.remoteLogs.errorSummary && (
+                <div>
+                  <strong>Historia ({dashboard.remoteLogs.endpointUsed || 'logs'}):</strong>{' '}
+                  {dashboard.remoteLogs.errorSummary}
+                </div>
+              )}
             </div>
-          )}
+          </div>
+        )}
 
         {/* 7-day OTP & SMS credit trend */}
         {dashboard && dashboard.localMetrics.recentDaily.length > 0 && (
@@ -697,7 +758,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
             </span>
           </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-300">
-            Tumia SMS OTP kupitia Sender ID yako iliyoidhinishwa wakati WhatsApp template bado iko <strong>pending</strong>. Ikiwa ON, OTP zote (Admin Login, User Signup/Login/Reset) zitatumwa kwa SMS mara moja kupitia <code className="font-mono">/api/sms/v1/text/single</code>.
+            Tumia SMS OTP kupitia Sender ID yako iliyoidhinishwa wakati WhatsApp template bado iko <strong>pending</strong>. Ikiwa ON, OTP zote (Admin Login, User Signup/Login/Reset) zitatumwa kwa SMS mara moja kupitia <code className="font-mono">/api/sms/v2/text/single</code> (na fallback ya v1 kiotomatiki).
           </p>
           <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="space-y-1">
@@ -720,7 +781,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
                 type="text"
                 value={smsLivePathInput}
                 onChange={(e) => setSmsLivePathInput(e.target.value)}
-                placeholder="/api/sms/v1/text/single"
+                placeholder="/api/sms/v2/text/single"
                 className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
               />
             </div>
@@ -732,7 +793,7 @@ export const AdminMfaSettingsPanel: React.FC<AdminMfaSettingsPanelProps> = ({
                 type="text"
                 value={smsTestPathInput}
                 onChange={(e) => setSmsTestPathInput(e.target.value)}
-                placeholder="/api/sms/v1/test/text/single"
+                placeholder="/api/sms/v2/test/text/single"
                 className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1322]"
               />
             </div>

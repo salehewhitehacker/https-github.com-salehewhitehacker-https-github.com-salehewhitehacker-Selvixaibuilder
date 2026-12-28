@@ -12,8 +12,10 @@ import {
 const DEFAULT_NEXTSMS_BASE_URL = 'https://messaging-service.co.tz';
 const DEFAULT_WHATSAPP_ENDPOINT_PATH = '/api/whatsapp/v2/text/single';
 const DEFAULT_TEST_ENDPOINT_PATH = '/api/whatsapp/v2/test/text/single';
-const DEFAULT_SMS_LIVE_PATH = '/api/sms/v1/text/single';
-const DEFAULT_SMS_TEST_PATH = '/api/sms/v1/test/text/single';
+const DEFAULT_SMS_LIVE_PATH = '/api/sms/v2/text/single';
+const DEFAULT_SMS_TEST_PATH = '/api/sms/v2/test/text/single';
+const LEGACY_SMS_LIVE_PATH = '/api/sms/v1/text/single';
+const LEGACY_SMS_TEST_PATH = '/api/sms/v1/test/text/single';
 const DEFAULT_SMS_MESSAGE_TEMPLATE =
   'Selvix AI Builder: Code yako ya uthibitisho ni {{code}}. Itaisha baada ya dakika 5. Usimpe mtu yeyote.';
 const DEFAULT_CALLBACK_WEBHOOK_URL = 'https://builder.selvixtech.online/api/webhooks/nextsms/delivery';
@@ -131,6 +133,11 @@ export interface WhatsAppOtpSendResult {
 export interface NextSmsBalanceResult {
   ok: boolean;
   balance: number | null;
+  balanceType?: 'price' | 'count' | null;
+  display?: string | null;
+  defaultBalance?: number | null;
+  defaultChannel?: string | null;
+  overDraft?: number | null;
   currency: string | null;
   endpointUsed: string | null;
   authModeUsed: 'bearer' | 'basic' | 'none';
@@ -141,6 +148,9 @@ export interface NextSmsBalanceResult {
 
 export interface NextSmsRemoteLogItem {
   messageId: string | null;
+  reference?: string | null;
+  channel?: string | null;
+  delivery?: string | null;
   from: string;
   toMasked: string;
   textPreview: string;
@@ -150,7 +160,7 @@ export interface NextSmsRemoteLogItem {
   statusGroup: string;
   statusName: string;
   statusDescription: string;
-  source: 'logs' | 'reports';
+  source: 'v2_logs' | 'v2_msglogs' | 'logs' | 'reports';
 }
 
 export interface NextSmsRemoteLogsResult {
@@ -548,6 +558,20 @@ function redactOtpFromText(text: string): string {
     .slice(0, 180);
 }
 
+function parseNextSmsJsonSafe(rawText: string): unknown {
+  if (!rawText) return null;
+  try {
+    // Preserve 64-bit NextSMS messageId integers exactly (avoid JS float rounding)
+    const safeText = rawText.replace(
+      /"(messageId|message_id)"\s*:\s*(\d{10,})/g,
+      '"$1":"$2"'
+    );
+    return JSON.parse(safeText);
+  } catch {
+    return null;
+  }
+}
+
 function extractProviderErrorHint(parsed: unknown): string {
   if (!parsed || typeof parsed !== 'object') return '';
   const pObj = parsed as Record<string, unknown>;
@@ -563,8 +587,20 @@ function extractProviderErrorHint(parsed: unknown): string {
     reqErr?.policyException && typeof reqErr.policyException === 'object'
       ? (reqErr.policyException as Record<string, unknown>)
       : null;
+
+  let fieldErrors = '';
+  if (pObj.errors && typeof pObj.errors === 'object' && !Array.isArray(pObj.errors)) {
+    const parts: string[] = [];
+    for (const [k, v] of Object.entries(pObj.errors as Record<string, unknown>).slice(0, 4)) {
+      if (typeof v === 'string' && v) parts.push(`${k}: ${v}`);
+      else if (Array.isArray(v) && typeof v[0] === 'string') parts.push(`${k}: ${v[0]}`);
+    }
+    if (parts.length > 0) fieldErrors = parts.join('; ');
+  }
+
   const rawMsg =
-    typeof pObj.message === 'string' && pObj.message
+    fieldErrors ||
+    (typeof pObj.message === 'string' && pObj.message
       ? pObj.message
       : typeof pObj.error === 'string' && pObj.error
         ? pObj.error
@@ -574,8 +610,8 @@ function extractProviderErrorHint(parsed: unknown): string {
             ? svcExc.text
             : typeof polExc?.text === 'string' && polExc.text
               ? polExc.text
-              : '';
-  return rawMsg ? rawMsg.replace(/Bearer\s+\S+/gi, '[redacted]').slice(0, 160) : '';
+              : '');
+  return rawMsg ? rawMsg.replace(/Bearer\s+\S+/gi, '[redacted]').slice(0, 180) : '';
 }
 
 function formatNextSmsHttpError(status: number, hint: string, contextLabel: string): string {
@@ -637,12 +673,7 @@ async function fetchNextSmsWithAuth(params: {
     });
 
     const rawText = await response.text().catch(() => '');
-    let parsed: unknown = null;
-    try {
-      parsed = rawText ? JSON.parse(rawText) : null;
-    } catch {
-      parsed = null;
-    }
+    const parsed = parseNextSmsJsonSafe(rawText);
 
     lastResult = { response, parsed, rawText, authModeUsed: auth.mode };
     // Auto-retry once with alternate auth header (Bearer <-> Basic) on 401/403
@@ -1260,18 +1291,31 @@ export async function listRecentOtpDeliveryLogs(limit = 30) {
   });
 }
 
+function normalizeMessageIdValue(val: unknown): string | null {
+  if (typeof val === 'string' && val.trim()) return val.trim();
+  if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  return null;
+}
+
 function extractMessageId(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
   const obj = data as Record<string, unknown>;
 
-  if (typeof obj.messageId === 'string' && obj.messageId.trim()) return obj.messageId.trim();
-  if (typeof obj.message_id === 'string' && obj.message_id.trim()) return obj.message_id.trim();
-  if (typeof obj.id === 'string' && obj.id.trim()) return obj.id.trim();
+  const direct =
+    normalizeMessageIdValue(obj.messageId) ||
+    normalizeMessageIdValue(obj.message_id) ||
+    normalizeMessageIdValue(obj.id);
+  if (direct) return direct;
 
   if (Array.isArray(obj.messages) && obj.messages.length > 0) {
     const first = obj.messages[0] as Record<string, unknown> | undefined;
-    if (first && typeof first.messageId === 'string') return first.messageId;
-    if (first && typeof first.id === 'string') return first.id;
+    if (first) {
+      const m =
+        normalizeMessageIdValue(first.messageId) ||
+        normalizeMessageIdValue(first.message_id) ||
+        normalizeMessageIdValue(first.id);
+      if (m) return m;
+    }
   }
   if (obj.data && typeof obj.data === 'object') {
     return extractMessageId(obj.data);
@@ -1619,15 +1663,50 @@ export async function sendSmsOtpMessage(params: {
   };
   const estimatedSegments = estimateSmsSegments(payload.text);
 
+  const candidatePaths: string[] = [endpointPath];
+  const alternatePath = isTest
+    ? endpointPath === DEFAULT_SMS_TEST_PATH
+      ? LEGACY_SMS_TEST_PATH
+      : endpointPath === LEGACY_SMS_TEST_PATH
+        ? DEFAULT_SMS_TEST_PATH
+        : ''
+    : endpointPath === DEFAULT_SMS_LIVE_PATH
+      ? LEGACY_SMS_LIVE_PATH
+      : endpointPath === LEGACY_SMS_LIVE_PATH
+        ? DEFAULT_SMS_LIVE_PATH
+        : '';
+  if (alternatePath && !candidatePaths.includes(alternatePath)) {
+    // Prefer official v2 endpoint first when using a Bearer token
+    if (auth.mode === 'bearer' && alternatePath.includes('/v2/')) {
+      candidatePaths.unshift(alternatePath);
+    } else {
+      candidatePaths.push(alternatePath);
+    }
+  }
+
   try {
-    const { response, parsed } = await fetchNextSmsWithAuth({
-      baseUrl,
-      path: endpointPath,
-      method: 'POST',
-      cfg,
-      body: payload,
-      timeoutMs: 12000,
-    });
+    let response!: Response;
+    let parsed: unknown = null;
+    for (let i = 0; i < candidatePaths.length; i += 1) {
+      const attempt = await fetchNextSmsWithAuth({
+        baseUrl,
+        path: candidatePaths[i]!,
+        method: 'POST',
+        cfg,
+        body: payload,
+        timeoutMs: 12000,
+      });
+      response = attempt.response;
+      parsed = attempt.parsed;
+      if (
+        !response.ok &&
+        (response.status === 404 || response.status === 401 || response.status === 403) &&
+        i < candidatePaths.length - 1
+      ) {
+        continue;
+      }
+      break;
+    }
 
     if (!response.ok) {
       const errorCode = `HTTP_${response.status}`;
@@ -1933,12 +2012,36 @@ export async function sendNextSmsSecurityAlert(params: {
   return false;
 }
 
-function parseNumericBalance(parsed: unknown): { balance: number | null; currency: string | null } {
+function parseNumericBalance(parsed: unknown): {
+  balance: number | null;
+  balanceType: 'price' | 'count' | null;
+  display: string | null;
+  defaultBalance: number | null;
+  defaultChannel: string | null;
+  overDraft: number | null;
+  currency: string | null;
+} {
   if (typeof parsed === 'number' && Number.isFinite(parsed)) {
-    return { balance: parsed, currency: 'SMS' };
+    return {
+      balance: parsed,
+      balanceType: 'count',
+      display: null,
+      defaultBalance: parsed,
+      defaultChannel: null,
+      overDraft: null,
+      currency: 'SMS',
+    };
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { balance: null, currency: null };
+    return {
+      balance: null,
+      balanceType: null,
+      display: null,
+      defaultBalance: null,
+      defaultChannel: null,
+      overDraft: null,
+      currency: null,
+    };
   }
   const obj = parsed as Record<string, unknown>;
   const candidates = [
@@ -1949,17 +2052,37 @@ function parseNumericBalance(parsed: unknown): { balance: number | null; currenc
     obj.remaining_credits,
     obj.remainingBalance,
   ];
+  const balanceType =
+    obj.type === 'price' || obj.type === 'count' ? obj.type : null;
+  const display = typeof obj.display === 'string' && obj.display.trim() ? obj.display.trim() : null;
+  const rawDefaultBal = Number(obj.default_balance ?? obj.defaultBalance);
+  const defaultBalance = Number.isFinite(rawDefaultBal) ? rawDefaultBal : null;
+  const defaultChannel = typeof obj.default === 'string' && obj.default.trim() ? obj.default.trim() : null;
+  const rawOverDraft = Number(obj.over_draft ?? obj.overDraft);
+  const overDraft = Number.isFinite(rawOverDraft) ? rawOverDraft : null;
+
   for (const val of candidates) {
-    if (typeof val === 'number' && Number.isFinite(val)) {
+    const parsedNum =
+      typeof val === 'number' && Number.isFinite(val)
+        ? val
+        : typeof val === 'string' && val.trim() && Number.isFinite(Number(val.replace(/,/g, '')))
+          ? Number(val.replace(/,/g, ''))
+          : null;
+    if (parsedNum !== null) {
+      const currency =
+        balanceType === 'price'
+          ? 'TZS'
+          : typeof obj.currency === 'string' && obj.currency
+            ? obj.currency
+            : 'SMS';
       return {
-        balance: val,
-        currency: typeof obj.currency === 'string' && obj.currency ? obj.currency : 'SMS',
-      };
-    }
-    if (typeof val === 'string' && val.trim() && Number.isFinite(Number(val.replace(/,/g, '')))) {
-      return {
-        balance: Number(val.replace(/,/g, '')),
-        currency: typeof obj.currency === 'string' && obj.currency ? obj.currency : 'SMS',
+        balance: parsedNum,
+        balanceType,
+        display: display || (balanceType === 'price' ? `${parsedNum.toLocaleString()} TZS` : `${parsedNum.toLocaleString()} SMS`),
+        defaultBalance: defaultBalance ?? (balanceType === 'count' ? parsedNum : null),
+        defaultChannel,
+        overDraft,
+        currency,
       };
     }
   }
@@ -1969,12 +2092,20 @@ function parseNumericBalance(parsed: unknown): { balance: number | null; currenc
   if (obj.result && typeof obj.result === 'object') {
     return parseNumericBalance(obj.result);
   }
-  return { balance: null, currency: null };
+  return {
+    balance: null,
+    balanceType,
+    display,
+    defaultBalance,
+    defaultChannel,
+    overDraft,
+    currency: null,
+  };
 }
 
 /**
- * Fetches live remaining SMS credit balance from NextSMS (`GET /api/sms/v1/balance`).
- * Falls back to `/api/v2/balance` if the v1 path returns 404. Never exposes credentials.
+ * Fetches live remaining credit balance from NextSMS official v2 endpoint (`GET /api/v2/balance`),
+ * falling back to `/api/sms/v1/balance` only if v2 returns 404. Never exposes credentials.
  */
 export async function fetchNextSmsBalance(): Promise<NextSmsBalanceResult> {
   const checkedAt = new Date().toISOString();
@@ -2007,7 +2138,8 @@ export async function fetchNextSmsBalance(): Promise<NextSmsBalanceResult> {
     };
   }
 
-  const paths = ['/api/sms/v1/balance', '/api/v2/balance'];
+  // Official NextSMS v2 endpoint first (https://nextsms.co.tz/api-docs)
+  const paths = ['/api/v2/balance', '/api/sms/v1/balance'];
   let lastError: NextSmsBalanceResult | null = null;
 
   for (const path of paths) {
@@ -2035,12 +2167,14 @@ export async function fetchNextSmsBalance(): Promise<NextSmsBalanceResult> {
           ),
           checkedAt,
         };
-        if (response.status === 404) continue;
+        if (response.status === 404 || response.status === 401 || response.status === 403) {
+          continue;
+        }
         return lastError;
       }
 
-      const { balance, currency } = parseNumericBalance(parsed);
-      if (balance === null) {
+      const b = parseNumericBalance(parsed);
+      if (b.balance === null) {
         lastError = {
           ok: false,
           balance: null,
@@ -2058,8 +2192,13 @@ export async function fetchNextSmsBalance(): Promise<NextSmsBalanceResult> {
 
       return {
         ok: true,
-        balance,
-        currency: currency || 'SMS',
+        balance: b.balance,
+        balanceType: b.balanceType,
+        display: b.display,
+        defaultBalance: b.defaultBalance,
+        defaultChannel: b.defaultChannel,
+        overDraft: b.overDraft,
+        currency: b.currency || 'SMS',
         endpointUsed: path,
         authModeUsed,
         errorCode: null,
@@ -2098,7 +2237,27 @@ export async function fetchNextSmsBalance(): Promise<NextSmsBalanceResult> {
   );
 }
 
-function normalizeRemoteLogRow(raw: unknown, source: 'logs' | 'reports'): NextSmsRemoteLogItem | null {
+/**
+ * Parses NextSMS timestamps including East Africa Time strings like "2026-10-20 10:15:00".
+ */
+function parseNextSmsDate(raw: string | Date | null | undefined): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  // NextSMS v2 returns "YYYY-MM-DD HH:mm:ss" in East Africa Time (UTC+3)
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)) {
+    const eatDate = new Date(`${trimmed.replace(' ', 'T')}+03:00`);
+    if (!Number.isNaN(eatDate.getTime())) return eatDate;
+  }
+  const d = new Date(trimmed);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function normalizeRemoteLogRow(
+  raw: unknown,
+  source: 'v2_logs' | 'v2_msglogs' | 'logs' | 'reports'
+): NextSmsRemoteLogItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const statusObj =
@@ -2107,11 +2266,17 @@ function normalizeRemoteLogRow(raw: unknown, source: 'logs' | 'reports'): NextSm
   const statusGroup =
     typeof statusObj?.groupName === 'string'
       ? statusObj.groupName.toUpperCase()
-      : typeof obj.status === 'string'
-        ? obj.status.toUpperCase()
-        : 'PENDING';
+      : typeof obj.delivery === 'string'
+        ? obj.delivery.toUpperCase()
+        : typeof obj.status === 'string'
+          ? obj.status.toUpperCase()
+          : 'PENDING';
   const statusName =
-    typeof statusObj?.name === 'string' ? statusObj.name.toUpperCase() : statusGroup;
+    typeof statusObj?.name === 'string'
+      ? statusObj.name.toUpperCase()
+      : typeof obj.delivery === 'string'
+        ? obj.delivery.toUpperCase()
+        : statusGroup;
   const statusDescription =
     typeof statusObj?.description === 'string'
       ? statusObj.description
@@ -2144,32 +2309,36 @@ function normalizeRemoteLogRow(raw: unknown, source: 'logs' | 'reports'): NextSm
   const rawCount = Number(obj.smsCount ?? obj.sms_count ?? obj.parts ?? obj.units);
   const smsCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 1;
 
+  const sentAtDate = parseNextSmsDate(
+    typeof obj.sentAt === 'string'
+      ? obj.sentAt
+      : typeof obj.sent_at === 'string'
+        ? obj.sent_at
+        : typeof obj.createdAt === 'string'
+          ? obj.createdAt
+          : null
+  );
+  const doneAtDate = parseNextSmsDate(
+    typeof obj.doneAt === 'string'
+      ? obj.doneAt
+      : typeof obj.done_at === 'string'
+        ? obj.done_at
+        : null
+  );
+
   return {
     messageId:
-      typeof obj.messageId === 'string'
-        ? obj.messageId
-        : typeof obj.message_id === 'string'
-          ? obj.message_id
-          : typeof obj.id === 'string'
-            ? obj.id
-            : null,
+      normalizeMessageIdValue(obj.messageId) ||
+      normalizeMessageIdValue(obj.message_id) ||
+      normalizeMessageIdValue(obj.id),
+    reference: typeof obj.reference === 'string' ? obj.reference.slice(0, 64) : null,
+    channel: typeof obj.channel === 'string' ? obj.channel.slice(0, 32) : null,
+    delivery: typeof obj.delivery === 'string' ? obj.delivery.toUpperCase() : null,
     from: rawFrom.slice(0, 32),
     toMasked: rawTo ? maskPhoneNumber(rawTo) : '***',
     textPreview: redactOtpFromText(rawText),
-    sentAt:
-      typeof obj.sentAt === 'string'
-        ? obj.sentAt
-        : typeof obj.sent_at === 'string'
-          ? obj.sent_at
-          : typeof obj.createdAt === 'string'
-            ? obj.createdAt
-            : null,
-    doneAt:
-      typeof obj.doneAt === 'string'
-        ? obj.doneAt
-        : typeof obj.done_at === 'string'
-          ? obj.done_at
-          : null,
+    sentAt: sentAtDate ? sentAtDate.toISOString() : null,
+    doneAt: doneAtDate ? doneAtDate.toISOString() : null,
     smsCount,
     statusGroup,
     statusName,
@@ -2179,19 +2348,25 @@ function normalizeRemoteLogRow(raw: unknown, source: 'logs' | 'reports'): NextSm
 }
 
 function isSameUtcDay(isoOrDate: string | Date | null, refDate: Date): boolean {
-  if (!isoOrDate) return false;
-  const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
-  if (Number.isNaN(d.getTime())) return false;
+  const d = parseNextSmsDate(isoOrDate);
+  if (!d) return false;
+  // Compare in East Africa Time (UTC+3) so "Leo / Today" matches Tanzania day boundaries
+  const eatOffsetMs = 3 * 60 * 60 * 1000;
+  const a = new Date(d.getTime() + eatOffsetMs);
+  const b = new Date(refDate.getTime() + eatOffsetMs);
   return (
-    d.getUTCFullYear() === refDate.getUTCFullYear() &&
-    d.getUTCMonth() === refDate.getUTCMonth() &&
-    d.getUTCDate() === refDate.getUTCDate()
+    a.getUTCFullYear() === b.getUTCFullYear() &&
+    a.getUTCMonth() === b.getUTCMonth() &&
+    a.getUTCDate() === b.getUTCDate()
   );
 }
 
 /**
- * Fetches outbound SMS logs & delivery reports from NextSMS (`GET /api/sms/v1/logs`,
- * falling back to `GET /api/sms/v1/reports` if 404 or empty).
+ * Fetches repeatable outbound SMS history from NextSMS official v2 endpoints:
+ *  1) `GET /api/v2/logs` (repeatable history, up to 200 rows)
+ *  2) `GET /api/v2/msglogs` (includes message text, up to 15 rows)
+ *  3) `GET /api/sms/v1/logs` (legacy fallback)
+ * Intentionally avoids polling inbox-style `/api/v2/reports` without `messageId`.
  * Phone numbers are masked and OTP codes inside SMS bodies are redacted.
  */
 export async function fetchNextSmsRemoteLogs(options?: {
@@ -2200,6 +2375,7 @@ export async function fetchNextSmsRemoteLogs(options?: {
   to?: string;
   sentSince?: string;
   sentUntil?: string;
+  channel?: 'sms' | 'mobile' | 'whatsapp';
 }): Promise<NextSmsRemoteLogsResult> {
   const checkedAt = new Date().toISOString();
   const emptySummary = {
@@ -2229,7 +2405,7 @@ export async function fetchNextSmsRemoteLogs(options?: {
     };
   }
 
-  const limit = Math.max(1, Math.min(100, Number(options?.limit) || 50));
+  const limit = Math.max(1, Math.min(200, Number(options?.limit) || 50));
   const qs = new URLSearchParams();
   qs.set('limit', String(limit));
   if (options?.from && /^[a-zA-Z0-9 ._-]{1,32}$/.test(options.from.trim())) {
@@ -2240,15 +2416,22 @@ export async function fetchNextSmsRemoteLogs(options?: {
     if (normTo) qs.set('to', normTo);
   }
   if (options?.sentSince && /^\d{4}-\d{2}-\d{2}/.test(options.sentSince.trim())) {
-    qs.set('sentSince', options.sentSince.trim().slice(0, 32));
+    qs.set('sentSince', options.sentSince.trim().slice(0, 10));
   }
   if (options?.sentUntil && /^\d{4}-\d{2}-\d{2}/.test(options.sentUntil.trim())) {
-    qs.set('sentUntil', options.sentUntil.trim().slice(0, 32));
+    qs.set('sentUntil', options.sentUntil.trim().slice(0, 10));
+  }
+  if (options?.channel) {
+    qs.set('channel', options.channel);
   }
 
-  const endpoints: Array<{ path: string; source: 'logs' | 'reports' }> = [
+  const msgLogsQs = new URLSearchParams(qs);
+  msgLogsQs.set('limit', String(Math.min(15, limit)));
+
+  const endpoints: Array<{ path: string; source: 'v2_logs' | 'v2_msglogs' | 'logs' }> = [
+    { path: `/api/v2/logs?${qs.toString()}`, source: 'v2_logs' },
+    { path: `/api/v2/msglogs?${msgLogsQs.toString()}`, source: 'v2_msglogs' },
     { path: `/api/sms/v1/logs?${qs.toString()}`, source: 'logs' },
-    { path: `/api/sms/v1/reports?${qs.toString()}`, source: 'reports' },
   ];
 
   let lastError: NextSmsRemoteLogsResult | null = null;
@@ -2278,7 +2461,9 @@ export async function fetchNextSmsRemoteLogs(options?: {
           ),
           checkedAt,
         };
-        if (response.status === 404) continue;
+        if (response.status === 404 || response.status === 401 || response.status === 403) {
+          continue;
+        }
         return lastError;
       }
 
@@ -2301,11 +2486,10 @@ export async function fetchNextSmsRemoteLogs(options?: {
         .filter((item): item is NextSmsRemoteLogItem => item !== null)
         .slice(0, limit);
 
-      // If /logs returned empty array and we haven't tried /reports yet, also check /reports
-      if (items.length === 0 && ep.source === 'logs') {
+      if (items.length === 0 && ep.source === 'v2_logs') {
         lastError = {
           ok: true,
-          endpointUsed: '/api/sms/v1/logs',
+          endpointUsed: '/api/v2/logs',
           items: [],
           summary: emptySummary,
           errorCode: null,
@@ -2322,8 +2506,13 @@ export async function fetchNextSmsRemoteLogs(options?: {
       let failedCount = 0;
 
       for (const item of items) {
-        const g = item.statusGroup.toUpperCase();
-        const isFailed = g.includes('REJECT') || g.includes('UNDELIV') || g.includes('FAIL') || g.includes('EXDIR');
+        const g = `${item.statusGroup} ${item.delivery || ''}`.toUpperCase();
+        const isFailed =
+          g.includes('REJECT') ||
+          g.includes('UNDELIV') ||
+          g.includes('FAIL') ||
+          g.includes('EXDIR') ||
+          g.includes('EXPIRED');
         const isDelivered = g.includes('DELIVER');
         if (isDelivered) deliveredCount += 1;
         else if (isFailed) failedCount += 1;

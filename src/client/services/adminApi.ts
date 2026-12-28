@@ -221,6 +221,11 @@ export interface OtpDeliveryLogDTO {
 export interface NextSmsBalanceDTO {
   ok: boolean;
   balance: number | null;
+  balanceType?: 'price' | 'count' | null;
+  display?: string | null;
+  defaultBalance?: number | null;
+  defaultChannel?: string | null;
+  overDraft?: number | null;
   currency: string | null;
   endpointUsed: string | null;
   authModeUsed: 'bearer' | 'basic' | 'none';
@@ -231,6 +236,9 @@ export interface NextSmsBalanceDTO {
 
 export interface NextSmsRemoteLogItemDTO {
   messageId: string | null;
+  reference?: string | null;
+  channel?: string | null;
+  delivery?: string | null;
   from: string;
   toMasked: string;
   textPreview: string;
@@ -240,7 +248,7 @@ export interface NextSmsRemoteLogItemDTO {
   statusGroup: string;
   statusName: string;
   statusDescription: string;
-  source: 'logs' | 'reports';
+  source: 'v2_logs' | 'v2_msglogs' | 'logs' | 'reports';
 }
 
 export interface NextSmsDashboardDTO {
