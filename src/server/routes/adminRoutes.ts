@@ -192,13 +192,11 @@ adminRouter.get('/overview', async (req: AdminRequest, res) => {
     await ensurePlatformCatalogSeeded();
     const actor = req.adminUser!;
     const data = await withRlsContext(actor.uid, actor.role, async (tx) => {
-      const [userRows, roleRows, tplRows, planRows, recentAudits] = await Promise.all([
-        tx.select().from(users),
-        tx.select().from(userRoles),
-        tx.select().from(platformTemplates),
-        tx.select().from(planConfigs),
-        tx.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(10),
-      ]);
+      const userRows = await tx.select().from(users);
+      const roleRows = await tx.select().from(userRoles);
+      const tplRows = await tx.select().from(platformTemplates);
+      const planRows = await tx.select().from(planConfigs);
+      const recentAudits = await tx.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(10);
 
       const roleCounts = { super_admin: 0, admin: 0, support: 0, user: 0 };
       for (const r of roleRows) {
@@ -238,10 +236,8 @@ adminRouter.get('/users', async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const list: AdminUserRecord[] = await withRlsContext(actor.uid, actor.role, async (tx) => {
-      const [userRows, roleRows] = await Promise.all([
-        tx.select().from(users).orderBy(desc(users.createdAt)),
-        tx.select().from(userRoles),
-      ]);
+      const userRows = await tx.select().from(users).orderBy(desc(users.createdAt));
+      const roleRows = await tx.select().from(userRoles);
 
       const roleByUserId = new Map<number, PlatformRole>();
       for (const r of roleRows) {
@@ -1910,12 +1906,10 @@ adminRouter.get('/projects', async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const result: AdminProjectRecord[] = await withRlsContext(actor.uid, actor.role, async (tx) => {
-      const [settingsRows, userRows, projRows, depRows] = await Promise.all([
-        tx.select().from(aiSystemSettings).where(eq(aiSystemSettings.id, 'default')),
-        tx.select().from(users),
-        tx.select().from(userProjects).orderBy(desc(userProjects.updatedAt)).limit(250),
-        tx.select().from(publishedDeployments).orderBy(desc(publishedDeployments.updatedAt)).limit(250),
-      ]);
+      const settingsRows = await tx.select().from(aiSystemSettings).where(eq(aiSystemSettings.id, 'default'));
+      const userRows = await tx.select().from(users);
+      const projRows = await tx.select().from(userProjects).orderBy(desc(userProjects.updatedAt)).limit(250);
+      const depRows = await tx.select().from(publishedDeployments).orderBy(desc(publishedDeployments.updatedAt)).limit(250);
 
       const globalEnabled = settingsRows[0]?.defaultWatermarkEnabled ?? true;
       const userByUid = new Map(userRows.map((u) => [u.uid, u]));
@@ -2049,10 +2043,8 @@ adminRouter.patch(
           });
         }
 
-        const [settingsRows, userRows] = await Promise.all([
-          tx.select().from(aiSystemSettings).where(eq(aiSystemSettings.id, 'default')),
-          tx.select().from(users).where(eq(users.uid, ownerUid)),
-        ]);
+        const settingsRows = await tx.select().from(aiSystemSettings).where(eq(aiSystemSettings.id, 'default'));
+        const userRows = await tx.select().from(users).where(eq(users.uid, ownerUid));
 
         const effectiveWatermark = resolveEffectiveWatermark({
           globalEnabled: settingsRows[0]?.defaultWatermarkEnabled ?? true,
@@ -2190,10 +2182,8 @@ adminRouter.post(
           await tx.update(users).set({ watermarkOverride: 'auto' });
           await tx.update(userProjects).set({ watermarkOverride: 'auto', updatedAt: new Date() });
 
-          const [allUsers, allDeps] = await Promise.all([
-            tx.select().from(users),
-            tx.select().from(publishedDeployments),
-          ]);
+          const allUsers = await tx.select().from(users);
+          const allDeps = await tx.select().from(publishedDeployments);
           const userByUid = new Map(allUsers.map((u) => [u.uid, u]));
           for (const dep of allDeps) {
             const owner = userByUid.get(dep.ownerUid);
@@ -2238,10 +2228,8 @@ adminRouter.get('/deployments', async (req: AdminRequest, res) => {
     const domainCfg = await getEffectiveDomainConfig();
     const baseDomain = domainCfg.publishDomain;
     const rows: AdminDeploymentRecord[] = await withRlsContext(actor.uid, actor.role, async (tx) => {
-      const [depRows, userRows] = await Promise.all([
-        tx.select().from(publishedDeployments).orderBy(desc(publishedDeployments.updatedAt)).limit(100),
-        tx.select({ uid: users.uid, email: users.email }).from(users),
-      ]);
+      const depRows = await tx.select().from(publishedDeployments).orderBy(desc(publishedDeployments.updatedAt)).limit(100);
+      const userRows = await tx.select({ uid: users.uid, email: users.email }).from(users);
       const emailByUid = new Map(userRows.map((u) => [u.uid, u.email]));
 
       return depRows.map((row) => ({
@@ -2804,22 +2792,20 @@ adminRouter.get('/transactions', async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const data = await withRlsContext(actor.uid, actor.role, async (tx) => {
-      const [recentRows, completedRows] = await Promise.all([
-        tx
-          .select()
-          .from(paymentTransactions)
-          .orderBy(desc(paymentTransactions.createdAt))
-          .limit(200),
-        tx
-          .select({
-            status: paymentTransactions.status,
-            currency: paymentTransactions.currency,
-            amount: paymentTransactions.amount,
-            createdAt: paymentTransactions.createdAt,
-          })
-          .from(paymentTransactions)
-          .where(eq(paymentTransactions.status, 'completed')),
-      ]);
+      const recentRows = await tx
+        .select()
+        .from(paymentTransactions)
+        .orderBy(desc(paymentTransactions.createdAt))
+        .limit(200);
+      const completedRows = await tx
+        .select({
+          status: paymentTransactions.status,
+          currency: paymentTransactions.currency,
+          amount: paymentTransactions.amount,
+          createdAt: paymentTransactions.createdAt,
+        })
+        .from(paymentTransactions)
+        .where(eq(paymentTransactions.status, 'completed'));
 
       const transactions = recentRows.map((r) => ({
         ...r,

@@ -9,12 +9,15 @@ set -Eeuo pipefail
 #
 # Guarantees:
 #   - NEVER deletes or overwrites .env (SHA-256 verified + chmod 600 backup)
+#   - NEVER deletes or modifies persistent data/ (copied to backup dir safely)
 #   - NEVER drops tables/columns or overwrites PostgreSQL data
 #   - NEVER runs destructive git commands (no git reset --hard / git clean)
-#   - Runs tracked, transactional migrations BEFORE reloading the live service
+#   - Database migrations default to RUN_MIGRATIONS=0 (explicit manual opt-in)
+#   - Builds are staged (dist.next / server.cjs.next) and swapped atomically
 #   - If build, startup, OR health checks fail, automatically restores previous
 #     dist/ and server.cjs release and reloads the service (DB stays untouched)
-#   - Writes a secret-free deployment report to deployments/latest.json
+#   - Writes a secret-free deployment report to deployments/latest.json and logs
+#     to deployments/logs/deploy-<timestamp>.log
 #
 # Usage:
 #   bash /home/ubuntu/selvix/deploy.sh
@@ -24,10 +27,11 @@ set -Eeuo pipefail
 #   PROCESS_MANAGER=auto           (auto | pm2 | systemd | docker)
 #   PM2_APP_NAME=selvix            (used when PM2 is detected)
 #   SERVICE_NAME=selvix.service    (used when systemd is detected)
-#   RUN_MIGRATIONS=1               (set 0 to skip db:migrate)
+#   RUN_MIGRATIONS=0               (default: 0; set 1 only with explicit approval)
 #   SKIP_RESTART=0                 (set 1 for DB-only or dry build updates)
 #   FORCE_INSTALL=0                (set 1 to force dependency reinstall)
 #   ALLOW_LOCKFILE_UPDATE=0        (set 1 only if lockfile update is intentional)
+#   KEEP_LOGS=30                   (number of persistent deploy logs to retain)
 # ==============================================================================
 
 APP_DIR="${APP_DIR:-/home/ubuntu/selvix}"
@@ -37,9 +41,10 @@ PROCESS_MANAGER="${PROCESS_MANAGER:-auto}"
 DOMAIN="${DOMAIN:-builder.selvixtech.online}"
 BACKUP_ROOT="${BACKUP_ROOT:-$HOME/selvix-backups}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-5}"
+KEEP_LOGS="${KEEP_LOGS:-30}"
 HEALTH_RETRIES="${HEALTH_RETRIES:-15}"
 HEALTH_DELAY="${HEALTH_DELAY:-2}"
-RUN_MIGRATIONS="${RUN_MIGRATIONS:-1}"
+RUN_MIGRATIONS="${RUN_MIGRATIONS:-0}"
 SKIP_RESTART="${SKIP_RESTART:-0}"
 FORCE_INSTALL="${FORCE_INSTALL:-0}"
 FORCE_BUILD="${FORCE_BUILD:-0}"
@@ -51,6 +56,8 @@ TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 STAMP_DIR="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_DIR="$BACKUP_ROOT/$STAMP_DIR"
 REPORT_DIR="$APP_DIR/deployments"
+LOG_DIR="$REPORT_DIR/logs"
+LOG_FILE="$LOG_DIR/deploy-${STAMP_DIR}.log"
 REPORT_FILE="$REPORT_DIR/latest.json"
 HISTORY_FILE="$REPORT_DIR/history.jsonl"
 
@@ -60,6 +67,8 @@ PREV_COMMIT="unknown"
 NEW_COMMIT="unknown"
 BRANCH="unknown"
 DETECTED_PM="none"
+STAGING_DIST=""
+STAGING_SERVER=""
 
 BUILD_STATUS="pending"
 MIGRATION_STATUS="skipped"
@@ -67,10 +76,19 @@ BACKEND_HEALTH="unknown"
 FRONTEND_HEALTH="unknown"
 CATALOG_HEALTH="unknown"
 DATABASE_CONNECTED="unknown"
+AI_CONFIGURED="unknown"
+FIREBASE_CONFIGURED="unknown"
 DEPLOYMENT_STATUS="in_progress"
 ROLLBACK_STATUS="not_needed"
 FAILURE_REASON=""
 BUILD_RESTORE_NEEDED=0
+
+# Initialize persistent deployment log (never contains .env secrets)
+if mkdir -p "$LOG_DIR" 2>/dev/null; then
+  touch "$LOG_FILE" 2>/dev/null || true
+  chmod 600 "$LOG_FILE" 2>/dev/null || true
+  exec > >(tee -a "$LOG_FILE") 2>&1
+fi
 
 log()  { printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 warn() { printf '\n[WARNING] %s\n' "$*" >&2; }
@@ -93,7 +111,7 @@ json_escape() {
 write_deploy_report() {
   mkdir -p "$REPORT_DIR" 2>/dev/null || true
   local json
-  json="$(printf '{\n  "timestamp": "%s",\n  "branch": "%s",\n  "previousCommit": "%s",\n  "commit": "%s",\n  "domain": "%s",\n  "processManager": "%s",\n  "buildStatus": "%s",\n  "migrationStatus": "%s",\n  "backendHealth": "%s",\n  "frontendHealth": "%s",\n  "catalogHealth": "%s",\n  "databaseConnected": "%s",\n  "deploymentStatus": "%s",\n  "rollbackStatus": "%s",\n  "error": "%s"\n}\n' \
+  json="$(printf '{\n  "timestamp": "%s",\n  "branch": "%s",\n  "previousCommit": "%s",\n  "commit": "%s",\n  "domain": "%s",\n  "processManager": "%s",\n  "buildStatus": "%s",\n  "migrationStatus": "%s",\n  "backendHealth": "%s",\n  "frontendHealth": "%s",\n  "catalogHealth": "%s",\n  "databaseConnected": "%s",\n  "aiConfigured": "%s",\n  "firebaseConfigured": "%s",\n  "deploymentStatus": "%s",\n  "rollbackStatus": "%s",\n  "logFile": "%s",\n  "backupDir": "%s",\n  "error": "%s"\n}\n' \
     "$(json_escape "$TIMESTAMP")" \
     "$(json_escape "$BRANCH")" \
     "$(json_escape "$PREV_COMMIT")" \
@@ -106,8 +124,12 @@ write_deploy_report() {
     "$(json_escape "$FRONTEND_HEALTH")" \
     "$(json_escape "$CATALOG_HEALTH")" \
     "$(json_escape "$DATABASE_CONNECTED")" \
+    "$(json_escape "$AI_CONFIGURED")" \
+    "$(json_escape "$FIREBASE_CONFIGURED")" \
     "$(json_escape "$DEPLOYMENT_STATUS")" \
     "$(json_escape "$ROLLBACK_STATUS")" \
+    "$(json_escape "$LOG_FILE")" \
+    "$(json_escape "$BACKUP_DIR")" \
     "$(json_escape "$FAILURE_REASON")")"
 
   printf '%s\n' "$json" > "$REPORT_FILE" 2>/dev/null || true
@@ -220,19 +242,37 @@ verify_or_restore_env() {
   fi
 }
 
+cleanup_staging_artifacts() {
+  if [[ -n "$STAGING_DIST" && -d "$STAGING_DIST" ]]; then
+    rm -rf -- "$STAGING_DIST" 2>/dev/null || true
+  fi
+  if [[ -n "$STAGING_SERVER" && -f "$STAGING_SERVER" ]]; then
+    rm -f -- "$STAGING_SERVER" 2>/dev/null || true
+  fi
+}
+
 restore_and_verify_previous_release() {
   if [[ "$BUILD_RESTORE_NEEDED" -ne 1 ]]; then
     return 0
   fi
-  warn "Failure detected — rolling back to previous dist/ and server.cjs (database and .env untouched)..."
+  warn "Failure detected — rolling back atomically to previous dist/ and server.cjs (database, data/, and .env untouched)..."
   local restored=0
   if [[ -d "$BACKUP_DIR/dist" ]]; then
-    rm -rf "$APP_DIR/dist"
-    cp -a "$BACKUP_DIR/dist" "$APP_DIR/dist"
+    local restore_dist="$APP_DIR/dist.restore.$$"
+    local failed_dist="$APP_DIR/dist.failed.$$"
+    rm -rf -- "$restore_dist" "$failed_dist" 2>/dev/null || true
+    cp -a "$BACKUP_DIR/dist" "$restore_dist"
+    if [[ -d "$APP_DIR/dist" ]]; then
+      mv "$APP_DIR/dist" "$failed_dist"
+    fi
+    mv "$restore_dist" "$APP_DIR/dist"
+    rm -rf -- "$failed_dist" 2>/dev/null || true
     restored=1
   fi
   if [[ -f "$BACKUP_DIR/server.cjs" ]]; then
-    cp -a "$BACKUP_DIR/server.cjs" "$APP_DIR/server.cjs"
+    local restore_server="$APP_DIR/server.cjs.restore.$$"
+    cp -a "$BACKUP_DIR/server.cjs" "$restore_server"
+    mv "$restore_server" "$APP_DIR/server.cjs"
     restored=1
   fi
 
@@ -262,6 +302,7 @@ restore_and_verify_previous_release() {
 
 cleanup_on_error() {
   local exit_code=$?
+  cleanup_staging_artifacts
   if [[ $exit_code -ne 0 ]]; then
     DEPLOYMENT_STATUS="failed"
     if [[ "$BUILD_STATUS" == "pending" ]]; then
@@ -274,8 +315,9 @@ cleanup_on_error() {
     printf 'DEPLOYMENT FAILED (exit code %s)\n' "$exit_code" >&2
     printf '  Reason:   %s\n' "${FAILURE_REASON:-See logs above}" >&2
     printf '  Rollback: %s\n' "$ROLLBACK_STATUS" >&2
-    printf '  Safety:   PostgreSQL data, users, projects, and .env preserved.\n' >&2
+    printf '  Safety:   PostgreSQL data, data/, users, projects, and .env preserved.\n' >&2
     printf '  Backup:   %s\n' "$BACKUP_DIR" >&2
+    printf '  Log:      %s\n' "$LOG_FILE" >&2
     printf '  Report:   %s\n' "$REPORT_FILE" >&2
     printf '================================================================\n' >&2
   fi
@@ -366,6 +408,10 @@ if [[ -d "dist" ]]; then
 fi
 if [[ -f "server.cjs" ]]; then
   cp -a "server.cjs" "$BACKUP_DIR/server.cjs"
+fi
+if [[ -d "data" ]]; then
+  cp -a "data" "$BACKUP_DIR/data"
+  log "Backed up persistent data/ directory (live data/ untouched)."
 fi
 
 # ------------------------------------------------------------------------------
@@ -468,20 +514,58 @@ elif printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(src/|public/|index\.html$|serv
 fi
 
 if [[ "$NEEDS_BUILD" -eq 1 ]]; then
-  log "6/8 Building production bundle (dist/ + server.cjs)..."
-  BUILD_RESTORE_NEEDED=1
-  NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}" "$RUNTIME_BIN" run build || {
-    BUILD_STATUS="failed"
-    fail "Production build failed."
-  }
+  log "6/8 Staging production build (dist.next + server.cjs.next)..."
+  STAGING_DIST="$APP_DIR/dist.next.$$"
+  STAGING_SERVER="$APP_DIR/server.cjs.next.$$"
+  rm -rf -- "$STAGING_DIST" "$STAGING_SERVER"
 
-  [[ -f "dist/index.html" ]] || { BUILD_STATUS="failed"; fail "Build completed without dist/index.html."; }
-  [[ -f "server.cjs" ]] || { BUILD_STATUS="failed"; fail "Build completed without server.cjs."; }
-  if command -v node >/dev/null 2>&1; then
-    node --check server.cjs || { BUILD_STATUS="failed"; fail "server.cjs failed syntax verification."; }
+  VITE_BIN="$APP_DIR/node_modules/.bin/vite"
+  ESBUILD_BIN="$APP_DIR/node_modules/.bin/esbuild"
+  if [[ -x "$VITE_BIN" && -x "$ESBUILD_BIN" ]]; then
+    NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}" "$VITE_BIN" build --outDir "$STAGING_DIST" || {
+      BUILD_STATUS="failed"
+      fail "Staged frontend build failed (live dist/ untouched)."
+    }
+    if [[ -d "$APP_DIR/src/assets" && ! -d "$STAGING_DIST/src/assets" ]]; then
+      cp -a "$APP_DIR/src/assets" "$STAGING_DIST/src/assets"
+    fi
+    "$ESBUILD_BIN" server.ts --bundle --platform=node --format=cjs --outfile="$STAGING_SERVER" --packages=external || {
+      BUILD_STATUS="failed"
+      fail "Staged server build failed (live server.cjs untouched)."
+    }
+    [[ -f "$STAGING_DIST/index.html" ]] || { BUILD_STATUS="failed"; fail "Staged build missing dist/index.html."; }
+    [[ -f "$STAGING_SERVER" ]] || { BUILD_STATUS="failed"; fail "Staged build missing server.cjs."; }
+    if command -v node >/dev/null 2>&1; then
+      node --check "$STAGING_SERVER" || { BUILD_STATUS="failed"; fail "Staged server.cjs failed syntax verification."; }
+    fi
+
+    log "Swapping staged release atomically into dist/ and server.cjs..."
+    BUILD_RESTORE_NEEDED=1
+    PREV_DIST_TMP="$APP_DIR/dist.prev.$$"
+    rm -rf -- "$PREV_DIST_TMP"
+    if [[ -d "$APP_DIR/dist" ]]; then
+      mv "$APP_DIR/dist" "$PREV_DIST_TMP"
+    fi
+    mv "$STAGING_DIST" "$APP_DIR/dist"
+    STAGING_DIST=""
+    mv "$STAGING_SERVER" "$APP_DIR/server.cjs"
+    STAGING_SERVER=""
+    rm -rf -- "$PREV_DIST_TMP" 2>/dev/null || true
+  else
+    BUILD_RESTORE_NEEDED=1
+    NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}" "$RUNTIME_BIN" run build || {
+      BUILD_STATUS="failed"
+      fail "Production build failed."
+    }
+    [[ -f "dist/index.html" ]] || { BUILD_STATUS="failed"; fail "Build completed without dist/index.html."; }
+    [[ -f "server.cjs" ]] || { BUILD_STATUS="failed"; fail "Build completed without server.cjs."; }
+    if command -v node >/dev/null 2>&1; then
+      node --check server.cjs || { BUILD_STATUS="failed"; fail "server.cjs failed syntax verification."; }
+    fi
   fi
+
   BUILD_STATUS="succeeded"
-  log "Build verified (dist/index.html and server.cjs OK)."
+  log "Build verified and activated atomically (dist/index.html and server.cjs OK)."
 else
   BUILD_STATUS="skipped_no_changes"
   log "6/8 No application source/build changes detected — skipping build."
@@ -548,6 +632,20 @@ if [[ "$SKIP_RESTART" != "1" ]]; then
     warn "Backend reports databaseConnected=false. Verify DATABASE_URL/PostgreSQL."
   fi
 
+  if printf '%s' "$HEALTH_BODY" | grep -q '"aiConfigured":true'; then
+    AI_CONFIGURED="true"
+  elif printf '%s' "$HEALTH_BODY" | grep -q '"aiConfigured":false'; then
+    AI_CONFIGURED="false"
+    warn "Backend reports aiConfigured=false. Verify AI provider API keys in .env or Admin API Vault."
+  fi
+
+  if printf '%s' "$HEALTH_BODY" | grep -q '"firebaseConfigured":true'; then
+    FIREBASE_CONFIGURED="true"
+  elif printf '%s' "$HEALTH_BODY" | grep -q '"firebaseConfigured":false'; then
+    FIREBASE_CONFIGURED="false"
+    warn "Backend reports firebaseConfigured=false. Verify Firebase Admin credentials."
+  fi
+
   # Frontend HTML check
   FE_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${APP_PORT}/" || echo '000')"
   if [[ "$FE_CODE" == "200" ]]; then
@@ -583,7 +681,12 @@ write_deploy_report
 
 # Prune old artifact backups beyond KEEP_BACKUPS
 if [[ -d "$BACKUP_ROOT" && "$KEEP_BACKUPS" =~ ^[0-9]+$ && "$KEEP_BACKUPS" -ge 1 ]]; then
-  find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d | sort | head -n -"$KEEP_BACKUPS" | xargs -r rm -rf -- 2>/dev/null || true
+  find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name 'pre-rollback-*' | sort | head -n -"$KEEP_BACKUPS" | xargs -r rm -rf -- 2>/dev/null || true
+fi
+
+# Prune old deployment logs beyond KEEP_LOGS
+if [[ -d "$LOG_DIR" && "$KEEP_LOGS" =~ ^[0-9]+$ && "$KEEP_LOGS" -ge 1 ]]; then
+  find "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f -name 'deploy-*.log' | sort | head -n -"$KEEP_LOGS" | xargs -r rm -f -- 2>/dev/null || true
 fi
 
 printf '\n================================================================\n'
@@ -594,9 +697,11 @@ printf '  Commit:     %s -> %s\n' "${PREV_COMMIT:0:8}" "${NEW_COMMIT:0:8}"
 printf '  Manager:    %s\n' "$DETECTED_PM"
 printf '  Build:      %s\n' "$BUILD_STATUS"
 printf '  Migrations: %s\n' "$MIGRATION_STATUS"
-printf '  Backend:    %s (DB connected: %s)\n' "$BACKEND_HEALTH" "$DATABASE_CONNECTED"
+printf '  Backend:    %s (DB: %s | AI: %s | Firebase: %s)\n' "$BACKEND_HEALTH" "$DATABASE_CONNECTED" "$AI_CONFIGURED" "$FIREBASE_CONFIGURED"
 printf '  Frontend:   %s\n' "$FRONTEND_HEALTH"
 printf '  Catalog:    %s\n' "$CATALOG_HEALTH"
 printf '  Rollback:   %s\n' "$ROLLBACK_STATUS"
+printf '  Backup:     %s\n' "$BACKUP_DIR"
+printf '  Log:        %s\n' "$LOG_FILE"
 printf '  Report:     %s\n' "$REPORT_FILE"
 printf '================================================================\n'

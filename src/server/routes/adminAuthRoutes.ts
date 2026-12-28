@@ -1080,10 +1080,8 @@ async function syncAndIssuePublicGoogleSession(params: {
     synced.uid,
     'system_auth',
     async (tx) => {
-      const [uRows, authRows] = await Promise.all([
-        tx.select().from(users).where(eq(users.uid, synced.uid)),
-        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, verified.email)),
-      ]);
+      const uRows = await tx.select().from(users).where(eq(users.uid, synced.uid));
+      const authRows = await tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, verified.email));
 
       const existingAuth = authRows[0] ?? null;
       const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
@@ -1639,10 +1637,8 @@ publicAuthRouter.post('/firebase-verify', async (req, res) => {
       synced.uid,
       'system_auth',
       async (tx) => {
-        const [uRows, authRows] = await Promise.all([
-          tx.select().from(users).where(eq(users.uid, synced.uid)),
-          tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, email)),
-        ]);
+        const uRows = await tx.select().from(users).where(eq(users.uid, synced.uid));
+        const authRows = await tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, email));
 
         const existingAuth = authRows[0] ?? null;
         const providers = new Set<string>(existingAuth?.authProvidersJson ?? []);
@@ -1890,10 +1886,8 @@ publicAuthRouter.get('/session', async (req, res) => {
       const userRows = await tx.select().from(users).where(eq(users.uid, identity.uid));
       const userRow = userRows[0] ?? null;
       if (!userRow) return null;
-      const [roleRows, authRows] = await Promise.all([
-        tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id)),
-        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, userRow.email)),
-      ]);
+      const roleRows = await tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id));
+      const authRows = await tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, userRow.email));
       return {
         userRow,
         role: roleRows[0]?.role ?? 'user',
@@ -2709,17 +2703,15 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
     }
 
     const existingCheck = await withRlsContext('system', 'system_auth', async (tx) => {
-      const [authRows, userRows, phoneRows] = await Promise.all([
-        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, email)),
-        tx.select().from(users).where(eq(users.email, email)),
-        normalizedPhone
-          ? tx
-              .select({ uid: userAuthAccounts.uid })
-              .from(userAuthAccounts)
-              .where(eq(userAuthAccounts.phoneNormalized, normalizedPhone))
-              .limit(1)
-          : Promise.resolve([]),
-      ]);
+      const authRows = await tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, email));
+      const userRows = await tx.select().from(users).where(eq(users.email, email));
+      const phoneRows = normalizedPhone
+        ? await tx
+            .select({ uid: userAuthAccounts.uid })
+            .from(userAuthAccounts)
+            .where(eq(userAuthAccounts.phoneNormalized, normalizedPhone))
+            .limit(1)
+        : [];
       return {
         authRow: authRows[0] ?? null,
         userRow: userRows[0] ?? null,
@@ -3098,10 +3090,8 @@ publicAuthRouter.post(
       }
 
       const account = await withRlsContext('system', 'system_auth', async (tx) => {
-        const [authRows, userRows] = await Promise.all([
-          tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, email)).limit(1),
-          tx.select().from(users).where(eq(users.email, email)).limit(1),
-        ]);
+        const authRows = await tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, email)).limit(1);
+        const userRows = await tx.select().from(users).where(eq(users.email, email)).limit(1);
         return { authRow: authRows[0] ?? null, userRow: userRows[0] ?? null };
       });
 
@@ -3711,11 +3701,9 @@ publicAuthRouter.get('/profile', async (req, res) => {
       const userRow = userRows[0] ?? null;
       if (!userRow) return null;
 
-      const [roleRows, authRows, projectRows] = await Promise.all([
-        tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id)),
-        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, userRow.email)),
-        tx.select({ id: userProjects.projectId }).from(userProjects).where(eq(userProjects.ownerUid, userRow.uid)),
-      ]);
+      const roleRows = await tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id));
+      const authRows = await tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, userRow.email));
+      const projectRows = await tx.select({ id: userProjects.projectId }).from(userProjects).where(eq(userProjects.ownerUid, userRow.uid));
 
       return {
         userRow,
@@ -3815,10 +3803,8 @@ publicAuthRouter.patch('/profile', async (req, res) => {
 
       const nextUser = nextUserRows[0] ?? existing;
 
-      const [roleRows, authRows] = await Promise.all([
-        tx.select().from(userRoles).where(eq(userRoles.userId, nextUser.id)),
-        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, nextUser.email)),
-      ]);
+      const roleRows = await tx.select().from(userRoles).where(eq(userRoles.userId, nextUser.id));
+      const authRows = await tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, nextUser.email));
 
       let savedAuth = authRows[0] ?? null;
       if (validatedAvatar !== undefined) {
@@ -3919,10 +3905,8 @@ publicAuthRouter.post('/change-password', async (req, res) => {
       }
       const userRow = userRows[0] ?? null;
       if (!userRow) return null;
-      const [authRows, roleRows] = await Promise.all([
-        tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, userRow.email)),
-        tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id)),
-      ]);
+      const authRows = await tx.select().from(userAuthAccounts).where(eq(userAuthAccounts.email, userRow.email));
+      const roleRows = await tx.select().from(userRoles).where(eq(userRoles.userId, userRow.id));
       return {
         userRow,
         authRow: authRows[0] ?? null,

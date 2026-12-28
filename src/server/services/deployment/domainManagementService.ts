@@ -74,10 +74,8 @@ export async function getEffectiveDomainConfig(): Promise<DomainConfigDTO> {
   const envDefaults = getEnvDomainDefaults();
   try {
     return await withRlsContext('public', 'public', async (tx) => {
-      const [intRows, infraRows] = await Promise.all([
-        tx.select().from(platformIntegrations).where(eq(platformIntegrations.id, 'default')),
-        tx.select().from(hostingInfrastructure).where(eq(hostingInfrastructure.id, 'default')),
-      ]);
+      const intRows = await tx.select().from(platformIntegrations).where(eq(platformIntegrations.id, 'default'));
+      const infraRows = await tx.select().from(hostingInfrastructure).where(eq(hostingInfrastructure.id, 'default'));
       const intRow = intRows[0];
       const infraRow = infraRows[0];
 

@@ -538,17 +538,15 @@ export async function getUserWorkspaceIntegrations(ownerUid: string): Promise<{
 }> {
   await ensureWorkspaceIntegrationsSeeded();
   return withRlsContext(ownerUid, 'system_auth', async (tx) => {
-    const [catalogRows, connectionRows] = await Promise.all([
-      tx
-        .select()
-        .from(workspaceIntegrationsCatalog)
-        .where(eq(workspaceIntegrationsCatalog.isActive, true))
-        .orderBy(asc(workspaceIntegrationsCatalog.sortOrder), asc(workspaceIntegrationsCatalog.name)),
-      tx
-        .select()
-        .from(userIntegrationConnections)
-        .where(eq(userIntegrationConnections.ownerUid, ownerUid)),
-    ]);
+    const catalogRows = await tx
+      .select()
+      .from(workspaceIntegrationsCatalog)
+      .where(eq(workspaceIntegrationsCatalog.isActive, true))
+      .orderBy(asc(workspaceIntegrationsCatalog.sortOrder), asc(workspaceIntegrationsCatalog.name));
+    const connectionRows = await tx
+      .select()
+      .from(userIntegrationConnections)
+      .where(eq(userIntegrationConnections.ownerUid, ownerUid));
 
     return {
       catalog:

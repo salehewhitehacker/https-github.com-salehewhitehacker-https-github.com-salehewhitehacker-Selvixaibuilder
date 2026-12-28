@@ -10,4 +10,4 @@ coverage/
 !.env.example
 deployments/
 selvix-backups/
-
+data/

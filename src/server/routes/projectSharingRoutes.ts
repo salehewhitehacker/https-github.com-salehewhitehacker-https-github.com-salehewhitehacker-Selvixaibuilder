@@ -429,13 +429,14 @@ projectSharingRouter.get('/shared', async (req: Request, res: Response) => {
         }
 
         const projectIds = Array.from(new Set(activeInvites.map((i) => i.projectId)));
-        const [projRows, allInvitesRows] = await Promise.all([
-          tx.select().from(userProjects).where(inArray(userProjects.projectId, projectIds)),
-          tx
-            .select()
-            .from(projectInvitations)
-            .where(inArray(projectInvitations.projectId, projectIds)),
-        ]);
+        const projRows = await tx
+          .select()
+          .from(userProjects)
+          .where(inArray(userProjects.projectId, projectIds));
+        const allInvitesRows = await tx
+          .select()
+          .from(projectInvitations)
+          .where(inArray(projectInvitations.projectId, projectIds));
 
         const projById = new Map(projRows.map((p) => [p.projectId, p]));
         const invitesByProj = new Map<string, Array<typeof projectInvitations.$inferSelect>>();

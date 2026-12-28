@@ -1380,25 +1380,23 @@ export async function getProjectDeploymentDashboardData(params: {
     params.ownerUid || 'public',
     'system_analytics',
     async (tx) => {
-      const [pubRows, runRows] = await Promise.all([
-        tx
-          .select()
-          .from(publishedDeployments)
-          .where(eq(publishedDeployments.projectId, params.projectId))
-          .orderBy(desc(publishedDeployments.updatedAt))
-          .limit(1),
-        tx
-          .select()
-          .from(deploymentRuns)
-          .where(
-            and(
-              eq(deploymentRuns.projectId, params.projectId),
-              ne(deploymentRuns.status, 'deleted')
-            )
+      const pubRows = await tx
+        .select()
+        .from(publishedDeployments)
+        .where(eq(publishedDeployments.projectId, params.projectId))
+        .orderBy(desc(publishedDeployments.updatedAt))
+        .limit(1);
+      const runRows = await tx
+        .select()
+        .from(deploymentRuns)
+        .where(
+          and(
+            eq(deploymentRuns.projectId, params.projectId),
+            ne(deploymentRuns.status, 'deleted')
           )
-          .orderBy(desc(deploymentRuns.versionNumber))
-          .limit(25),
-      ]);
+        )
+        .orderBy(desc(deploymentRuns.versionNumber))
+        .limit(25);
 
       const pub = pubRows[0];
       if (pub && params.ownerUid && pub.ownerUid !== params.ownerUid) {
@@ -1446,14 +1444,12 @@ export async function checkSlugAvailabilityForProject(params: {
   let takenSlugs: string[] = [];
   try {
     takenSlugs = await withRlsContext('public', 'system_analytics', async (tx) => {
-      const [pubRows, cfgRows] = await Promise.all([
-        tx
-          .select({ slug: publishedDeployments.slug, projectId: publishedDeployments.projectId })
-          .from(publishedDeployments),
-        tx
-          .select({ slug: deploymentConfigs.slug, projectId: deploymentConfigs.projectId })
-          .from(deploymentConfigs),
-      ]);
+      const pubRows = await tx
+        .select({ slug: publishedDeployments.slug, projectId: publishedDeployments.projectId })
+        .from(publishedDeployments);
+      const cfgRows = await tx
+        .select({ slug: deploymentConfigs.slug, projectId: deploymentConfigs.projectId })
+        .from(deploymentConfigs);
 
       const set = new Set<string>();
       for (const r of [...pubRows, ...cfgRows]) {
@@ -1647,16 +1643,14 @@ export async function verifyCustomDomainForProject(params: {
 
   // Ownership and cross-project conflict check
   const conflictProjectId = await withRlsContext(params.ownerUid, 'system_analytics', async (tx) => {
-    const [cfgRows, pubRows] = await Promise.all([
-      tx
-        .select({ projectId: deploymentConfigs.projectId, ownerUid: deploymentConfigs.ownerUid })
-        .from(deploymentConfigs)
-        .where(eq(deploymentConfigs.customDomain, normalized)),
-      tx
-        .select({ projectId: publishedDeployments.projectId, ownerUid: publishedDeployments.ownerUid })
-        .from(publishedDeployments)
-        .where(eq(publishedDeployments.customDomain, normalized)),
-    ]);
+    const cfgRows = await tx
+      .select({ projectId: deploymentConfigs.projectId, ownerUid: deploymentConfigs.ownerUid })
+      .from(deploymentConfigs)
+      .where(eq(deploymentConfigs.customDomain, normalized));
+    const pubRows = await tx
+      .select({ projectId: publishedDeployments.projectId, ownerUid: publishedDeployments.ownerUid })
+      .from(publishedDeployments)
+      .where(eq(publishedDeployments.customDomain, normalized));
 
     const other = [...cfgRows, ...pubRows].find((r) => r.projectId !== params.projectId);
     return other?.projectId ?? null;

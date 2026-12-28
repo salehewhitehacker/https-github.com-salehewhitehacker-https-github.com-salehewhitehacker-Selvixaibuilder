@@ -6,8 +6,14 @@ on:
       - main
   workflow_dispatch:
     inputs:
+      run_migrations:
+        description: 'Explicitly approve running pending PostgreSQL migrations (default: 0 = skipped)'
+        required: false
+        default: '0'
+        type: choice
+        options: ['0', '1']
       skip_restart:
-        description: 'Run migrations/build only without reloading service'
+        description: 'Build only without reloading service'
         required: false
         default: '0'
         type: choice
@@ -59,8 +65,8 @@ jobs:
       - name: Type-check TypeScript
         run: npm run lint
 
-      - name: Validate deploy script syntax
-        run: bash -n deploy.sh
+      - name: Validate deploy and rollback script syntax
+        run: bash -n deploy.sh && bash -n rollback.sh
 
       - name: Verify SQL migrations are non-destructive
         run: |
@@ -212,12 +218,17 @@ jobs:
           VPS_SERVICE_NAME: ${{ secrets.VPS_SERVICE_NAME || 'selvix.service' }}
           VPS_DOMAIN: ${{ secrets.VPS_DOMAIN || 'builder.selvixtech.online' }}
           VPS_PROCESS_MANAGER: ${{ secrets.VPS_PROCESS_MANAGER || 'auto' }}
+          RUN_MIGRATIONS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_migrations || '0' }}
           SKIP_RESTART: ${{ github.event.inputs.skip_restart || '0' }}
           FORCE_INSTALL: ${{ github.event.inputs.force_install || '0' }}
           FORCE_BUILD: ${{ github.event.inputs.force_build || '0' }}
           FORCE_RESTART: ${{ github.event.inputs.force_restart || '0' }}
         run: |
           set +e
+          case "$RUN_MIGRATIONS" in
+            0|1) ;;
+            *) echo "::error::Invalid RUN_MIGRATIONS value (must be 0 or 1)." ; exit 1 ;;
+          esac
           CLEAN_APP_DIR="${VPS_APP_DIR%/}"
           SSH_OPTS="-i $HOME/.ssh/deploy_key -p $VPS_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 
@@ -232,7 +243,7 @@ jobs:
                  echo '[ERROR] Uncommitted tracked changes prevent bootstrapping deploy.sh.' >&2; exit 1; fi; \
                git -C '${CLEAN_APP_DIR}' fetch --prune origin main && git -C '${CLEAN_APP_DIR}' pull --ff-only origin main; \
              fi; \
-             APP_DIR='${CLEAN_APP_DIR}' SERVICE_NAME='${VPS_SERVICE_NAME}' DOMAIN='${VPS_DOMAIN}' PROCESS_MANAGER='${VPS_PROCESS_MANAGER}' DEPLOY_BRANCH='main' RUN_MIGRATIONS='1' SKIP_RESTART='${SKIP_RESTART}' FORCE_INSTALL='${FORCE_INSTALL}' FORCE_BUILD='${FORCE_BUILD}' FORCE_RESTART='${FORCE_RESTART}' bash '${CLEAN_APP_DIR}/deploy.sh'"
+             APP_DIR='${CLEAN_APP_DIR}' SERVICE_NAME='${VPS_SERVICE_NAME}' DOMAIN='${VPS_DOMAIN}' PROCESS_MANAGER='${VPS_PROCESS_MANAGER}' DEPLOY_BRANCH='main' RUN_MIGRATIONS='${RUN_MIGRATIONS}' SKIP_RESTART='${SKIP_RESTART}' FORCE_INSTALL='${FORCE_INSTALL}' FORCE_BUILD='${FORCE_BUILD}' FORCE_RESTART='${FORCE_RESTART}' bash '${CLEAN_APP_DIR}/deploy.sh'"
           DEPLOY_RC=$?
 
           # shellcheck disable=SC2086

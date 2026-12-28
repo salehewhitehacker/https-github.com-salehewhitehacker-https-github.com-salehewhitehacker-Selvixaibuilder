@@ -521,17 +521,15 @@ export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalog
     ownerUid || 'public',
     ownerUid ? 'system_auth' : 'public',
     async (tx) => {
-      const [tplRows, planRows, userRows] = await Promise.all([
-        tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name)),
-        tx.select().from(planConfigs),
-        ownerUid
-          ? tx
-              .select({ templatesEnabled: users.templatesEnabled })
-              .from(users)
-              .where(eq(users.uid, ownerUid))
-              .limit(1)
-          : Promise.resolve([]),
-      ]);
+      const tplRows = await tx.select().from(platformTemplates).orderBy(asc(platformTemplates.name));
+      const planRows = await tx.select().from(planConfigs);
+      const userRows = ownerUid
+        ? await tx
+            .select({ templatesEnabled: users.templatesEnabled })
+            .from(users)
+            .where(eq(users.uid, ownerUid))
+            .limit(1)
+        : [];
 
       const templatesEnabledForUser = Boolean(userRows[0]?.templatesEnabled);
       const activeRows = tplRows.filter((row) => row.isActive === true);
@@ -1105,19 +1103,17 @@ export async function getWatermarkEntitlements(
   try {
     await ensurePlatformCatalogSeeded();
     return await withRlsContext(ownerUid || 'public', 'system_auth', async (tx) => {
-      const [settingsRows, userRows, projectRows, depRows] = await Promise.all([
-        tx.select().from(aiSystemSettings).where(eq(aiSystemSettings.id, 'default')),
-        ownerUid ? tx.select().from(users).where(eq(users.uid, ownerUid)) : Promise.resolve([]),
-        projectId
-          ? tx.select().from(userProjects).where(eq(userProjects.projectId, projectId))
-          : Promise.resolve([]),
-        projectId
-          ? tx
-              .select({ showWatermark: publishedDeployments.showWatermark })
-              .from(publishedDeployments)
-              .where(eq(publishedDeployments.projectId, projectId))
-          : Promise.resolve([]),
-      ]);
+      const settingsRows = await tx.select().from(aiSystemSettings).where(eq(aiSystemSettings.id, 'default'));
+      const userRows = ownerUid ? await tx.select().from(users).where(eq(users.uid, ownerUid)) : [];
+      const projectRows = projectId
+        ? await tx.select().from(userProjects).where(eq(userProjects.projectId, projectId))
+        : [];
+      const depRows = projectId
+        ? await tx
+            .select({ showWatermark: publishedDeployments.showWatermark })
+            .from(publishedDeployments)
+            .where(eq(publishedDeployments.projectId, projectId))
+        : [];
 
       const globalWatermarkEnabled = settingsRows[0]?.defaultWatermarkEnabled ?? true;
       const u = userRows[0];

@@ -3,13 +3,25 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, rootDir, 'VITE_');
   return {
+    define: {
+      __SELVIX_VITE_STUDIO_DOMAIN__: JSON.stringify(
+        env.VITE_SELVIX_STUDIO_DOMAIN ?? process.env.VITE_SELVIX_STUDIO_DOMAIN ?? ''
+      ),
+      __SELVIX_VITE_PUBLISH_DOMAIN__: JSON.stringify(
+        env.VITE_SELVIX_PUBLISH_DOMAIN ?? process.env.VITE_SELVIX_PUBLISH_DOMAIN ?? ''
+      ),
+      __SELVIX_VITE_SUPPORT_EMAIL__: JSON.stringify(
+        env.VITE_SELVIX_SUPPORT_EMAIL ?? process.env.VITE_SELVIX_SUPPORT_EMAIL ?? ''
+      ),
+    },
     plugins: [
       react(),
       tailwindcss(),

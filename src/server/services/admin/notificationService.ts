@@ -503,17 +503,15 @@ export async function getUserNotificationsFeed(userUid: string): Promise<UserNot
   }
 
   const result = await withRlsContext(cleanUid, 'system_auth', async (tx) => {
-    const [allRows, stateRows] = await Promise.all([
-      tx
-        .select()
-        .from(inAppNotifications)
-        .orderBy(desc(inAppNotifications.createdAt))
-        .limit(120),
-      tx
-        .select()
-        .from(userNotificationStates)
-        .where(eq(userNotificationStates.userUid, cleanUid)),
-    ]);
+    const allRows = await tx
+      .select()
+      .from(inAppNotifications)
+      .orderBy(desc(inAppNotifications.createdAt))
+      .limit(120);
+    const stateRows = await tx
+      .select()
+      .from(userNotificationStates)
+      .where(eq(userNotificationStates.userUid, cleanUid));
 
     const stateMap = new Map<string, typeof userNotificationStates.$inferSelect>();
     for (const s of stateRows) {
@@ -680,23 +678,21 @@ export async function getAdminNotificationsOverview(): Promise<AdminNotification
   const soundSettings = await getNotificationSoundSettings();
 
   const data = await withRlsContext('system', 'system_auth', async (tx) => {
-    const [notifRows, userRows] = await Promise.all([
-      tx
-        .select()
-        .from(inAppNotifications)
-        .orderBy(desc(inAppNotifications.createdAt))
-        .limit(80),
-      tx
-        .select({
-          uid: users.uid,
-          email: users.email,
-          fullName: users.fullName,
-          planTier: users.planTier,
-          status: users.status,
-        })
-        .from(users)
-        .orderBy(desc(users.createdAt)),
-    ]);
+    const notifRows = await tx
+      .select()
+      .from(inAppNotifications)
+      .orderBy(desc(inAppNotifications.createdAt))
+      .limit(80);
+    const userRows = await tx
+      .select({
+        uid: users.uid,
+        email: users.email,
+        fullName: users.fullName,
+        planTier: users.planTier,
+        status: users.status,
+      })
+      .from(users)
+      .orderBy(desc(users.createdAt));
 
     const notifIds = notifRows.map((n) => n.id);
     const readStates =
