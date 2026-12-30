@@ -203,6 +203,94 @@ enterpriseAdminRouter.get('/global-map', async (req: AdminRequest, res) => {
   }
 });
 
+// Safe map configuration — never exposes ARCGIS_API_KEY to the browser
+const ESRI_PROXY_LAYERS: Record<string, { arcgisPath: string; publicPath: string }> = {
+  satellite: {
+    arcgisPath: 'World_Imagery/MapServer/tile',
+    publicPath: 'World_Imagery/MapServer/tile',
+  },
+  streets: {
+    arcgisPath: 'World_Street_Map/MapServer/tile',
+    publicPath: 'World_Street_Map/MapServer/tile',
+  },
+  labels: {
+    arcgisPath: 'Reference/World_Boundaries_and_Places/MapServer/tile',
+    publicPath: 'Reference/World_Boundaries_and_Places/MapServer/tile',
+  },
+};
+
+enterpriseAdminRouter.get('/map-config', (_req: AdminRequest, res) => {
+  const hasArcGisKey = Boolean(process.env.ARCGIS_API_KEY?.trim());
+  res.json({
+    ok: true,
+    hasArcGisKey,
+    provider: hasArcGisKey ? 'arcgis_authenticated_proxy' : 'esri_public_raster',
+    maxNativeZoom: 18,
+    maxZoom: 19,
+  });
+});
+
+// Authenticated server-side proxy for Esri ArcGIS tiles so private ARCGIS_API_KEY never leaks to frontend
+enterpriseAdminRouter.get('/map-tiles/:layer/:z/:y/:x', async (req: AdminRequest, res) => {
+  const layer = String(req.params.layer || '').toLowerCase();
+  const layerSpec = ESRI_PROXY_LAYERS[layer];
+  if (!layerSpec) {
+    res.status(400).json({ error: 'Invalid map layer.' });
+    return;
+  }
+
+  const zRaw = String(req.params.z || '');
+  const yRaw = String(req.params.y || '');
+  const xRaw = String(req.params.x || '');
+  if (!/^\d+$/.test(zRaw) || !/^\d+$/.test(yRaw) || !/^\d+$/.test(xRaw)) {
+    res.status(400).json({ error: 'Invalid tile coordinates.' });
+    return;
+  }
+
+  const z = Number(zRaw);
+  const y = Number(yRaw);
+  const x = Number(xRaw);
+  if (z < 0 || z > 19) {
+    res.status(400).json({ error: 'Zoom level out of range.' });
+    return;
+  }
+  const maxIndex = Math.pow(2, z);
+  if (x < 0 || x >= maxIndex || y < 0 || y >= maxIndex) {
+    res.status(400).json({ error: 'Tile index out of bounds.' });
+    return;
+  }
+
+  const apiKey = process.env.ARCGIS_API_KEY?.trim();
+  const isAuthenticatedImagery = Boolean(apiKey && layer === 'satellite');
+  const upstreamUrl = isAuthenticatedImagery
+    ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/${layerSpec.arcgisPath}/${z}/${y}/${x}?token=${encodeURIComponent(apiKey!)}`
+    : `https://server.arcgisonline.com/ArcGIS/rest/services/${layerSpec.publicPath}/${z}/${y}/${x}`;
+
+  try {
+    const upstream = await fetch(upstreamUrl, {
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        Accept: 'image/jpeg,image/png,image/webp,*/*',
+      },
+    });
+    if (!upstream.ok) {
+      res.status(upstream.status === 404 ? 404 : 502).json({ error: 'Upstream imagery tile unavailable.' });
+      return;
+    }
+    const contentType = upstream.headers.get('content-type') || '';
+    if (!contentType.startsWith('image/')) {
+      res.status(502).json({ error: 'Invalid imagery response from provider.' });
+      return;
+    }
+    const arrayBuffer = await upstream.arrayBuffer();
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.status(200).send(Buffer.from(arrayBuffer));
+  } catch {
+    res.status(504).json({ error: 'Imagery tile request timed out.' });
+  }
+});
+
 // 4 & 5. AI Operations & Cost Intelligence
 enterpriseAdminRouter.get('/ai-ops', async (req: AdminRequest, res) => {
   try {

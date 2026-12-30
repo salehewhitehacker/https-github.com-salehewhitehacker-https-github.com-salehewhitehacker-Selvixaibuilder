@@ -644,11 +644,13 @@ export async function getGlobalUserDistribution(adminUid: string, adminRole: str
         countryName: analyticsEvents.countryName,
         visits: sql<number>`count(*)::int`,
         uniqueVisitors: sql<number>`count(distinct ${analyticsEvents.visitorHash})::int`,
+        lastActivityAt: sql<string | null>`max(${analyticsEvents.createdAt})::text`,
       })
       .from(analyticsEvents)
       .groupBy(analyticsEvents.countryCode, analyticsEvents.countryName)
       .orderBy(desc(sql`count(*)`))
-      .limit(50);
+      .limit(100);
+
     const recentEvents = await tx
       .select({
         countryCode: analyticsEvents.countryCode,
@@ -656,6 +658,22 @@ export async function getGlobalUserDistribution(adminUid: string, adminRole: str
       })
       .from(analyticsEvents)
       .where(gte(analyticsEvents.createdAt, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)));
+
+    const cityEvents = await tx
+      .select({
+        countryCode: securityEvents.countryCode,
+        countryName: securityEvents.countryName,
+        city: securityEvents.city,
+        events: sql<number>`count(*)::int`,
+        uniqueUsers: sql<number>`count(distinct ${securityEvents.userUid})::int`,
+        lastActivityAt: sql<string | null>`max(${securityEvents.createdAt})::text`,
+      })
+      .from(securityEvents)
+      .where(sql`${securityEvents.city} IS NOT NULL AND btrim(${securityEvents.city}) <> ''`)
+      .groupBy(securityEvents.countryCode, securityEvents.countryName, securityEvents.city)
+      .orderBy(desc(sql`count(*)`))
+      .limit(150);
+
     const allUsers = await tx.select({ region: users.region, createdAt: users.createdAt }).from(users);
 
     const regionsMap = new Map<string, number>();
@@ -676,13 +694,24 @@ export async function getGlobalUserDistribution(adminUid: string, adminRole: str
         visits: c.visits,
         uniqueVisitors: c.uniqueVisitors,
         sharePct: totalVisits > 0 ? Number(((c.visits / totalVisits) * 100).toFixed(1)) : 0,
+        lastActivityAt: c.lastActivityAt || null,
       })),
+      cities: cityEvents
+        .filter((row) => row.city && row.city.trim().length > 0)
+        .map((row) => ({
+          countryCode: (row.countryCode || 'XX').toUpperCase(),
+          countryName: row.countryName || 'Unknown',
+          city: row.city!.trim(),
+          events: row.events,
+          uniqueUsers: row.uniqueUsers,
+          lastActivityAt: row.lastActivityAt || null,
+        })),
       userRegions: Array.from(regionsMap.entries())
         .sort((a, b) => b[1] - a[1])
         .map(([region, count]) => ({ region, count })),
       recent30dEvents: recentEvents.length,
       disclaimer:
-        'Locations reflect approximate telemetry derived from real request records only. No synthetic or fabricated coordinates are displayed.',
+        'Locations reflect approximate telemetry derived from real request records only. Country pins mark country-level centers unless a real city was recorded. No synthetic or fabricated coordinates are displayed.',
     };
   });
 }

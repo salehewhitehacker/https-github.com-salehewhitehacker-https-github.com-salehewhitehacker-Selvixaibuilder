@@ -1,46 +1,21 @@
-import React, { useEffect, useState } from 'react';
-import { Globe, Loader2, MapPin } from 'lucide-react';
-import { fetchGlobalMapData } from '../../services/enterpriseAdminApi.ts';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
+import { Globe, Loader2, MapPin, Users } from 'lucide-react';
+import {
+  fetchGlobalMapConfig,
+  fetchGlobalMapData,
+  type GlobalMapConfigDTO,
+} from '../../services/enterpriseAdminApi.ts';
+
+const SelvixSatelliteMap = lazy(() => import('./SelvixSatelliteMap.tsx'));
 
 interface AdminGlobalMapPanelProps {
   token: string;
   onNotify: (type: 'ok' | 'err', text: string) => void;
 }
 
-// Approximate centroid coordinates (lon/lat) strictly for plotting real DB country codes
-const COUNTRY_COORDS: Record<string, [number, number]> = {
-  TZ: [34.88, -6.37],
-  KE: [37.9, 0.02],
-  UG: [32.29, 1.37],
-  RW: [29.87, -1.94],
-  NG: [8.67, 9.08],
-  GH: [-1.02, 7.94],
-  ZA: [22.93, -30.55],
-  EG: [30.8, 26.82],
-  ET: [40.48, 9.14],
-  US: [-95.71, 37.09],
-  CA: [-106.34, 56.13],
-  GB: [-3.43, 55.37],
-  DE: [10.45, 51.16],
-  FR: [2.21, 46.22],
-  NL: [5.29, 52.13],
-  IN: [78.96, 20.59],
-  AE: [53.84, 23.42],
-  BR: [-51.92, -14.23],
-  AU: [133.77, -25.27],
-  CN: [104.19, 35.86],
-  JP: [138.25, 36.2],
-  SG: [103.81, 1.35],
-};
-
-function project(lon: number, lat: number): { x: number; y: number } {
-  const x = ((lon + 180) / 360) * 800;
-  const y = ((90 - lat) / 180) * 400;
-  return { x, y };
-}
-
 export const AdminGlobalMapPanel: React.FC<AdminGlobalMapPanelProps> = ({ token, onNotify }) => {
   const [data, setData] = useState<Awaited<ReturnType<typeof fetchGlobalMapData>> | null>(null);
+  const [mapConfig, setMapConfig] = useState<GlobalMapConfigDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedCountry, setSelectedCountry] = useState<string>('ALL');
@@ -49,7 +24,12 @@ export const AdminGlobalMapPanel: React.FC<AdminGlobalMapPanelProps> = ({ token,
     setLoading(true);
     setError('');
     try {
-      setData(await fetchGlobalMapData(token));
+      const [mapData, cfg] = await Promise.all([
+        fetchGlobalMapData(token),
+        fetchGlobalMapConfig(token).catch(() => null),
+      ]);
+      setData(mapData);
+      setMapConfig(cfg);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load global analytics.';
       setError(msg);
@@ -92,6 +72,11 @@ export const AdminGlobalMapPanel: React.FC<AdminGlobalMapPanelProps> = ({ token,
       ? data.countries
       : data.countries.filter((c) => c.code === selectedCountry);
 
+  const selectedCountryRecord =
+    selectedCountry === 'ALL' ? null : data.countries.find((c) => c.code === selectedCountry) ?? null;
+
+  const totalUniqueVisitors = filteredCountries.reduce((sum, c) => sum + c.uniqueVisitors, 0);
+
   return (
     <div className="max-w-7xl space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -100,69 +85,95 @@ export const AdminGlobalMapPanel: React.FC<AdminGlobalMapPanelProps> = ({ token,
             Global User Analytics &amp; Map
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Real distribution from recorded analytics &amp; registration records ({data.totalCountries} countries · {data.totalEvents.toLocaleString()} events).
+            Real distribution from recorded analytics &amp; registration records ({data.totalCountries} countries · {data.totalEvents.toLocaleString()} events · {totalUniqueVisitors.toLocaleString()} unique visitors).
           </p>
         </div>
 
-        <select
-          value={selectedCountry}
-          onChange={(e) => setSelectedCountry(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B132B] text-xs"
-        >
-          <option value="ALL">All Countries ({data.countries.length})</option>
-          {data.countries.map((c) => (
-            <option key={c.code} value={c.code}>
-              {c.name} ({c.visits})
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedCountryRecord && (
+            <button
+              type="button"
+              onClick={() => setSelectedCountry('ALL')}
+              className="px-2.5 py-2 rounded-lg border border-[#22D3EE]/35 bg-[#22D3EE]/10 text-[11px] font-semibold text-[#0284C7] dark:text-[#22D3EE] hover:bg-[#22D3EE]/20 transition-colors cursor-pointer"
+            >
+              Reset Filter
+            </button>
+          )}
+          <select
+            value={selectedCountry}
+            onChange={(e) => setSelectedCountry(e.target.value)}
+            aria-label="Filter global map by country"
+            className="px-3 py-2 rounded-lg border border-slate-200 dark:border-white/15 bg-white dark:bg-[#0B132B] text-xs text-slate-800 dark:text-slate-100"
+          >
+            <option value="ALL">All Countries ({data.countries.length})</option>
+            {data.countries.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name} ({c.visits.toLocaleString()})
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
-      {/* Interactive World Coordinate Grid Map */}
-      <div className="rounded-2xl border border-[#1D4ED8]/30 bg-[#0B132B] p-4 overflow-hidden">
-        <svg viewBox="0 0 800 400" className="w-full h-auto max-h-[380px]">
-          <rect width="800" height="400" fill="#070E21" rx="12" />
-          {/* Subtle graticule lines */}
-          {[1, 2, 3, 4, 5, 6, 7].map((i) => (
-            <line key={`v${i}`} x1={i * 100} y1={0} x2={i * 100} y2={400} stroke="rgba(29,78,216,0.16)" />
-          ))}
-          {[1, 2, 3].map((i) => (
-            <line key={`h${i}`} x1={0} y1={i * 100} x2={800} y2={i * 100} stroke="rgba(29,78,216,0.16)" />
-          ))}
-          {/* Simplified world landmass silhouettes for visual spatial context */}
-          <g fill="#162447" stroke="#1D4ED8" strokeOpacity="0.35" strokeWidth="1">
-            {/* North America */}
-            <path d="M90 60 L230 55 L260 110 L215 170 L175 215 L140 190 L105 140 Z" />
-            {/* South America */}
-            <path d="M185 218 L245 225 L265 280 L228 355 L195 340 L178 270 Z" />
-            {/* Europe */}
-            <path d="M365 65 L455 60 L470 115 L425 135 L370 125 Z" />
-            {/* Africa */}
-            <path d="M372 138 L465 135 L505 190 L482 285 L435 322 L392 270 L368 200 Z" />
-            {/* Asia */}
-            <path d="M465 55 L685 65 L700 155 L635 205 L545 200 L490 155 Z" />
-            {/* Australia */}
-            <path d="M625 258 L715 255 L730 315 L650 322 Z" />
-          </g>
-          {/* Real DB country markers */}
-          {filteredCountries.map((c) => {
-            const coords = COUNTRY_COORDS[c.code];
-            if (!coords) return null;
-            const { x, y } = project(coords[0], coords[1]);
-            const radius = Math.min(20, Math.max(5, 5 + (c.sharePct / 100) * 28));
-            return (
-              <g key={c.code}>
-                <circle cx={x} cy={y} r={radius + 6} fill="#22D3EE" fillOpacity="0.16" />
-                <circle cx={x} cy={y} r={radius} fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1.2" />
-                <text x={x} y={y - radius - 5} textAnchor="middle" fill="#E2E8F0" fontSize="10" fontWeight="600">
-                  {c.code} ({c.visits})
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-        <p className="text-[11px] text-slate-400 mt-2 flex items-center gap-1.5">
-          <Globe className="w-3.5 h-3.5 text-[#22D3EE]" />
+      {/* Real Interactive Summary Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-xl border border-slate-200 dark:border-[#1D4ED8]/25 bg-white dark:bg-[#0B132B] px-4 py-3">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
+            Countries Tracked
+          </div>
+          <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+            {data.totalCountries}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 dark:border-[#1D4ED8]/25 bg-white dark:bg-[#0B132B] px-4 py-3">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
+            {selectedCountryRecord ? `${selectedCountryRecord.code} Visits` : 'Total Visits'}
+          </div>
+          <div className="text-xl font-bold text-[#1D4ED8] dark:text-[#22D3EE] tabular-nums mt-0.5">
+            {(selectedCountryRecord ? selectedCountryRecord.visits : data.totalEvents).toLocaleString()}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 dark:border-[#1D4ED8]/25 bg-white dark:bg-[#0B132B] px-4 py-3">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
+            Unique Visitors
+          </div>
+          <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+            {totalUniqueVisitors.toLocaleString()}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 dark:border-[#1D4ED8]/25 bg-white dark:bg-[#0B132B] px-4 py-3">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1">
+            <Users className="w-3 h-3 text-[#22D3EE]" />
+            <span>Registered Users</span>
+          </div>
+          <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+            {data.totalRegisteredUsers.toLocaleString()}
+          </div>
+        </div>
+      </div>
+
+      {/* Real Interactive Satellite Map (Lazy-loaded Leaflet + Esri World Imagery) */}
+      <div className="space-y-2">
+        <Suspense
+          fallback={
+            <div className="h-[400px] sm:h-[480px] lg:h-[540px] rounded-2xl border border-[#1D4ED8]/35 bg-[#070E21] flex flex-col items-center justify-center gap-2.5 text-xs text-slate-300">
+              <Loader2 className="w-5 h-5 animate-spin text-[#22D3EE]" />
+              <span>Initializing Leaflet Satellite Engine &amp; Esri World Imagery…</span>
+            </div>
+          }
+        >
+          <SelvixSatelliteMap
+            token={token}
+            countries={data.countries}
+            cities={data.cities ?? []}
+            selectedCountry={selectedCountry}
+            mapConfig={mapConfig}
+            onSelectCountry={setSelectedCountry}
+          />
+        </Suspense>
+
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 px-1">
+          <Globe className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
           <span>{data.disclaimer}</span>
         </p>
       </div>
@@ -170,27 +181,47 @@ export const AdminGlobalMapPanel: React.FC<AdminGlobalMapPanelProps> = ({ token,
       {/* Rankings */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-[#1D4ED8]/25 bg-white dark:bg-[#0B132B] p-5 space-y-3">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">Active Countries Ranking</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Active Countries Ranking</h2>
+            <span className="text-[10px] text-slate-400">Click row to zoom map</span>
+          </div>
           {filteredCountries.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-500">No country records found yet.</div>
           ) : (
             <div className="space-y-2.5">
-              {filteredCountries.map((c) => (
-                <div key={c.code} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-[#F59E0B]" />
-                      {c.name} ({c.code})
-                    </span>
-                    <span className="tabular-nums text-slate-500">
-                      {c.visits.toLocaleString()} visits · {c.uniqueVisitors} unique ({c.sharePct}%)
-                    </span>
-                  </div>
-                  <div className="h-2 rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
-                    <div className="h-full bg-gradient-to-r from-[#1D4ED8] to-[#22D3EE]" style={{ width: `${Math.max(2, c.sharePct)}%` }} />
-                  </div>
-                </div>
-              ))}
+              {filteredCountries.map((c) => {
+                const active = selectedCountry === c.code;
+                return (
+                  <button
+                    key={c.code}
+                    type="button"
+                    onClick={() => setSelectedCountry(active ? 'ALL' : c.code)}
+                    className={`w-full text-left rounded-lg px-2.5 py-2 -mx-2.5 space-y-1 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1D4ED8]/10 dark:bg-[#1D4ED8]/20 ring-1 ring-[#22D3EE]/40'
+                        : 'hover:bg-slate-50 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <span className="font-semibold flex items-center gap-1.5 text-slate-900 dark:text-white">
+                        <MapPin className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
+                        <span>
+                          {c.name} ({c.code})
+                        </span>
+                      </span>
+                      <span className="tabular-nums text-slate-500 dark:text-slate-400">
+                        {c.visits.toLocaleString()} visits · {c.uniqueVisitors} unique ({c.sharePct}%)
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#1D4ED8] to-[#22D3EE]"
+                        style={{ width: `${Math.max(2, c.sharePct)}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -203,8 +234,8 @@ export const AdminGlobalMapPanel: React.FC<AdminGlobalMapPanelProps> = ({ token,
             <div className="divide-y divide-slate-200 dark:divide-white/10">
               {data.userRegions.map((r) => (
                 <div key={r.region} className="py-2.5 flex items-center justify-between text-xs">
-                  <span className="font-medium">{r.region}</span>
-                  <span className="font-bold tabular-nums text-[#F59E0B]">{r.count} users</span>
+                  <span className="font-medium text-slate-800 dark:text-slate-200">{r.region}</span>
+                  <span className="font-bold tabular-nums text-[#22D3EE]">{r.count} users</span>
                 </div>
               ))}
             </div>

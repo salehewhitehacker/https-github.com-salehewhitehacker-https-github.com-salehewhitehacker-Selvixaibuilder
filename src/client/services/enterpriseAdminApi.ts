@@ -203,16 +203,47 @@ export function revokeUserSessionsApi(token: string, uid: string) {
   );
 }
 
+export interface GlobalMapCountryRow {
+  code: string;
+  name: string;
+  visits: number;
+  uniqueVisitors: number;
+  sharePct: number;
+  lastActivityAt?: string | null;
+}
+
+export interface GlobalMapCityRow {
+  countryCode: string;
+  countryName: string;
+  city: string;
+  events: number;
+  uniqueUsers: number;
+  lastActivityAt?: string | null;
+}
+
+export interface GlobalMapConfigDTO {
+  ok: boolean;
+  hasArcGisKey: boolean;
+  provider: 'arcgis_authenticated_proxy' | 'esri_public_raster';
+  maxNativeZoom: number;
+  maxZoom: number;
+}
+
 export function fetchGlobalMapData(token: string) {
   return enterpriseFetch<{
     totalCountries: number;
     totalEvents: number;
     totalRegisteredUsers: number;
-    countries: Array<{ code: string; name: string; visits: number; uniqueVisitors: number; sharePct: number }>;
+    countries: GlobalMapCountryRow[];
+    cities?: GlobalMapCityRow[];
     userRegions: Array<{ region: string; count: number }>;
     recent30dEvents: number;
     disclaimer: string;
   }>(token, '/global-map');
+}
+
+export function fetchGlobalMapConfig(token: string) {
+  return enterpriseFetch<GlobalMapConfigDTO>(token, '/map-config');
 }
 
 export function fetchAiOpsData(token: string) {
