@@ -63,7 +63,10 @@ import type { ThemeMode } from '../hooks/useTheme.ts';
 import type { WorkspaceSettings } from '../services/projectStorage.ts';
 import {
   cancelAIBuildRun,
+  fetchAIBuildJob,
+  fetchRecentAIBuildJobs,
   generateProjectWithAIStream,
+  reconnectAIBuildJobStream,
 } from '../services/apiClient.ts';
 import { fetchWatermarkEntitlements } from '../services/platformApi.ts';
 import { exportProjectAsZip, exportUniversalWebBundle } from '../services/zipExporter.ts';
@@ -79,6 +82,65 @@ import { ShareProjectModal } from '../components/ShareProjectModal.tsx';
 import { StackLogoBadge } from '../components/StackLogoBadge.tsx';
 import { StackSelectorModal } from '../components/StackSelectorModal.tsx';
 import { useStackStudioLogos } from '../hooks/useStackStudioLogos.ts';
+
+interface PersistedActiveAiRun {
+  runId: string;
+  mode: AIWorkspaceMode;
+  promptText: string;
+  startedAtMs: number;
+}
+
+const activeRunStorageKey = (projectId: string) => `selvix_active_ai_run:${projectId}`;
+const appliedRunsStorageKey = (projectId: string) => `selvix_applied_ai_runs:${projectId}`;
+
+function readPersistedActiveRun(projectId: string): PersistedActiveAiRun | null {
+  try {
+    const raw = window.localStorage.getItem(activeRunStorageKey(projectId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedActiveAiRun;
+    if (!parsed || typeof parsed.runId !== 'string' || !parsed.runId) return null;
+    // Ignore stale entries older than 2 hours
+    if (Date.now() - (parsed.startedAtMs || 0) > 2 * 60 * 60 * 1000) {
+      window.localStorage.removeItem(activeRunStorageKey(projectId));
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedActiveRun(projectId: string, entry: PersistedActiveAiRun | null): void {
+  try {
+    if (!entry) {
+      window.localStorage.removeItem(activeRunStorageKey(projectId));
+    } else {
+      window.localStorage.setItem(activeRunStorageKey(projectId), JSON.stringify(entry));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readAppliedRunIds(projectId: string): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(appliedRunsStorageKey(projectId));
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function markRunIdApplied(projectId: string, runId: string): void {
+  try {
+    const current = Array.from(readAppliedRunIds(projectId));
+    if (!current.includes(runId)) current.push(runId);
+    window.localStorage.setItem(appliedRunsStorageKey(projectId), JSON.stringify(current.slice(-30)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface BuilderWorkspacePageProps {
   project: Project | null;
@@ -210,6 +272,9 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
 
   const abortRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
+  const userStoppedRef = useRef(false);
+  const appliedRunIdsRef = useRef<Set<string>>(new Set());
+  const recoveringRef = useRef(false);
   const zipMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -236,6 +301,309 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
     }
   }, [project, activeFilePath]);
 
+  const handleStreamEvent = useCallback((evt: AIExecutionStreamEvent, targetProjectId: string, mode: AIWorkspaceMode, promptText: string) => {
+    if (evt.runId && !activeRunIdRef.current) {
+      activeRunIdRef.current = evt.runId;
+      writePersistedActiveRun(targetProjectId, {
+        runId: evt.runId,
+        mode,
+        promptText,
+        startedAtMs: Date.now(),
+      });
+    }
+    if (evt.executionMode) {
+      setLiveExecutionMode(evt.executionMode);
+    }
+    if (evt.agent) {
+      setLiveSelectedAgents((prev) =>
+        prev.includes(evt.agent!) ? prev : [...prev, evt.agent!]
+      );
+    }
+    if (evt.stage === 'thinking') {
+      if (evt.thoughtDelta) {
+        setIsThinking(true);
+        setLiveThoughtText((prev) =>
+          prev.length < 16_000 ? prev + evt.thoughtDelta : prev
+        );
+        return;
+      }
+      if (evt.status === 'done') {
+        setIsThinking(false);
+        if (typeof evt.thoughtDurationMs === 'number' && evt.thoughtDurationMs > 0) {
+          setLiveThoughtDurationMs(evt.thoughtDurationMs);
+        }
+      }
+    } else if (evt.stage === 'writing_code' || evt.stage === 'completed') {
+      setIsThinking(false);
+    }
+    setLiveEvents((prev) => {
+      const last = prev[prev.length - 1];
+      if (
+        last &&
+        last.stage === evt.stage &&
+        last.status === 'active' &&
+        evt.status === 'active' &&
+        last.detail?.startsWith('stream:') &&
+        evt.detail?.startsWith('stream:')
+      ) {
+        const next = prev.slice();
+        next[next.length - 1] = evt;
+        return next;
+      }
+      return [...prev, evt];
+    });
+  }, []);
+
+  const applyCompletedBuildResult = useCallback(
+    (params: {
+      targetProjectId: string;
+      targetProjectName: string;
+      targetProjectStack: ProjectStackId | undefined;
+      targetDatabase: DatabaseTargetId | undefined;
+      mode: AIWorkspaceMode;
+      promptText: string;
+      result: import('../../shared/types/models.ts').AIBuildResponse;
+    }) => {
+      const { targetProjectId, targetProjectName, targetProjectStack, targetDatabase, mode, promptText, result } = params;
+      const runId = result.runId || activeRunIdRef.current || '';
+      if (runId) {
+        if (appliedRunIdsRef.current.has(runId) || readAppliedRunIds(targetProjectId).has(runId)) {
+          writePersistedActiveRun(targetProjectId, null);
+          return;
+        }
+        appliedRunIdsRef.current.add(runId);
+        markRunIdApplied(targetProjectId, runId);
+      }
+      writePersistedActiveRun(targetProjectId, null);
+
+      if (result.intelligence) {
+        setLatestIntelligence(result.intelligence);
+      }
+
+      if (mode !== 'chat') {
+        setSelectedElement(null);
+        setClickToEditActive(false);
+      }
+
+      if (
+        mode === 'build' &&
+        result.detectedStack &&
+        (!targetProjectStack || targetProjectStack === 'auto') &&
+        onUpdateProjectStack
+      ) {
+        onUpdateProjectStack(targetProjectId, result.detectedStack, targetDatabase);
+      }
+
+      if (mode !== 'chat' && result.projectTitle && targetProjectName.startsWith('Untitled')) {
+        onRenameProject(targetProjectId, result.projectTitle);
+      }
+
+      // Strict safety guard: Chat & Plan mode NEVER mutate workspace files
+      const safeFiles = mode === 'chat' || mode === 'plan' ? [] : result.files;
+
+      let createdVersionId: string | undefined;
+      const snapshotLabel = `AI ${mode}: ${promptText.slice(0, 36)}`;
+      if (safeFiles.length > 0) {
+        setRedoStacks((prev) => ({ ...prev, [targetProjectId]: [] }));
+        createdVersionId = onUpdateFiles(targetProjectId, safeFiles, snapshotLabel, 'ai');
+        const firstUpdated = safeFiles.find((f) => f.action !== 'delete');
+        if (firstUpdated) {
+          setActiveFilePath(firstUpdated.path);
+        }
+      }
+
+      const effectiveCreditsUsed =
+        mode === 'fix'
+          ? 0
+          : result.creditsCharged ?? Math.max(1, Math.ceil(result.usage.totalTokens / 1000));
+
+      const assistantMsg: ConversationMessage = {
+        id: `msg-a-${runId || Date.now()}`,
+        role: 'assistant',
+        content: result.assistantMessage,
+        mode,
+        plan: result.plan,
+        planSpec: result.planSpec,
+        modifiedFiles: safeFiles.map((f) => ({ path: f.path, action: f.action })),
+        generatedImages: result.generatedImages,
+        suggestedFollowUps: result.suggestedFollowUps,
+        toolSteps: result.toolSteps,
+        versionId: createdVersionId,
+        versionLabel: createdVersionId ? snapshotLabel : undefined,
+        tokensUsed: result.usage.totalTokens,
+        creditsCharged: effectiveCreditsUsed,
+        executionMode: result.executionMode,
+        selectedAgents: result.selectedAgents,
+        executionEvents: result.executionEvents,
+        executionMetrics: result.executionMetrics,
+        thoughtText: result.thoughtText,
+        thoughtDurationMs: result.thoughtDurationMs,
+        reviewWarnings: result.reviewWarnings,
+        agentPipeline: result.agentPipeline,
+        createdAt: new Date().toISOString(),
+      };
+      onAppendMessages(targetProjectId, [assistantMsg]);
+
+      onLogAIUsage({
+        projectId: targetProjectId,
+        projectName: targetProjectName,
+        model: 'SELVIX AI',
+        mode,
+        promptTokens: result.usage.promptTokens,
+        completionTokens: result.usage.completionTokens,
+        totalTokens: result.usage.totalTokens,
+        creditsUsed: effectiveCreditsUsed,
+        status: 'success',
+      });
+
+      if (safeFiles.length > 0) {
+        setMobileTab('preview');
+      }
+    },
+    [onAppendMessages, onLogAIUsage, onRenameProject, onUpdateFiles, onUpdateProjectStack]
+  );
+
+  const attachOrRecoverJob = useCallback(
+    async (
+      targetProject: Project,
+      preferred?: PersistedActiveAiRun | null
+    ) => {
+      if (recoveringRef.current || isGenerating) return;
+      recoveringRef.current = true;
+      try {
+        let entry: PersistedActiveAiRun | null = preferred ?? readPersistedActiveRun(targetProject.id);
+
+        if (!entry) {
+          const recentJobs = await fetchRecentAIBuildJobs(targetProject.id);
+          const applied = readAppliedRunIds(targetProject.id);
+          const candidate = recentJobs.find(
+            (j) =>
+              j.status === 'running' ||
+              (j.status === 'completed' &&
+                j.hasResult &&
+                !applied.has(j.runId) &&
+                !appliedRunIdsRef.current.has(j.runId))
+          );
+          if (!candidate) return;
+          entry = {
+            runId: candidate.runId,
+            mode: candidate.mode,
+            promptText: candidate.prompt || 'AI request',
+            startedAtMs: Date.parse(candidate.createdAt) || Date.now(),
+          };
+        }
+
+        const job = await fetchAIBuildJob(entry.runId);
+        if (!job) {
+          writePersistedActiveRun(targetProject.id, null);
+          return;
+        }
+
+        if (job.status === 'completed' && job.result) {
+          applyCompletedBuildResult({
+            targetProjectId: targetProject.id,
+            targetProjectName: targetProject.name,
+            targetProjectStack: targetProject.targetStack,
+            targetDatabase: targetProject.targetDatabase,
+            mode: job.mode,
+            promptText: job.prompt || entry.promptText,
+            result: job.result,
+          });
+          setAiError(null);
+          return;
+        }
+
+        if (job.status === 'failed' || job.status === 'cancelled') {
+          writePersistedActiveRun(targetProject.id, null);
+          if (job.status === 'failed' && job.error) {
+            setAiError(job.error);
+          }
+          return;
+        }
+
+        // Still running on the server — reattach live SSE stream seamlessly!
+        writePersistedActiveRun(targetProject.id, entry);
+        activeRunIdRef.current = job.runId;
+        userStoppedRef.current = false;
+        setAiError(null);
+        setIsGenerating(true);
+        setLiveStartedAtMs(entry.startedAtMs || Date.now());
+        setLiveEvents(job.events || []);
+        setLiveThoughtText(job.thoughtText || '');
+        setIsThinking(false);
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        try {
+          const result = await reconnectAIBuildJobStream(
+            job.runId,
+            (evt) => handleStreamEvent(evt, targetProject.id, job.mode, entry!.promptText),
+            controller.signal
+          );
+          applyCompletedBuildResult({
+            targetProjectId: targetProject.id,
+            targetProjectName: targetProject.name,
+            targetProjectStack: targetProject.targetStack,
+            targetDatabase: targetProject.targetDatabase,
+            mode: job.mode,
+            promptText: job.prompt || entry.promptText,
+            result,
+          });
+        } catch (err) {
+          const errName = (err as { name?: string })?.name;
+          if (userStoppedRef.current) {
+            writePersistedActiveRun(targetProject.id, null);
+            const cancelMsg = 'Generation stopped by user before completion.';
+            setAiError('Generation cancelled.');
+            onAppendMessages(targetProject.id, [
+              {
+                id: `msg-a-cancel-${Date.now()}`,
+                role: 'assistant',
+                content: cancelMsg,
+                mode: job.mode,
+                errorDetail: cancelMsg,
+                createdAt: new Date().toISOString(),
+              },
+            ]);
+          } else if (errName === 'AbortError' || errName === 'StreamDisconnectedError') {
+            // Keep persisted runId so next foreground/visibility check finishes applying it!
+          } else {
+            writePersistedActiveRun(targetProject.id, null);
+            const msg = err instanceof Error ? err.message : 'AI generation failed.';
+            setAiError(msg);
+          }
+        } finally {
+          setIsGenerating(false);
+          setIsThinking(false);
+          setLiveStartedAtMs(null);
+          abortRef.current = null;
+          activeRunIdRef.current = null;
+        }
+      } finally {
+        recoveringRef.current = false;
+      }
+    },
+    [applyCompletedBuildResult, handleStreamEvent, isGenerating, onAppendMessages]
+  );
+
+  // Automatically resume running builds or apply finished background builds when returning to the project/tab
+  useEffect(() => {
+    if (!project) return;
+    void attachOrRecoverJob(project);
+
+    const onVisibilityOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        void attachOrRecoverJob(project);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityOrOnline);
+    window.addEventListener('online', onVisibilityOrOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityOrOnline);
+      window.removeEventListener('online', onVisibilityOrOnline);
+    };
+  }, [project?.id, attachOrRecoverJob]);
+
   const executePrompt = useCallback(
     async (
       promptText: string,
@@ -252,8 +620,14 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
         return;
       }
 
+      const targetProjectId = project.id;
+      const targetProjectName = project.name;
+      const targetProjectStack = overrideStack ?? project.targetStack;
+      const targetDatabase = overrideDatabase ?? project.targetDatabase;
+      const startedAtMs = Date.now();
+
       const userMsg: ConversationMessage = {
-        id: `msg-u-${Date.now()}`,
+        id: `msg-u-${startedAtMs}`,
         role: 'user',
         content: promptText,
         mode,
@@ -263,17 +637,18 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             : undefined,
         createdAt: new Date().toISOString(),
       };
-      onAppendMessages(project.id, [userMsg]);
+      onAppendMessages(targetProjectId, [userMsg]);
       setAiError(null);
       setIsGenerating(true);
       setLiveEvents([]);
-      setLiveStartedAtMs(Date.now());
+      setLiveStartedAtMs(startedAtMs);
       setLiveExecutionMode(undefined);
       setLiveSelectedAgents([]);
       setLiveThoughtText('');
       setIsThinking(true);
       setLiveThoughtDurationMs(0);
       activeRunIdRef.current = null;
+      userStoppedRef.current = false;
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -286,7 +661,7 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
 
         const conversationHistory = project.messages
           .filter((m) => m.role === 'user' || m.role === 'assistant')
-          .slice(-14)
+          .slice(-10)
           .map((m) => ({
             role: m.role as 'user' | 'assistant',
             content: m.content,
@@ -296,12 +671,12 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
           {
             userId: userProfile.id,
             userPlanTier: userProfile.planTier,
-            projectId: project.id,
+            projectId: targetProjectId,
             prompt: promptText,
             mode,
-            projectName: project.name,
-            targetStack: overrideStack ?? project.targetStack,
-            targetDatabase: overrideDatabase ?? project.targetDatabase,
+            projectName: targetProjectName,
+            targetStack: targetProjectStack,
+            targetDatabase,
             approvedPlan: approvedPlanText,
             existingFiles,
             conversationHistory,
@@ -321,137 +696,37 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
                   }))
                 : undefined,
           },
-          (evt) => {
-            if (evt.runId && !activeRunIdRef.current) {
-              activeRunIdRef.current = evt.runId;
-            }
-            if (evt.executionMode) {
-              setLiveExecutionMode(evt.executionMode);
-            }
-            if (evt.agent) {
-              setLiveSelectedAgents((prev) =>
-                prev.includes(evt.agent!) ? prev : [...prev, evt.agent!]
-              );
-            }
-            if (evt.stage === 'thinking') {
-              if (evt.thoughtDelta) {
-                setIsThinking(true);
-                setLiveThoughtText((prev) =>
-                  prev.length < 16_000 ? prev + evt.thoughtDelta : prev
-                );
-                return;
-              }
-              if (evt.status === 'done') {
-                setIsThinking(false);
-                if (typeof evt.thoughtDurationMs === 'number' && evt.thoughtDurationMs > 0) {
-                  setLiveThoughtDurationMs(evt.thoughtDurationMs);
-                }
-              }
-            } else if (evt.stage === 'writing_code' || evt.stage === 'completed') {
-              setIsThinking(false);
-            }
-            setLiveEvents((prev) => [...prev, evt]);
-          },
-          controller.signal
+          (evt) => handleStreamEvent(evt, targetProjectId, mode, promptText),
+          controller.signal,
+          (runId) => {
+            activeRunIdRef.current = runId;
+            writePersistedActiveRun(targetProjectId, {
+              runId,
+              mode,
+              promptText,
+              startedAtMs,
+            });
+          }
         );
 
-        if (result.intelligence) {
-          setLatestIntelligence(result.intelligence);
-        }
-
-        if (mode !== 'chat') {
-          setSelectedElement(null);
-          setClickToEditActive(false);
-        }
-
-        if (
-          mode === 'build' &&
-          result.detectedStack &&
-          (!project.targetStack || project.targetStack === 'auto') &&
-          onUpdateProjectStack
-        ) {
-          onUpdateProjectStack(
-            project.id,
-            result.detectedStack,
-            overrideDatabase ?? project.targetDatabase
-          );
-        }
-
-        if (mode !== 'chat' && result.projectTitle && project.name.startsWith('Untitled')) {
-          onRenameProject(project.id, result.projectTitle);
-        }
-
-        // Strict safety guard: Chat & Plan mode NEVER mutate workspace files
-        const safeFiles = mode === 'chat' || mode === 'plan' ? [] : result.files;
-
-        let createdVersionId: string | undefined;
-        const snapshotLabel = `AI ${mode}: ${promptText.slice(0, 36)}`;
-        if (safeFiles.length > 0) {
-          setRedoStacks((prev) => ({ ...prev, [project.id]: [] }));
-          createdVersionId = onUpdateFiles(
-            project.id,
-            safeFiles,
-            snapshotLabel,
-            'ai'
-          );
-          const firstUpdated = safeFiles.find((f) => f.action !== 'delete');
-          if (firstUpdated) {
-            setActiveFilePath(firstUpdated.path);
-          }
-        }
-
-        const effectiveCreditsUsed =
-          mode === 'fix'
-            ? 0
-            : result.creditsCharged ?? Math.max(1, Math.ceil(result.usage.totalTokens / 1000));
-
-        const assistantMsg: ConversationMessage = {
-          id: `msg-a-${Date.now()}`,
-          role: 'assistant',
-          content: result.assistantMessage,
+        applyCompletedBuildResult({
+          targetProjectId,
+          targetProjectName,
+          targetProjectStack,
+          targetDatabase,
           mode,
-          plan: result.plan,
-          planSpec: result.planSpec,
-          modifiedFiles: safeFiles.map((f) => ({ path: f.path, action: f.action })),
-          generatedImages: result.generatedImages,
-          suggestedFollowUps: result.suggestedFollowUps,
-          toolSteps: result.toolSteps,
-          versionId: createdVersionId,
-          versionLabel: createdVersionId ? snapshotLabel : undefined,
-          tokensUsed: result.usage.totalTokens,
-          creditsCharged: effectiveCreditsUsed,
-          executionMode: result.executionMode,
-          selectedAgents: result.selectedAgents,
-          executionEvents: result.executionEvents,
-          executionMetrics: result.executionMetrics,
-          thoughtText: result.thoughtText,
-          thoughtDurationMs: result.thoughtDurationMs,
-          reviewWarnings: result.reviewWarnings,
-          agentPipeline: result.agentPipeline,
-          createdAt: new Date().toISOString(),
-        };
-        onAppendMessages(project.id, [assistantMsg]);
-
-        onLogAIUsage({
-          projectId: project.id,
-          projectName: project.name,
-          model: 'SELVIX AI',
-          mode,
-          promptTokens: result.usage.promptTokens,
-          completionTokens: result.usage.completionTokens,
-          totalTokens: result.usage.totalTokens,
-          creditsUsed: effectiveCreditsUsed,
-          status: 'success',
+          promptText,
+          result,
         });
-
-        if (safeFiles.length > 0) {
-          setMobileTab('preview');
-        }
       } catch (err: unknown) {
-        if ((err as { name?: string })?.name === 'AbortError') {
+        const errName = (err as { name?: string })?.name;
+        const activeRunId = activeRunIdRef.current;
+
+        if (userStoppedRef.current) {
+          writePersistedActiveRun(targetProjectId, null);
           const cancelMsg = 'Generation stopped by user before completion.';
           setAiError('Generation cancelled.');
-          onAppendMessages(project.id, [
+          onAppendMessages(targetProjectId, [
             {
               id: `msg-a-cancel-${Date.now()}`,
               role: 'assistant',
@@ -461,10 +736,35 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
               createdAt: new Date().toISOString(),
             },
           ]);
+        } else if (
+          activeRunId &&
+          (errName === 'StreamDisconnectedError' || errName === 'TypeError' || errName === 'AbortError')
+        ) {
+          // Network hiccup or tab backgrounded — the server job is STILL running!
+          // Keep activeRunId saved and attempt one immediate seamless reconnect.
+          try {
+            const recovered = await reconnectAIBuildJobStream(
+              activeRunId,
+              (evt) => handleStreamEvent(evt, targetProjectId, mode, promptText),
+              controller.signal
+            );
+            applyCompletedBuildResult({
+              targetProjectId,
+              targetProjectName,
+              targetProjectStack,
+              targetDatabase,
+              mode,
+              promptText,
+              result: recovered,
+            });
+          } catch {
+            // Leave persisted activeRunId intact so visibilitychange/online auto-applies it when back!
+          }
         } else {
+          writePersistedActiveRun(targetProjectId, null);
           const message = err instanceof Error ? err.message : 'AI generation failed.';
           setAiError(message);
-          onAppendMessages(project.id, [
+          onAppendMessages(targetProjectId, [
             {
               id: `msg-a-err-${Date.now()}`,
               role: 'assistant',
@@ -475,8 +775,8 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
             },
           ]);
           onLogAIUsage({
-            projectId: project.id,
-            projectName: project.name,
+            projectId: targetProjectId,
+            projectName: targetProjectName,
             model: 'SELVIX AI',
             mode,
             promptTokens: 0,
@@ -501,20 +801,23 @@ export const BuilderWorkspacePage: React.FC<BuilderWorkspacePageProps> = ({
       selectedElement,
       isGenerating,
       onAppendMessages,
-      onRenameProject,
-      onUpdateFiles,
-      onUpdateProjectStack,
       onLogAIUsage,
+      handleStreamEvent,
+      applyCompletedBuildResult,
     ]
   );
 
   const handleStopGeneration = useCallback(() => {
+    userStoppedRef.current = true;
     const runId = activeRunIdRef.current;
+    if (project?.id) {
+      writePersistedActiveRun(project.id, null);
+    }
     if (runId) {
       cancelAIBuildRun(runId).catch(() => {});
     }
     abortRef.current?.abort();
-  }, []);
+  }, [project?.id]);
 
   // Server-authoritative watermark resolution (PostgreSQL plan >= $25 Pro OR Admin overrides)
   useEffect(() => {

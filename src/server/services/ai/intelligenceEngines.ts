@@ -230,135 +230,206 @@ export function selectDesignSystem(
     return previous;
   }
 
-  if (/fintech|bank|wallet|crypto|finance|payment|invoice|accounting|malipo|fedha/i.test(combined)) {
+  if (/fintech|bank|wallet|crypto|finance|payment|invoice|accounting|malipo|fedha|pesa|saccos|loan|mkopo/i.test(combined)) {
     return {
       industry: 'Fintech & Payments',
       audience: 'Business owners, finance teams, and mobile-first customers',
       typography: {
-        headingFont: 'Plus Jakarta Sans / Inter (tight tracking, semibold)',
-        bodyFont: 'Inter with tabular-nums for financial figures',
-        scaleNotes: 'Strong KPI numeral hierarchy with muted uppercase labels.',
+        headingFont: 'Plus Jakarta Sans (tight tracking, semibold)',
+        bodyFont: 'DM Sans with JetBrains Mono / tabular-nums for financial figures',
+        scaleNotes: 'Crisp display numerals with quiet sentence-case labels and zero uppercase shouting.',
       },
       colors: {
-        primary: '#0B3B8C',
-        secondary: '#1D4ED8',
-        accent: '#059669',
-        surface: '#F8FAFC',
-        ink: '#0F172A',
+        primary: '#0A2540',
+        secondary: '#0F62FE',
+        accent: '#047857',
+        surface: '#F6F8FB',
+        ink: '#0B1220',
       },
-      layoutStyle: 'Clean Bento KPI grid + structured ledger tables with crisp 1px borders',
-      spacingSystem: '4px base grid, generous card padding (20–24px), balanced whitespace',
-      navigationPattern: 'Fixed collapsible left sidebar on desktop + clean mobile drawer/header',
-      responsiveStrategy: 'Single-column stacked KPIs on mobile, 2–4 column grids on desktop',
-      accessibilityNotes: 'WCAG AA contrast >= 4.5:1, explicit status labels alongside colors',
+      layoutStyle: 'Asymmetric hero + single-elevation KPI strip + clean hairline-divided ledger rows',
+      spacingSystem: '8px base grid, generous outer padding (>=24px), whitespace over nested bordered boxes',
+      navigationPattern: 'Clean top header or collapsible sidebar with single primary action',
+      responsiveStrategy: 'Fluid 1440px desktop baseline collapsing smoothly to stacked 390px mobile cards',
+      accessibilityNotes: 'WCAG AA contrast >= 4.5:1, visible focus rings, tabular-nums, >=44px touch targets',
     };
   }
 
-  if (/e[-\s]?commerce|shop|store|marketplace|fashion|retail|duka|product|cart/i.test(combined)) {
+  if (/e[-\s]?commerce|shop|store|marketplace|fashion|retail|duka|product|cart|boutique|biashara/i.test(combined)) {
     return {
       industry: 'E-Commerce & Retail',
-      audience: 'Shoppers browsing products on mobile and desktop',
+      audience: 'Shoppers browsing and purchasing products on mobile and desktop',
       typography: {
-        headingFont: 'Outfit / Plus Jakarta Sans (clean editorial display)',
-        bodyFont: 'Inter (clear price & description readability)',
-        scaleNotes: 'Clear product title, bold price tag, crisp sale/stock badges.',
+        headingFont: 'Bricolage Grotesque or Fraunces (editorial retail display)',
+        bodyFont: 'DM Sans (clear pricing with tabular-nums)',
+        scaleNotes: 'Focused product titles, clear price hierarchy, unboxed quiet metadata separators.',
       },
       colors: {
         primary: '#111827',
-        secondary: '#2563EB',
-        accent: '#EA580C',
-        surface: '#FFFFFF',
+        secondary: '#1F2937',
+        accent: '#C2410C',
+        surface: '#FAFAFA',
         ink: '#0F172A',
       },
-      layoutStyle: 'Visual hero banner + clean responsive product grid + sticky cart summary',
-      spacingSystem: 'Open gallery rhythm with generous image breathing room',
-      navigationPattern: 'Sticky top navbar with search, category filters, and cart drawer trigger',
-      responsiveStrategy: '2-column product grid on mobile, 3–4 columns on desktop',
-      accessibilityNotes: 'Alt text on all product images, clear keyboard focus rings, large tap targets',
+      layoutStyle: 'Editorial hero showcase + airy product grid (1 featured + 1 catalog) + working slide-over cart',
+      spacingSystem: 'Open gallery rhythm with generous breathing room and hairline dividers',
+      navigationPattern: 'Sticky minimal top bar with live search, segmented category filter tabs, and cart counter',
+      responsiveStrategy: '2-column product grid on mobile, 3-4 columns on 1440px desktop',
+      accessibilityNotes: 'Descriptive alt text, keyboard-accessible cart drawer, >=44px tap targets',
     };
   }
 
-  if (/health|clinic|hospital|medical|doctor|pharmacy|fitness|afya|daktari/i.test(combined)) {
+  if (/restaurant|cafe|coffee|bakery|food|hotel|resort|safari|travel|tour|chakula|mgahawa|hoteli|utalii/i.test(combined)) {
+    return {
+      industry: 'Hospitality, Dining & Travel',
+      audience: 'Guests exploring menus, rooms, packages, and booking online',
+      typography: {
+        headingFont: 'Fraunces or Playfair Display (warm editorial serif)',
+        bodyFont: 'DM Sans (clean readable descriptions & tabular prices)',
+        scaleNotes: 'Generous display headlines with text-wrap balance and calm body measure (65ch).',
+      },
+      colors: {
+        primary: '#1C2A24',
+        secondary: '#374A41',
+        accent: '#B45309',
+        surface: '#FBFBF9',
+        ink: '#171C19',
+      },
+      layoutStyle: 'Full-bleed atmospheric hero + curated menu/package chapters + inline reservation/booking modal',
+      spacingSystem: 'Editorial pacing alternating rich feature bands with open whitespace rests',
+      navigationPattern: 'Quiet transparent-to-solid sticky nav with clean text links and one Reserve/Book CTA',
+      responsiveStrategy: 'Mobile-first booking drawer and single-column menu cards collapsing gracefully to split grids',
+      accessibilityNotes: 'WCAG AA contrast over every gradient/image surface, semantic form labels, >=44px buttons',
+    };
+  }
+
+  if (/health|clinic|hospital|medical|doctor|pharmacy|fitness|dental|wellness|afya|daktari|hospitali/i.test(combined)) {
     return {
       industry: 'Healthcare & Wellness',
       audience: 'Patients, clinicians, and care coordinators',
       typography: {
-        headingFont: 'Plus Jakarta Sans (calm, approachable geometry)',
-        bodyFont: 'Inter (high legibility at 15–16px)',
-        scaleNotes: 'Comfortable reading width and clear appointment timestamps.',
+        headingFont: 'Manrope (calm, trustworthy geometry)',
+        bodyFont: 'DM Sans (high legibility at 15-16px, line-height 1.6)',
+        scaleNotes: 'Clear specialist hierarchy, quiet unboxed availability text, tabular appointment times.',
       },
       colors: {
         primary: '#0F766E',
-        secondary: '#0284C7',
-        accent: '#14B8A6',
-        surface: '#F4FBF9',
+        secondary: '#115E59',
+        accent: '#0369A1',
+        surface: '#F5FAF9',
         ink: '#0F172A',
       },
-      layoutStyle: 'Calm card-based triage/booking sections with soft elevation',
-      spacingSystem: 'Relaxed vertical rhythm reducing cognitive load',
-      navigationPattern: 'Top navigation with prominent primary appointment CTA',
-      responsiveStrategy: 'Mobile-first booking forms with 44px+ touch targets',
-      accessibilityNotes: 'High contrast clinical alerts, semantic form labels, clear error messages',
+      layoutStyle: 'Reassuring split hero + structured service chapters + working appointment booking flow',
+      spacingSystem: 'Relaxed vertical rhythm reducing cognitive load with subtle hairline dividers',
+      navigationPattern: 'Clean top navigation with prominent Book Appointment primary action',
+      responsiveStrategy: 'Mobile-first booking form with >=44px touch targets and clear validation',
+      accessibilityNotes: 'High contrast labels, explicit error feedback, keyboard-navigable modals',
     };
   }
 
-  if (/school|education|course|lms|academy|university|student|shule|elimu/i.test(combined)) {
+  if (/school|education|course|lms|academy|university|student|tutor|shule|elimu|chuo|kozi/i.test(combined)) {
     return {
       industry: 'Education & Learning',
-      audience: 'Students, instructors, and school administrators',
+      audience: 'Students, instructors, and academic administrators',
       typography: {
-        headingFont: 'Plus Jakarta Sans (friendly, clear hierarchy)',
-        bodyFont: 'Inter (optimized for long-form lesson reading)',
-        scaleNotes: 'Structured chapter headings and readable progress badges.',
+        headingFont: 'Plus Jakarta Sans (approachable structured clarity)',
+        bodyFont: 'DM Sans (comfortable long-form reading at 16px)',
+        scaleNotes: 'Natural chapter numbering (01. Modules, 02. Practice) and tabular progress metrics.',
       },
       colors: {
-        primary: '#1E40AF',
-        secondary: '#4F46E5',
-        accent: '#D97706',
-        surface: '#F8FAFF',
+        primary: '#1E3A8A',
+        secondary: '#1D4ED8',
+        accent: '#B45309',
+        surface: '#F8FAFC',
         ink: '#0F172A',
       },
-      layoutStyle: 'Course progress cards + structured curriculum/lesson workspace',
-      spacingSystem: 'Clear separation between lessons, quizzes, and navigation',
-      navigationPattern: 'Top bar + module sidebar for active courses',
-      responsiveStrategy: 'Collapsible lesson sidebar on mobile, split view on desktop',
-      accessibilityNotes: 'Clear focus order, readable line-height (1.6+), descriptive buttons',
+      layoutStyle: 'Focused hero + curriculum/module explorer + interactive enrollment or quiz preview',
+      spacingSystem: 'Clear section breathing room separating courses, instructors, and FAQs',
+      navigationPattern: 'Sticky top header + mobile drawer + clean segmented category tabs',
+      responsiveStrategy: 'Responsive 1-to-3 column course grids with zero horizontal overflow',
+      accessibilityNotes: 'Clear focus order, readable line-height (1.6), semantic heading hierarchy',
+    };
+  }
+
+  if (/real\s*estate|property|house|apartment|construction|architect|interior|nyumba|ardhi|ujenzi/i.test(combined)) {
+    return {
+      industry: 'Real Estate & Architecture',
+      audience: 'Buyers, tenants, investors, and project clients',
+      typography: {
+        headingFont: 'Cormorant Garamond or Playfair Display (refined architectural serif)',
+        bodyFont: 'Manrope (crisp specs with tabular-nums for area & pricing)',
+        scaleNotes: 'Measured luxury scale with wide whitespace and quiet inline property metadata.',
+      },
+      colors: {
+        primary: '#18181B',
+        secondary: '#3F3F46',
+        accent: '#0F766E',
+        surface: '#FAFAF9',
+        ink: '#18181B',
+      },
+      layoutStyle: 'Editorial property showcase + interactive filterable listings + detail & viewing request modal',
+      spacingSystem: 'Architectural whitespace grid with single-level soft borders',
+      navigationPattern: 'Minimal top bar with filter navigation and Schedule Viewing CTA',
+      responsiveStrategy: '1-column mobile listing cards scaling to 3-column desktop gallery',
+      accessibilityNotes: 'High contrast captions, clear focus rings, accessible listing filters',
+    };
+  }
+
+  if (/portfolio|agency|studio|creative|design|architect|photographer|freelance|kampuni|huduma/i.test(combined)) {
+    return {
+      industry: 'Creative Studio & Agency',
+      audience: 'Prospective clients, founders, and hiring leaders',
+      typography: {
+        headingFont: 'Bricolage Grotesque (distinctive modern editorial display)',
+        bodyFont: 'Manrope (refined body copy at 15-16px)',
+        scaleNotes: 'Bold typographic hierarchy with balanced headlines and quiet unboxed project metadata.',
+      },
+      colors: {
+        primary: '#111827',
+        secondary: '#334155',
+        accent: '#0F766E',
+        surface: '#FFFFFF',
+        ink: '#09090B',
+      },
+      layoutStyle: 'Signature asymmetric hero + curated case study showcase + capabilities list + working inquiry modal',
+      spacingSystem: 'Generous editorial margins (py-20 to py-28 on desktop) and hairline dividers',
+      navigationPattern: 'Minimal single-row top navigation with clean text links and one primary Contact action',
+      responsiveStrategy: 'Crisp fluid desktop 1440px canvas collapsing cleanly to mobile 390px',
+      accessibilityNotes: 'WCAG AA contrast, reduced-motion transitions, single focal anchor per fold',
     };
   }
 
   return {
-    industry: /portfolio|agency|studio|creative/i.test(combined)
-      ? 'Creative Studio & Portfolio'
-      : 'Modern SaaS / Web Application',
+    industry: 'Modern Web Product & SaaS',
     audience: 'Global web and mobile users',
     typography: {
-      headingFont: 'Plus Jakarta Sans (modern geometric sans)',
-      bodyFont: 'Inter (clean UI readability)',
-      scaleNotes: 'Crisp display headline, restrained 3-level hierarchy.',
+      headingFont: 'Plus Jakarta Sans (modern geometric display)',
+      bodyFont: 'DM Sans (crisp UI legibility with tabular-nums on metrics)',
+      scaleNotes: 'Restrained 3-level type scale with clamp() hero headline and text-wrap: balance.',
     },
     colors: {
-      primary: '#1455D9',
-      secondary: '#258BFF',
-      accent: '#F28C28',
-      surface: '#FFFFFF',
-      ink: '#071B49',
+      primary: '#0F172A',
+      secondary: '#1E293B',
+      accent: '#0F62FE',
+      surface: '#F8FAFC',
+      ink: '#0F172A',
     },
-    layoutStyle: 'Balanced modern SaaS layout with crisp borders, subtle shadows, and focused CTAs',
-    spacingSystem: 'Consistent 4px/8px spacing grid across sections and cards',
-    navigationPattern: 'Clean responsive top bar with drawer navigation for mobile',
-    responsiveStrategy: 'Mobile-first fluid grid avoiding horizontal overflow',
-    accessibilityNotes: 'Semantic landmarks, ARIA labels on icon buttons, WCAG AA contrast',
+    layoutStyle: 'High-conviction hero + interactive product showcase + focused feature sections + single closing CTA',
+    spacingSystem: 'Consistent 8px spacing scale, airy sections, hairline dividers instead of nested cards',
+    navigationPattern: 'Sticky clean top navbar with mobile drawer and one high-intent primary CTA',
+    responsiveStrategy: 'Full 1440px desktop composition scaling seamlessly down to 390px mobile',
+    accessibilityNotes: 'Semantic landmarks, ARIA labels on icon buttons, WCAG AA contrast, focus-visible rings',
   };
 }
 
 export function formatDesignSystemDirective(ds: DesignSystemProfile): string {
   return [
     `DESIGN SYSTEM (${ds.industry} — Audience: ${ds.audience}):`,
-    `- Typography: ${ds.typography.headingFont} / ${ds.typography.bodyFont}`,
-    `- Palette: Primary ${ds.colors.primary}, Secondary ${ds.colors.secondary}, Accent ${ds.colors.accent}, Surface ${ds.colors.surface}, Ink ${ds.colors.ink}`,
-    `- Layout & Spacing: ${ds.layoutStyle}. ${ds.spacingSystem}.`,
+    `- Typography (import via Google Fonts in src/index.css): ${ds.typography.headingFont} / ${ds.typography.bodyFont}. ${ds.typography.scaleNotes}`,
+    `- Color Budget (60-30-10): Primary ${ds.colors.primary}, Secondary ${ds.colors.secondary}, Accent ${ds.colors.accent}, Surface ${ds.colors.surface}, Ink ${ds.colors.ink}.`,
+    `- Layout & Craft: ${ds.layoutStyle}. ${ds.spacingSystem}.`,
     `- Navigation & Responsive: ${ds.navigationPattern}. ${ds.responsiveStrategy}.`,
     `- Accessibility: ${ds.accessibilityNotes}.`,
+    `- Anti-Slop Discipline: NO static pill badges on metadata (use clean text with · separators), NO nested bordered cards inside cards, NO thick left accent borders (border-l-4), NO pulsing decorative status dots, NO purple gradient clichés, NO fake telemetry/version tickers, NO dead buttons or unwired icons.`,
   ].join('\n');
 }
 

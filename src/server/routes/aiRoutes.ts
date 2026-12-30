@@ -4,10 +4,17 @@ import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import { validateAIBuildRequest } from '../middleware/validateInput.ts';
 import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 import {
-  cancelActiveExecution,
   DuplicateExecutionError,
   ExecutionCancelledError,
 } from '../services/ai/agentReliability.ts';
+import {
+  cancelAIBuildJob,
+  getAIBuildJobSnapshot,
+  listRecentAIBuildJobsForUser,
+  startDetachedAIBuildJob,
+  subscribeToAIBuildJob,
+  type AIBuildJobSnapshot,
+} from '../services/ai/aiBuildJobManager.ts';
 import { runAIBuilder } from '../services/ai/builderEngine.ts';
 import { MaintenanceModeError, MissingApiKeyError } from '../services/ai/geminiClient.ts';
 import { generateStudioImages } from '../services/ai/imageStudioService.ts';
@@ -142,12 +149,12 @@ aiRouter.post('/generate', aiRateLimiter, aiDailyIpLimiter, requireAiAuth, valid
   }
 });
 
-// Real-time Server-Sent Events (SSE) execution stream for genuine 8-stage build progress
-aiRouter.post('/generate/stream', aiRateLimiter, aiDailyIpLimiter, requireAiAuth, validateAIBuildRequest, async (req, res) => {
-  const caller = res.locals.aiCaller as { uid: string };
-  const payload: AIBuildRequest = { ...(req.body as AIBuildRequest), userId: caller.uid };
-  const abortController = new AbortController();
-
+function attachJobToSse(
+  res: Parameters<Parameters<typeof aiRouter.post>[1]>[1],
+  runId: string,
+  userId: string,
+  replay: boolean
+): void {
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -159,30 +166,146 @@ aiRouter.post('/generate/stream', aiRateLimiter, aiDailyIpLimiter, requireAiAuth
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
-  res.on('close', () => {
-    if (!res.writableEnded) {
-      abortController.abort(new ExecutionCancelledError('Client closed execution stream.'));
+  const writeFinal = (snap: AIBuildJobSnapshot) => {
+    if (snap.status === 'completed' && snap.result) {
+      writeSse('result', snap.result);
+    } else if (snap.status === 'cancelled') {
+      writeSse('error', {
+        error: snap.error || 'Generation stopped by user before completion.',
+        code: snap.errorCode || 'EXECUTION_CANCELLED',
+        status: snap.errorStatus || 499,
+      });
+    } else {
+      writeSse('error', {
+        error: snap.error || 'SELVIX AI could not complete this request right now.',
+        code: snap.errorCode || 'AI_GENERATION_FAILED',
+        status: snap.errorStatus || 500,
+      });
     }
+    if (!res.writableEnded) res.end();
+  };
+
+  // Emit started immediately so client persists runId before any heavy work finishes
+  writeSse('started', { runId, status: 'running' });
+
+  const keepAlive = setInterval(() => {
+    if (res.writableEnded || res.destroyed) {
+      clearInterval(keepAlive);
+      return;
+    }
+    res.write(': keepalive\n\n');
+  }, 12_000);
+  keepAlive.unref?.();
+
+  const sub = subscribeToAIBuildJob(
+    runId,
+    userId,
+    {
+      onEvent: (evt) => writeSse('step', evt),
+      onDone: (snap) => {
+        clearInterval(keepAlive);
+        writeFinal(snap);
+      },
+    },
+    replay
+  );
+
+  if (!sub.found) {
+    clearInterval(keepAlive);
+    writeSse('error', { error: 'AI build job not found or expired.', code: 'JOB_NOT_FOUND', status: 404 });
+    res.end();
+    return;
+  }
+  if (sub.forbidden) {
+    clearInterval(keepAlive);
+    writeSse('error', { error: 'Forbidden: job belongs to another account.', code: 'FORBIDDEN', status: 403 });
+    res.end();
+    return;
+  }
+  if (sub.finished) {
+    clearInterval(keepAlive);
+    writeFinal(sub.finished);
+    return;
+  }
+
+  // CRITICAL: Closing the browser tab or switching apps only unsubscribes THIS socket —
+  // the detached AI build job keeps running to completion on the server!
+  res.on('close', () => {
+    clearInterval(keepAlive);
+    sub.unsubscribe();
+  });
+}
+
+// Real-time Server-Sent Events (SSE) execution stream backed by detached background jobs
+aiRouter.post('/generate/stream', aiRateLimiter, aiDailyIpLimiter, requireAiAuth, validateAIBuildRequest, async (req, res) => {
+  const caller = res.locals.aiCaller as { uid: string };
+  const payload: AIBuildRequest = { ...(req.body as AIBuildRequest), userId: caller.uid };
+  const deviceFp = typeof req.headers['x-device-fp'] === 'string' ? req.headers['x-device-fp'] : null;
+
+  const job = startDetachedAIBuildJob({
+    userId: caller.uid,
+    request: payload,
+    mapError: mapAIErrorResponse,
+    onSuccess: () => {
+      qualifyAndRewardReferral(caller.uid, extractClientIp(req), deviceFp).catch((err) => {
+        console.warn('[Referral Qualify Warning]', err instanceof Error ? err.message : err);
+      });
+    },
   });
 
-  try {
-    const result = await runAIBuilder(payload, {
-      signal: abortController.signal,
-      onEvent: (evt) => writeSse('step', evt),
-    });
+  attachJobToSse(res, job.snapshot.runId, caller.uid, false);
+});
 
-    const deviceFp = typeof req.headers['x-device-fp'] === 'string' ? req.headers['x-device-fp'] : null;
-    qualifyAndRewardReferral(caller.uid, extractClientIp(req), deviceFp).catch((err) => {
-      console.warn('[Referral Qualify Warning]', err instanceof Error ? err.message : err);
-    });
+// List recent active/completed AI jobs for the authenticated user (optional ?projectId= filter)
+aiRouter.get('/jobs', requireAiAuth, (req, res) => {
+  const caller = res.locals.aiCaller as { uid: string };
+  const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : undefined;
+  const jobs = listRecentAIBuildJobsForUser(caller.uid, projectId).map((j) => ({
+    runId: j.runId,
+    projectId: j.projectId,
+    prompt: j.prompt,
+    mode: j.mode,
+    status: j.status,
+    liveStatusMessage: j.liveStatusMessage,
+    hasResult: Boolean(j.result),
+    error: j.error,
+    errorCode: j.errorCode,
+    createdAt: j.createdAt,
+    updatedAt: j.updatedAt,
+    completedAt: j.completedAt,
+  }));
+  res.json({ jobs });
+});
 
-    writeSse('result', result);
-    res.end();
-  } catch (err: unknown) {
-    const mapped = mapAIErrorResponse(err);
-    writeSse('error', { error: mapped.error, code: mapped.code, status: mapped.status });
-    res.end();
+// Fetch full AI build job state (including final result payload once completed)
+aiRouter.get('/jobs/:runId', requireAiAuth, (req, res) => {
+  const caller = res.locals.aiCaller as { uid: string };
+  const runId = typeof req.params.runId === 'string' ? req.params.runId.trim() : '';
+  if (!runId || runId.length > 120) {
+    res.status(400).json({ error: 'Valid runId is required.' });
+    return;
   }
+  const found = getAIBuildJobSnapshot(runId, caller.uid);
+  if (!found.found) {
+    res.status(404).json({ error: 'AI build job not found or expired.' });
+    return;
+  }
+  if (found.forbidden) {
+    res.status(403).json({ error: 'Forbidden.' });
+    return;
+  }
+  res.json({ job: found.snapshot });
+});
+
+// Reconnect SSE stream to an in-flight (or recently finished) AI build job with full replay
+aiRouter.get('/jobs/:runId/stream', requireAiAuth, (req, res) => {
+  const caller = res.locals.aiCaller as { uid: string };
+  const runId = typeof req.params.runId === 'string' ? req.params.runId.trim() : '';
+  if (!runId || runId.length > 120) {
+    res.status(400).json({ error: 'Valid runId is required.' });
+    return;
+  }
+  attachJobToSse(res, runId, caller.uid, true);
 });
 
 aiRouter.post('/cancel', async (req, res) => {
@@ -196,8 +319,12 @@ aiRouter.post('/cancel', async (req, res) => {
     res.status(400).json({ error: 'Valid runId is required.' });
     return;
   }
-  const cancelled = cancelActiveExecution(runId);
-  res.json({ ok: true, runId, cancelled });
+  const outcome = cancelAIBuildJob(runId, caller.uid);
+  if (outcome.forbidden) {
+    res.status(403).json({ error: 'Forbidden: cannot cancel another user run.' });
+    return;
+  }
+  res.json({ ok: outcome.ok, runId, cancelled: outcome.cancelled });
 });
 
 aiRouter.post('/generate-images', aiRateLimiter, aiDailyIpLimiter, async (req, res) => {

@@ -531,7 +531,8 @@ export function planExecutionStrategy(
       'Testing Agent',
       'Debugging Agent',
     ];
-    skipArchitect = false;
+    // Run fast Architect pass only when complex work involves security/auth/payment/database boundaries
+    skipArchitect = !(domains.security || domains.database);
     skipReview = false;
     allowParallelTasks = false;
   } else {
@@ -545,7 +546,8 @@ export function planExecutionStrategy(
       'Testing Agent',
       'Debugging Agent',
     ];
-    skipArchitect = false;
+    // For frontend-only website builds (even detailed prompts), go straight to one blazing-fast streaming build pass
+    skipArchitect = !(domains.security || domains.database);
     skipReview = false;
     allowParallelTasks = true;
   }

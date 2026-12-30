@@ -1,4 +1,4 @@
-import { Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
 import type {
   AIBuildRequest,
   AIBuildResponse,
@@ -501,7 +501,13 @@ export async function runMultiAgentAIBuilder(
   try {
     emit('understanding', 'active', 'Understanding request and checking provider availability...');
 
-    const cfg = await getEffectiveGeminiRuntimeConfig();
+    const [cfg, domainCfg, projectMemory] = await Promise.all([
+      getEffectiveGeminiRuntimeConfig(),
+      getEffectiveDomainConfig().catch(() => null),
+      request.projectId && request.userId
+        ? getProjectMemory(request.projectId, request.userId).catch(() => null)
+        : Promise.resolve(null),
+    ]);
 
     if (cfg.maintenanceMode) {
       throw new MaintenanceModeError(
@@ -587,19 +593,13 @@ export async function runMultiAgentAIBuilder(
 
     const historySummary = summarizeConversationHistory(
       request.conversationHistory ?? [],
-      strategy.executionMode === 'fast_build' ? 4 : 8
+      strategy.executionMode === 'fast_build' || strategy.executionMode === 'chat_only' ? 4 : 6
     );
 
     const structureCache = getOrComputeProjectStructureSummary(
       request.projectId,
       request.existingFiles ?? []
     );
-
-    // Load persistent long-term project memory (if authenticated saved project)
-    const projectMemory =
-      request.projectId && request.userId
-        ? await getProjectMemory(request.projectId, request.userId)
-        : null;
 
     // Deep Thinking Engine — minimal for simple edits, deep for complex builds
     const deepThinking = analyzeDeepThinking({
@@ -776,12 +776,15 @@ export async function runMultiAgentAIBuilder(
                   },
                 ],
               },
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              },
             }),
           {
-            maxRetries: 1,
-            baseDelayMs: 450,
-            maxDelayMs: 2000,
-            timeoutMs: 25_000,
+            maxRetries: 0,
+            baseDelayMs: 350,
+            maxDelayMs: 1200,
+            timeoutMs: 15_000,
             onRetry: () => metrics.recordRetry(1),
           },
           abortController.signal
@@ -842,7 +845,6 @@ export async function runMultiAgentAIBuilder(
             .join('\n')}`
         : '';
 
-    const domainCfg = await getEffectiveDomainConfig().catch(() => null);
     const studioSystemInstruction = buildSelvixStudioSystemInstruction(domainCfg ?? undefined, {
       targetStack: effectiveTargetStack,
       targetDatabase: request.targetDatabase,
@@ -916,6 +918,24 @@ export async function runMultiAgentAIBuilder(
       try {
         if (candidate.provider === 'gemini') {
           if (!geminiClient) continue;
+          const isHeliumModel = /gemini-helium/i.test(candidate.model);
+          const isFrontendOnlyBuild =
+            request.mode === 'build' &&
+            (effectiveTargetStack === 'react-vite' || effectiveTargetStack === 'html-css-js') &&
+            !strategy.selectedAgents.includes('Database Agent') &&
+            !strategy.selectedAgents.includes('Backend Agent');
+
+          const targetThinkingLevel =
+            isHeliumModel && (request.mode === 'chat' || strategy.executionMode === 'fast_build')
+              ? ThinkingLevel.MINIMAL
+              : request.mode === 'chat' ||
+                request.mode === 'fix' ||
+                strategy.executionMode === 'fast_build' ||
+                strategy.executionMode === 'assisted' ||
+                isFrontendOnlyBuild
+              ? ThinkingLevel.LOW
+              : ThinkingLevel.MEDIUM;
+
           const runGeminiStream = async (withThinking: boolean) => {
             const config: Record<string, unknown> = {
               systemInstruction: studioSystemInstruction,
@@ -923,7 +943,10 @@ export async function runMultiAgentAIBuilder(
               responseSchema: activeResponseSchema,
             };
             if (withThinking) {
-              config.thinkingConfig = { includeThoughts: true };
+              config.thinkingConfig = {
+                includeThoughts: true,
+                thinkingLevel: targetThinkingLevel,
+              };
             }
             const stream = await geminiClient.models.generateContentStream({
               model: candidate.model,
@@ -938,6 +961,29 @@ export async function runMultiAgentAIBuilder(
             } | undefined;
             let sawThoughtHeader = false;
             let startedOutput = false;
+            let lastProgressEmitMs = 0;
+
+            const emitStreamProgress = () => {
+              const now = Date.now();
+              if (now - lastProgressEmitMs < 400) return;
+              lastProgressEmitMs = now;
+              const kb = (accumulatedText.length / 1024).toFixed(1);
+              const matches = accumulatedText.match(/"path"\s*:\s*"([^"]{1,80})"/g);
+              const lastFileMatch = matches?.[matches.length - 1]?.match(/"path"\s*:\s*"([^"]+)"/)?.[1];
+              const msg =
+                request.mode === 'chat'
+                  ? `Drafting reply... (${kb} KB)`
+                  : request.mode === 'plan'
+                  ? `Drafting implementation plan... (${kb} KB)`
+                  : lastFileMatch
+                  ? `Writing ${lastFileMatch}... (${kb} KB)`
+                  : `Generating code... (${kb} KB)`;
+              emit('writing_code', 'active', msg, {
+                agent: primaryExecAgent,
+                executionMode: strategy.executionMode,
+                detail: `stream:${kb}`,
+              });
+            };
 
             for await (const chunk of stream) {
               throwIfAborted(abortController.signal);
@@ -960,6 +1006,7 @@ export async function runMultiAgentAIBuilder(
                       closeThinkingPhase(strategy.executionMode);
                     }
                     accumulatedText += part.text;
+                    emitStreamProgress();
                   }
                 }
               } else if (typeof chunk.text === 'string' && chunk.text) {
@@ -968,6 +1015,7 @@ export async function runMultiAgentAIBuilder(
                   closeThinkingPhase(strategy.executionMode);
                 }
                 accumulatedText += chunk.text;
+                emitStreamProgress();
               }
             }
             return { text: accumulatedText, usageMetadata: usageMeta };
@@ -980,23 +1028,23 @@ export async function runMultiAgentAIBuilder(
                 return await runGeminiStream(true);
               } catch (thinkErr) {
                 const msg = thinkErr instanceof Error ? thinkErr.message : String(thinkErr);
-                // Safe fallback if the selected Gemini model does not support thinkingConfig
-                if (/thinking|thought|unknown field|invalid argument|unsupported/i.test(msg)) {
+                // Safe fallback if the selected Gemini model does not support thinkingConfig/thinkingLevel
+                if (/thinking|thought|level|unknown field|invalid argument|unsupported/i.test(msg)) {
                   return await runGeminiStream(false);
                 }
                 throw thinkErr;
               }
             },
             {
-              maxRetries: 2,
-              baseDelayMs: 600,
-              maxDelayMs: 3200,
+              maxRetries: 1,
+              baseDelayMs: 400,
+              maxDelayMs: 1800,
               timeoutMs:
                 request.mode === 'chat'
-                  ? 35_000
+                  ? 25_000
                   : strategy.executionMode === 'fast_build'
-                  ? 45_000
-                  : 75_000,
+                  ? 38_000
+                  : 65_000,
               onRetry: () => metrics.recordRetry(1),
             },
             abortController.signal
@@ -1249,7 +1297,7 @@ export async function runMultiAgentAIBuilder(
       let selfHealingEscalationReason: string | undefined;
 
       if (!validation.success && geminiClient) {
-        const MAX_HEAL_ATTEMPTS = 2;
+        const MAX_HEAL_ATTEMPTS = strategy.executionMode === 'fast_build' ? 1 : 2;
         for (let healIdx = 1; healIdx <= MAX_HEAL_ATTEMPTS; healIdx++) {
           if (validation.success) break;
           emit(
@@ -1293,21 +1341,39 @@ export async function runMultiAgentAIBuilder(
 
             const { result: fixRes } = await runWithExponentialBackoff(
               `Debugging Agent (pass ${healIdx})`,
-              async () =>
-                geminiClient.models.generateContent({
-                  model: debuggerModel,
-                  contents: repairPrompt,
-                  config: {
-                    systemInstruction: studioSystemInstruction,
-                    responseMimeType: 'application/json',
-                    responseSchema: BUILDER_RESPONSE_SCHEMA,
-                  },
-                }),
+              async () => {
+                try {
+                  return await geminiClient.models.generateContent({
+                    model: debuggerModel,
+                    contents: repairPrompt,
+                    config: {
+                      systemInstruction: studioSystemInstruction,
+                      responseMimeType: 'application/json',
+                      responseSchema: BUILDER_RESPONSE_SCHEMA,
+                      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                    },
+                  });
+                } catch (thinkErr) {
+                  const msg = thinkErr instanceof Error ? thinkErr.message : String(thinkErr);
+                  if (/thinking|thought|level|unknown field|invalid argument|unsupported/i.test(msg)) {
+                    return await geminiClient.models.generateContent({
+                      model: debuggerModel,
+                      contents: repairPrompt,
+                      config: {
+                        systemInstruction: studioSystemInstruction,
+                        responseMimeType: 'application/json',
+                        responseSchema: BUILDER_RESPONSE_SCHEMA,
+                      },
+                    });
+                  }
+                  throw thinkErr;
+                }
+              },
               {
-                maxRetries: 1,
-                baseDelayMs: 500,
-                maxDelayMs: 2000,
-                timeoutMs: 35_000,
+                maxRetries: 0,
+                baseDelayMs: 350,
+                maxDelayMs: 1200,
+                timeoutMs: 22_000,
                 onRetry: () => metrics.recordRetry(1),
               },
               abortController.signal
@@ -1551,35 +1617,14 @@ export async function runMultiAgentAIBuilder(
       validation: finalValidation,
     });
 
-    // Automatic server-side checkpoint whenever files changed on a saved project
-    let checkpointId: string | undefined;
-    let memoryUpdated = false;
+    // Persist checkpoint & project memory asynchronously so the user receives results immediately
+    const checkpointId: string | undefined = undefined;
+    const memoryUpdated = Boolean(request.projectId && request.userId);
     if (request.projectId && request.userId) {
-      if (sanitizedFiles.length > 0 && request.mode !== 'chat' && request.mode !== 'plan') {
-        const toRecord = (list: Array<{ path: string; content: string }>): Record<string, GeneratedFile> => {
-          const out: Record<string, GeneratedFile> = {};
-          for (const f of list) {
-            out[f.path] = {
-              path: f.path,
-              content: f.content,
-              language: 'typescript',
-              updatedAt: new Date().toISOString(),
-            };
-          }
-          return out;
-        };
-        const chk = await saveProjectCheckpoint({
-          projectId: request.projectId,
-          ownerUid: request.userId,
-          label: `${request.mode === 'fix' ? 'Self-Heal Fix' : 'AI Build'}: ${request.prompt.slice(0, 60)}`,
-          source: request.mode === 'fix' ? 'recovery' : 'ai',
-          files: toRecord(finalCandidateFiles),
-          previousFiles: toRecord(request.existingFiles ?? []),
-          validationPassed: finalValidation ? finalValidation.success : null,
-        });
-        checkpointId = chk?.id;
-      }
-
+      const targetProjectId = request.projectId;
+      const targetUserId = request.userId;
+      const snapshotFiles = finalCandidateFiles;
+      const previousFilesSnapshot = request.existingFiles ?? [];
       const openBug =
         hasRemainingErrors && finalValidation
           ? {
@@ -1594,31 +1639,60 @@ export async function runMultiAgentAIBuilder(
             }
           : undefined;
 
-      const updatedMemory = await reconcileAndPersistProjectMemory({
-        projectId: request.projectId,
-        ownerUid: request.userId,
-        techStack: finalDetectedStack,
-        files: finalCandidateFiles,
-        designSystem: activeDesignSystem,
-        checklist: requirementsChecklist,
-        newDecision:
-          !deepThinking.skippedHeavyPlanning ? deepThinking.selectedStrategy.slice(0, 180) : undefined,
-        userRequirement: request.mode === 'build' || request.mode === 'plan' ? request.prompt.slice(0, 180) : undefined,
-        buildEntry: {
-          runId: slot.runId,
-          timestamp: new Date().toISOString(),
-          mode: request.mode,
-          summary: request.prompt.slice(0, 120),
-          filesChanged: sanitizedFiles.length,
-          validationPassed: finalValidation ? finalValidation.success : true,
-          autoHealed: autoFixed,
-          tokensUsed: metricsSnapshot.totalTokens,
-          estimatedCostUsd: metricsSnapshot.estimatedCostUsd,
-          durationMs: metricsSnapshot.totalDurationMs,
-        },
-        openBug,
-      });
-      memoryUpdated = Boolean(updatedMemory);
+      void (async () => {
+        try {
+          if (sanitizedFiles.length > 0 && request.mode !== 'chat' && request.mode !== 'plan') {
+            const toRecord = (list: Array<{ path: string; content: string }>): Record<string, GeneratedFile> => {
+              const out: Record<string, GeneratedFile> = {};
+              for (const f of list) {
+                out[f.path] = {
+                  path: f.path,
+                  content: f.content,
+                  language: 'typescript',
+                  updatedAt: new Date().toISOString(),
+                };
+              }
+              return out;
+            };
+            await saveProjectCheckpoint({
+              projectId: targetProjectId,
+              ownerUid: targetUserId,
+              label: `${request.mode === 'fix' ? 'Self-Heal Fix' : 'AI Build'}: ${request.prompt.slice(0, 60)}`,
+              source: request.mode === 'fix' ? 'recovery' : 'ai',
+              files: toRecord(snapshotFiles),
+              previousFiles: toRecord(previousFilesSnapshot),
+              validationPassed: finalValidation ? finalValidation.success : null,
+            });
+          }
+
+          await reconcileAndPersistProjectMemory({
+            projectId: targetProjectId,
+            ownerUid: targetUserId,
+            techStack: finalDetectedStack,
+            files: snapshotFiles,
+            designSystem: activeDesignSystem,
+            checklist: requirementsChecklist,
+            newDecision:
+              !deepThinking.skippedHeavyPlanning ? deepThinking.selectedStrategy.slice(0, 180) : undefined,
+            userRequirement: request.mode === 'build' || request.mode === 'plan' ? request.prompt.slice(0, 180) : undefined,
+            buildEntry: {
+              runId: slot.runId,
+              timestamp: new Date().toISOString(),
+              mode: request.mode,
+              summary: request.prompt.slice(0, 120),
+              filesChanged: sanitizedFiles.length,
+              validationPassed: finalValidation ? finalValidation.success : true,
+              autoHealed: autoFixed,
+              tokensUsed: metricsSnapshot.totalTokens,
+              estimatedCostUsd: metricsSnapshot.estimatedCostUsd,
+              durationMs: metricsSnapshot.totalDurationMs,
+            },
+            openBug,
+          });
+        } catch (bgErr) {
+          console.warn('[AI Background Persistence Warning]', bgErr instanceof Error ? bgErr.message : bgErr);
+        }
+      })();
     }
 
     const intelligence: AutonomousIntelligenceSnapshot = {

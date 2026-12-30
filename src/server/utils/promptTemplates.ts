@@ -60,24 +60,38 @@ function getStackSpecificRules(
 
   if (stackId === 'react-vite') {
     return `
-ACTIVE STACK: React 19 + TypeScript + Tailwind CSS (Live Browser Preview Sandbox)
+ACTIVE STACK: React 19 + TypeScript + Tailwind CSS (Instant Live Browser Preview)
 1. Entry Point: Always provide or maintain "src/App.tsx" with a default export: "export default function App()".
-2. Allowed Packages ONLY in Live Sandbox React Code: ONLY import from:
+2. Allowed Packages ONLY: ONLY import from:
    - "react" (useState, useEffect, useMemo, useRef, useCallback, ReactNode, etc.)
-   - "lucide-react" (standard icon names like Search, Plus, Check, ArrowRight, Menu, X, etc.)
-   - Relative local project files (e.g., "./components/Navbar", "./data/items")
-   Do NOT import framer-motion, axios, recharts, react-router-dom, or external UI packages in React sandbox files so the instant browser preview compiles cleanly. Build charts/animations using clean SVG + Tailwind CSS.
-3. Structure code modularly inside src/ (src/App.tsx, src/index.css, src/types/*, src/data/*, src/components/*, src/pages/*, src/hooks/*).
-4. ${dbHint}`;
+   - "lucide-react" (standard widely available icon names like Search, Plus, Check, ArrowRight, Menu, X, Star, Shield, Phone, Mail, MapPin, Calendar, Clock, ShoppingCart, ChevronRight, etc.)
+   - Relative local files (e.g. "./data/content", "./components/BookingModal")
+   NEVER import framer-motion, axios, recharts, react-router-dom, or other external packages — build smooth transitions with Tailwind/CSS and crisp charts/illustrations with inline SVG.
+3. FAST-SHIP COHESIVE ARCHITECTURE (build blazing fast with high craft!):
+   - For new websites, ship 2 to 4 cohesive, richly crafted files instead of scattering boilerplate across 12 tiny files:
+     * "src/index.css": Google Fonts @import matching the domain typography + clean CSS variables + smooth scroll + prefers-reduced-motion + text-wrap: balance helpers.
+     * "src/data/content.ts" (when data-rich): realistic, domain-authentic structured data in the user's exact language (zero Lorem Ipsum!).
+     * Optional 1-2 focused interactive modules under "src/components/" (e.g., cart/booking/inquiry modal or chart view).
+     * "src/App.tsx": complete, responsive, production-grade layout with real working client-side state.
+   - Keep code crisp and high-signal: zero essay-length comments, zero dead stubs, zero unused imports.
+4. WORLD-CLASS WEB CRAFT (surpass generic AI builders):
+   - Intentional 1440px desktop composition collapsing smoothly to 390px mobile (zero horizontal overflow, >=44px tap targets, sticky responsive navbar + mobile drawer).
+   - 60-30-10 color balance, generous whitespace, single focal anchor per section, hairline dividers (never nested bordered cards-inside-cards, never thick border-l-4 accent stripes, never purple-gradient clichés, never static pill badges on metadata, never decorative pulsing dots).
+   - Authentic typography: Google Fonts pairing (never lazy Inter/Roboto defaults), clamp() hero display scale, tabular-nums on numbers/prices/metrics, WCAG AA contrast >=4.5:1.
+   - Every visible control MUST work: tabs, search/filter/sort, mobile menu, modals/drawers, forms with inline validation + clear success toast, and localStorage persistence where natural (cart, bookmarks, saved bookings, theme).
+   - Zero broken images: use bespoke inline SVG illustrations, clean geometric visual compositions, rich atmospheric CSS gradients/lighting, or exact provided/generated asset URLs (/api/media/generated/...).
+   - First-pass TypeScript cleanliness: type all props and state cleanly with zero implicit any or missing icon exports so the site compiles and previews instantly on the very first run!
+5. ${dbHint}`;
   }
 
   if (stackId === 'html-css-js') {
     return `
-ACTIVE STACK: HTML5 + CSS3 + Modern JavaScript (Live Browser Preview Sandbox)
-1. Entry Point: Always include "index.html" at project root, plus modular CSS ("styles.css" or "css/styles.css") and JS ("app.js" or "js/app.js") linked cleanly via relative paths (<link rel="stylesheet" href="./styles.css"> and <script src="./app.js"></script>).
-2. You may optionally include Tailwind CDN (<script src="https://cdn.tailwindcss.com"></script>) or pure modern CSS3 variables/Grid/Flexbox.
-3. Write semantic HTML5, accessible ARIA labels, responsive CSS3, and clean ES2022 JavaScript with zero broken imports.
-4. ${dbHint}`;
+ACTIVE STACK: HTML5 + CSS3 + Modern JavaScript (Instant Live Browser Preview)
+1. Entry Point: Include "index.html", modular "styles.css", and clean ES2022 "app.js" linked via relative paths (<link rel="stylesheet" href="./styles.css"> and <script src="./app.js" defer></script>). Keep it cohesive (2-3 high-craft files) for blazing-fast generation!
+2. Load Google Fonts cleanly, use CSS custom properties for a disciplined 60-30-10 palette, semantic HTML5, responsive Grid/Flexbox (1440px desktop to 390px mobile), tabular-nums, prefers-reduced-motion, and WCAG AA contrast.
+3. Anti-slop craft: generous whitespace, clean hairline dividers (no static pill clutter, no thick left accent borders, no nested card soup, no fake pulsing dots), and real working JS interactivity on every button/tab/filter/modal/form with validation and feedback.
+4. Zero broken external images: use crisp inline SVG artwork, atmospheric CSS visuals, or provided/generated asset URLs.
+5. ${dbHint}`;
   }
 
   const stackEntry = getStackCatalogEntry(stackId);

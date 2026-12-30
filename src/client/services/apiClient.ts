@@ -131,19 +131,34 @@ export async function generateProjectWithAI(
   return data as AIBuildResponse;
 }
 
-export async function generateProjectWithAIStream(
-  payload: AIBuildRequest,
-  onEvent: (event: import('../../shared/types/models.ts').AIExecutionStreamEvent) => void,
-  signal?: AbortSignal
-): Promise<AIBuildResponse> {
-  const res = await fetch('/api/ai/generate/stream', {
-    method: 'POST',
-    credentials: 'include',
-    headers: await buildApiAuthHeaders(true),
-    body: JSON.stringify(payload),
-    signal,
-  });
+export interface AIBuildJobSummaryDTO {
+  runId: string;
+  projectId: string | null;
+  prompt: string;
+  mode: AIBuildRequest['mode'];
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  liveStatusMessage: string;
+  hasResult: boolean;
+  error?: string;
+  errorCode?: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
 
+export interface AIBuildJobDetailDTO extends AIBuildJobSummaryDTO {
+  events: import('../../shared/types/models.ts').AIExecutionStreamEvent[];
+  thoughtText: string;
+  thoughtDurationMs: number;
+  result?: AIBuildResponse;
+  errorStatus?: number;
+}
+
+async function consumeAIBuildSseStream(
+  res: Response,
+  onEvent: (event: import('../../shared/types/models.ts').AIExecutionStreamEvent) => void,
+  onStarted?: (runId: string) => void
+): Promise<AIBuildResponse> {
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     throw new Error(
@@ -178,7 +193,9 @@ export async function generateProjectWithAIStream(
       if (!dataLine) continue;
       try {
         const parsed = JSON.parse(dataLine);
-        if (eventName === 'step') {
+        if (eventName === 'started' && typeof parsed?.runId === 'string') {
+          onStarted?.(parsed.runId);
+        } else if (eventName === 'step') {
           onEvent(parsed);
         } else if (eventName === 'result') {
           finalResult = parsed as AIBuildResponse;
@@ -192,8 +209,68 @@ export async function generateProjectWithAIStream(
   }
 
   if (streamError) throw new Error(streamError);
-  if (!finalResult) throw new Error('AI execution stream ended before returning a result.');
+  if (!finalResult) {
+    const err = new Error('AI execution stream disconnected before returning a result.');
+    err.name = 'StreamDisconnectedError';
+    throw err;
+  }
   return finalResult;
+}
+
+export async function generateProjectWithAIStream(
+  payload: AIBuildRequest,
+  onEvent: (event: import('../../shared/types/models.ts').AIExecutionStreamEvent) => void,
+  signal?: AbortSignal,
+  onStarted?: (runId: string) => void
+): Promise<AIBuildResponse> {
+  const res = await fetch('/api/ai/generate/stream', {
+    method: 'POST',
+    credentials: 'include',
+    headers: await buildApiAuthHeaders(true),
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  return consumeAIBuildSseStream(res, onEvent, onStarted);
+}
+
+export async function reconnectAIBuildJobStream(
+  runId: string,
+  onEvent: (event: import('../../shared/types/models.ts').AIExecutionStreamEvent) => void,
+  signal?: AbortSignal
+): Promise<AIBuildResponse> {
+  const res = await fetch(`/api/ai/jobs/${encodeURIComponent(runId)}/stream`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: await buildApiAuthHeaders(false),
+    signal,
+  });
+
+  return consumeAIBuildSseStream(res, onEvent);
+}
+
+export async function fetchRecentAIBuildJobs(projectId?: string): Promise<AIBuildJobSummaryDTO[]> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+  const res = await fetch(`/api/ai/jobs${query}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: await buildApiAuthHeaders(false),
+  });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => ({}));
+  return Array.isArray(data?.jobs) ? (data.jobs as AIBuildJobSummaryDTO[]) : [];
+}
+
+export async function fetchAIBuildJob(runId: string): Promise<AIBuildJobDetailDTO | null> {
+  if (!runId) return null;
+  const res = await fetch(`/api/ai/jobs/${encodeURIComponent(runId)}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: await buildApiAuthHeaders(false),
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => ({}));
+  return data?.job ? (data.job as AIBuildJobDetailDTO) : null;
 }
 
 export async function cancelAIBuildRun(runId: string): Promise<boolean> {

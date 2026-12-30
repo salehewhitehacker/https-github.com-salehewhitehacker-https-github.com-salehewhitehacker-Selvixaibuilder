@@ -496,10 +496,33 @@ interface PublicCatalogPayload {
 }
 
 const PUBLIC_CATALOG_CACHE_TTL_MS = 30_000;
+const GEMINI_RUNTIME_CACHE_TTL_MS = 30_000;
 let anonymousCatalogCache: { expiresAt: number; payload: PublicCatalogPayload } | null = null;
+let geminiRuntimeCache: {
+  expiresAt: number;
+  value: {
+    apiKey: string;
+    openrouterApiKey: string;
+    deepseekApiKey: string;
+    groqApiKey: string;
+    activeModel: string;
+    fallbackModel: string;
+    freeTierModel: string;
+    proTierModel: string;
+    architectModel: string;
+    coderModel: string;
+    debuggerModel: string;
+    multiAgentEnabled: boolean;
+    defaultWatermarkEnabled: boolean;
+    watermarkTargetUrl: string | null;
+    maxTokensPerRequest: number;
+    maintenanceMode: boolean;
+  };
+} | null = null;
 
 export function invalidatePublicCatalogCache(): void {
   anonymousCatalogCache = null;
+  geminiRuntimeCache = null;
 }
 
 export async function getPublicCatalog(ownerUid?: string): Promise<PublicCatalogPayload> {
@@ -692,6 +715,9 @@ export async function getEffectiveGeminiRuntimeConfig(): Promise<{
   maxTokensPerRequest: number;
   maintenanceMode: boolean;
 }> {
+  if (geminiRuntimeCache && geminiRuntimeCache.expiresAt > Date.now()) {
+    return geminiRuntimeCache.value;
+  }
   try {
     await ensurePlatformCatalogSeeded();
     const row = await withRlsContext('system', 'system_ai_runtime', async (tx) => {
@@ -714,7 +740,7 @@ export async function getEffectiveGeminiRuntimeConfig(): Promise<{
       ? decryptSecret(row.groqKeyEncrypted) ?? ''
       : '';
 
-    return {
+    const value = {
       apiKey: overrideKey || process.env.GEMINI_API_KEY?.trim() || '',
       openrouterApiKey: openrouterKey || process.env.OPENROUTER_API_KEY?.trim() || '',
       deepseekApiKey: deepseekKey || process.env.DEEPSEEK_API_KEY?.trim() || '',
@@ -732,6 +758,8 @@ export async function getEffectiveGeminiRuntimeConfig(): Promise<{
       maxTokensPerRequest: row?.maxTokensPerRequest ?? 32000,
       maintenanceMode: row?.maintenanceMode ?? false,
     };
+    geminiRuntimeCache = { expiresAt: Date.now() + GEMINI_RUNTIME_CACHE_TTL_MS, value };
+    return value;
   } catch {
     return {
       apiKey: process.env.GEMINI_API_KEY?.trim() || '',
