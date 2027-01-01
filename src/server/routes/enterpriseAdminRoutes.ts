@@ -54,6 +54,7 @@ import {
   invalidateUserStatusCache,
   sanitizeCustomPermissions,
   setEmergencyLockdown,
+  setUserCustomPermissions,
 } from '../services/admin/securityControlService.ts';
 
 export const enterpriseAdminRouter = Router();
@@ -572,25 +573,19 @@ enterpriseAdminRouter.put(
         });
         return;
       }
-      await withRlsContext(user.uid, user.role, async (tx) => {
-        await tx
-          .insert(enterpriseRoleProfiles)
-          .values({
-            userUid: targetUid,
-            enterpriseRole: 'support_admin',
-            customPermissionsJson: allowed,
-            assignedBy: user.email,
-            updatedAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: enterpriseRoleProfiles.userUid,
-            set: {
-              customPermissionsJson: allowed,
-              assignedBy: user.email,
-              updatedAt: new Date(),
-            },
-          });
+      const saved = await setUserCustomPermissions({
+        actorUid: user.uid,
+        actorEmail: user.email,
+        actorRole: user.role,
+        targetUid,
+        permissions: allowed,
       });
+      if (!saved.ok) {
+        res.status(503).json({
+          error: 'Custom permissions require database migration 0004_security_hardening_rls_and_lockdown.sql to be run by the database owner.',
+        });
+        return;
+      }
       await recordAuditLog(
         { uid: user.uid, email: user.email, role: user.role },
         'enterprise.custom_permissions_updated',

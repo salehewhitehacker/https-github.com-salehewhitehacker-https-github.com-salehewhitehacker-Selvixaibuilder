@@ -606,20 +606,11 @@ adminRouter.patch(
           }
         }
 
-        let rows;
-        try {
-          rows = await tx
-            .update(users)
-            .set({ status, ...(status === 'suspended' ? { sessionRevokedAt: new Date() } : {}) })
-            .where(eq(users.id, target.id))
-            .returning();
-        } catch {
-          rows = await tx
-            .update(users)
-            .set({ status })
-            .where(eq(users.id, target.id))
-            .returning();
-        }
+        const rows = await tx
+          .update(users)
+          .set({ status })
+          .where(eq(users.id, target.id))
+          .returning();
         return { ok: true as const, user: rows[0] };
       });
 

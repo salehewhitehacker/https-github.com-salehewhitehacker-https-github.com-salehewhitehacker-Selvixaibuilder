@@ -36,7 +36,6 @@ export const users = pgTable(
     status: text('status').notNull().default('active'),
     watermarkOverride: text('watermark_override').notNull().default('auto'), // auto | force_on | force_off
     templatesEnabled: boolean('templates_enabled').notNull().default(false),
-    sessionRevokedAt: timestamp('session_revoked_at'),
     lastActiveAt: timestamp('last_active_at').defaultNow(),
     createdAt: timestamp('created_at').defaultNow(),
   },
@@ -1375,7 +1374,6 @@ export const enterpriseRoleProfiles = pgTable(
   {
     userUid: text('user_uid').primaryKey(),
     enterpriseRole: text('enterprise_role').notNull().default('read_only_analyst'), // super_admin | system_admin | support_admin | finance_admin | read_only_analyst
-    customPermissionsJson: jsonb('custom_permissions_json').$type<string[]>().notNull().default([]),
     assignedBy: text('assigned_by').notNull().default('system'),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },

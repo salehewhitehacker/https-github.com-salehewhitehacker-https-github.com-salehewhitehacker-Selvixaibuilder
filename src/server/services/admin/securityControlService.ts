@@ -1,4 +1,4 @@
-import { and, count, eq, gte, isNull } from 'drizzle-orm';
+import { and, count, eq, gte, isNull, sql } from 'drizzle-orm';
 import { isDatabaseUnavailableError, withRlsContext } from '../../../db/index.ts';
 import {
   adminSessions,
@@ -103,21 +103,100 @@ export function sanitizeCustomPermissions(input: unknown): {
   return { allowed, rejected };
 }
 
+const optionalColumnCache = new Map<string, { exists: boolean; expiresAt: number }>();
+
+async function hasOptionalColumn(table: string, column: string): Promise<boolean> {
+  const key = `${table}.${column}`;
+  const now = Date.now();
+  const cached = optionalColumnCache.get(key);
+  if (cached && cached.expiresAt > now) return cached.exists;
+
+  try {
+    const exists = await withRlsContext('system', 'system_auth', async (tx) => {
+      const res = await tx.execute(
+        sql`SELECT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = ${table}
+                AND column_name = ${column}
+            ) AS exists`
+      );
+      const row = (res.rows?.[0] ?? null) as { exists?: boolean } | null;
+      return Boolean(row?.exists);
+    });
+    optionalColumnCache.set(key, { exists, expiresAt: now + (exists ? 10 * 60_000 : 60_000) });
+    return exists;
+  } catch {
+    return false;
+  }
+}
+
+const optionalTableCache = new Map<string, { exists: boolean; expiresAt: number }>();
+
+async function hasOptionalTable(table: string): Promise<boolean> {
+  const now = Date.now();
+  const cached = optionalTableCache.get(table);
+  if (cached && cached.expiresAt > now) return cached.exists;
+
+  try {
+    const exists = await withRlsContext('system', 'system_auth', async (tx) => {
+      const res = await tx.execute(
+        sql`SELECT EXISTS (
+              SELECT 1 FROM information_schema.tables
+              WHERE table_schema = 'public'
+                AND table_name = ${table}
+            ) AS exists`
+      );
+      const row = (res.rows?.[0] ?? null) as { exists?: boolean } | null;
+      return Boolean(row?.exists);
+    });
+    optionalTableCache.set(table, { exists, expiresAt: now + (exists ? 10 * 60_000 : 60_000) });
+    return exists;
+  } catch {
+    return false;
+  }
+}
+
 export async function getUserCustomPermissions(uid: string): Promise<DelegatablePermissionKey[]> {
   if (!uid) return [];
+  const hasCol = await hasOptionalColumn('enterprise_role_profiles', 'custom_permissions_json');
+  if (!hasCol) return [];
   try {
     return await withRlsContext('system', 'system_auth', async (tx) => {
-      const rows = await tx
-        .select({ customPermissionsJson: enterpriseRoleProfiles.customPermissionsJson })
-        .from(enterpriseRoleProfiles)
-        .where(eq(enterpriseRoleProfiles.userUid, uid))
-        .limit(1);
-      const raw = rows[0]?.customPermissionsJson;
-      return sanitizeCustomPermissions(raw).allowed;
+      const result = await tx.execute(
+        sql`SELECT custom_permissions_json FROM enterprise_role_profiles WHERE user_uid = ${uid} LIMIT 1`
+      );
+      const row = (result.rows?.[0] ?? null) as { custom_permissions_json?: unknown } | null;
+      return sanitizeCustomPermissions(row?.custom_permissions_json).allowed;
     });
   } catch {
     return [];
   }
+}
+
+export async function setUserCustomPermissions(params: {
+  actorUid: string;
+  actorEmail: string;
+  actorRole: PlatformRole;
+  targetUid: string;
+  permissions: DelegatablePermissionKey[];
+}): Promise<{ ok: true } | { ok: false; missingColumn: boolean }> {
+  const hasCol = await hasOptionalColumn('enterprise_role_profiles', 'custom_permissions_json');
+  if (!hasCol) {
+    return { ok: false, missingColumn: true };
+  }
+  const jsonPayload = JSON.stringify(params.permissions);
+  await withRlsContext(params.actorUid, params.actorRole, async (tx) => {
+    await tx.execute(
+      sql`INSERT INTO enterprise_role_profiles (user_uid, enterprise_role, custom_permissions_json, assigned_by, updated_at)
+          VALUES (${params.targetUid}, 'support_admin', ${jsonPayload}::jsonb, ${params.actorEmail}, NOW())
+          ON CONFLICT (user_uid) DO UPDATE
+          SET custom_permissions_json = ${jsonPayload}::jsonb,
+              assigned_by = ${params.actorEmail},
+              updated_at = NOW()`
+    );
+  });
+  return { ok: true };
 }
 
 export async function hasEffectivePermission(
@@ -183,6 +262,13 @@ export async function getSecurityLockdownState(forceRefresh = false): Promise<Se
   }
 
   try {
+    const hasTable = await hasOptionalTable('platform_security_state');
+    if (!hasTable) {
+      const state = { ...DEFAULT_LOCKDOWN_STATE };
+      lockdownCache = { value: state, expiresAt: now + LOCKDOWN_CACHE_TTL_MS };
+      return state;
+    }
+
     const row = await withRlsContext('system', 'system_auth', async (tx) => {
       const rows = await tx
         .select()
@@ -215,6 +301,7 @@ export async function getSecurityLockdownState(forceRefresh = false): Promise<Se
 export async function revokePrivilegedSessionsForUser(targetUid: string): Promise<number> {
   if (!targetUid) return 0;
   invalidateUserStatusCache(targetUid);
+  const hasRevokedCol = await hasOptionalColumn('users', 'session_revoked_at');
   try {
     return await withRlsContext('system', 'system_auth', async (tx) => {
       const now = new Date();
@@ -224,10 +311,11 @@ export async function revokePrivilegedSessionsForUser(targetUid: string): Promis
         .where(and(eq(adminSessions.userUid, targetUid), isNull(adminSessions.revokedAt)))
         .returning({ id: adminSessions.id });
 
-      await tx
-        .update(users)
-        .set({ sessionRevokedAt: now })
-        .where(eq(users.uid, targetUid));
+      if (hasRevokedCol) {
+        await tx.execute(
+          sql`UPDATE users SET session_revoked_at = ${now} WHERE uid = ${targetUid}`
+        );
+      }
 
       return revoked.length;
     });
@@ -276,6 +364,13 @@ export async function setEmergencyLockdown(params: {
 }): Promise<{ state: SecurityLockdownState; revokedSessions: number }> {
   if (params.actor.role !== 'super_admin') {
     throw new Error('Only Super Admin can toggle Emergency Lockdown.');
+  }
+
+  const hasTable = await hasOptionalTable('platform_security_state');
+  if (!hasTable) {
+    throw new Error(
+      'Emergency Lockdown requires migration migrations/0004_security_hardening_rls_and_lockdown.sql to be applied by the database owner.'
+    );
   }
 
   const cleanReason = (params.reason || '').trim().slice(0, 400);
@@ -372,25 +467,25 @@ export async function isPublicSessionValidForUser(uid: string, tokenIssuedAtMs?:
   }
 
   try {
+    const hasRevokedCol = await hasOptionalColumn('users', 'session_revoked_at');
     const row = await withRlsContext('system', 'system_auth', async (tx) => {
-      try {
-        const rows = await tx
-          .select({
-            status: users.status,
-            sessionRevokedAt: users.sessionRevokedAt,
-          })
-          .from(users)
-          .where(eq(users.uid, uid))
-          .limit(1);
-        return rows[0] ?? null;
-      } catch {
-        const rows = await tx
-          .select({ status: users.status })
-          .from(users)
-          .where(eq(users.uid, uid))
-          .limit(1);
-        return rows[0] ? { status: rows[0].status, sessionRevokedAt: null } : null;
+      if (hasRevokedCol) {
+        const result = await tx.execute(
+          sql`SELECT status, session_revoked_at FROM users WHERE uid = ${uid} LIMIT 1`
+        );
+        const r = (result.rows?.[0] ?? null) as
+          | { status?: string; session_revoked_at?: string | Date | null }
+          | null;
+        return r
+          ? { status: String(r.status || 'active'), sessionRevokedAt: r.session_revoked_at ?? null }
+          : null;
       }
+      const rows = await tx
+        .select({ status: users.status })
+        .from(users)
+        .where(eq(users.uid, uid))
+        .limit(1);
+      return rows[0] ? { status: rows[0].status, sessionRevokedAt: null } : null;
     });
 
     if (!row) {

@@ -422,7 +422,12 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
   let schemaPromise: Promise<void> | undefined;
   schemaPromise = (async () => {
     try {
-      const checkRes = await poolAtStart.query<{ tbl_cnt: number; col_cnt: number }>(
+      const checkRes = await poolAtStart.query<{
+        tbl_cnt: number;
+        col_cnt: number;
+        can_create_public: boolean;
+        owns_user_projects: boolean | null;
+      }>(
         `SELECT
            (SELECT count(*)::int FROM information_schema.tables
             WHERE table_schema = 'public'
@@ -481,12 +486,30 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
                 (table_name = 'admin_mfa_settings' AND column_name = 'nextsms_config_encrypted') OR
                 (table_name = 'users' AND column_name = 'session_revoked_at') OR
                 (table_name = 'enterprise_role_profiles' AND column_name = 'custom_permissions_json')
-              )) AS col_cnt`
+              )) AS col_cnt,
+           has_schema_privilege(current_user, 'public', 'CREATE') AS can_create_public,
+           (SELECT tableowner = current_user
+              FROM pg_tables
+             WHERE schemaname = 'public'
+               AND tablename = 'user_projects'
+             LIMIT 1) AS owns_user_projects`
       );
       const tblCount = checkRes.rows[0]?.tbl_cnt ?? 0;
       const colCount = checkRes.rows[0]?.col_cnt ?? 0;
+      const canCreatePublic = Boolean(checkRes.rows[0]?.can_create_public);
+      const ownsUserProjects = checkRes.rows[0]?.owns_user_projects ?? null;
       if (tblCount >= 26 && colCount >= 24) {
         global._dbSchemaVerified = true;
+        return;
+      }
+
+      if (!canCreatePublic || ownsUserProjects === false) {
+        // Non-owner runtime roles cannot execute DDL on schema public or alter owner-owned tables.
+        // Skip automatic DDL so startup stays clean; optional migrations (e.g. 0004) are applied by the DB owner.
+        global._dbSchemaVerified = true;
+        console.info(
+          '[PostgreSQL] Running with non-owner app role; skipping automatic DDL. Apply pending SQL migrations as database owner if needed.'
+        );
         return;
       }
 
@@ -1060,7 +1083,16 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
           USING (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']))
           WITH CHECK (current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth']));
       `).catch((ddlErr: unknown) => {
-        console.warn('[PostgreSQL Additive Migration]', ddlErr instanceof Error ? ddlErr.message : ddlErr);
+        const msg = ddlErr instanceof Error ? ddlErr.message : String(ddlErr);
+        const code =
+          ddlErr && typeof ddlErr === 'object' && 'code' in ddlErr
+            ? String((ddlErr as { code?: unknown }).code || '')
+            : '';
+        if (code === '42501' || /permission denied|must be owner/i.test(msg)) {
+          console.info('[PostgreSQL] Skipping additive DDL for non-owner app role.');
+          return;
+        }
+        console.warn('[PostgreSQL Additive Migration]', msg);
       });
 
       const candidateSchemaPaths = [
@@ -1096,9 +1128,13 @@ async function ensureDatabaseSchemaOnce(): Promise<void> {
           ? String((err as { code?: unknown }).code || '')
           : '';
       const rawMsg = err instanceof Error ? err.message : 'Unable to verify database schema.';
-      if (code === '42501' || rawMsg.toLowerCase().includes('permission denied')) {
+      if (code === '42501' || /permission denied|must be owner/i.test(rawMsg)) {
         // Non-owner app roles cannot run DDL on schema public; avoid retrying on every request.
         global._dbSchemaVerified = true;
+        console.info(
+          '[PostgreSQL] Running with non-owner app role; skipping automatic DDL. Apply pending SQL migrations as database owner if needed.'
+        );
+        return;
       } else if (isAuthFailedError(err) || isIpv6ConnectionRefusedError(err)) {
         // Pause repeated failing schema checks for 60s to prevent log spam while allowing recovery.
         global._dbSchemaRetryAfter = Date.now() + 60_000;
@@ -1162,6 +1198,15 @@ export async function ensureAdminMfaNextSmsColumn(): Promise<boolean> {
   } catch (err) {
     // Retry at most once per 60s when DB role cannot run ALTER TABLE
     nextSmsColumnRetryAfter = Date.now() + 60_000;
+    const msg = err instanceof Error ? err.message : String(err);
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === '42501' || /permission denied|must be owner/i.test(msg)) {
+      console.info('[PostgreSQL NextSMS Column Check] Skipping ALTER TABLE for non-owner app role.');
+      return false;
+    }
     console.warn(
       '[PostgreSQL NextSMS Column Check]',
       formatPostgresConnectionError(err)
