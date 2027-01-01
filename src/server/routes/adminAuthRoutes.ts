@@ -23,10 +23,17 @@ import {
   sendAdminMfaOtpEmail,
   sendPasswordChangedEmail,
   sendPasswordResetOtpEmail,
-  sendSecurityLoginAlertEmail,
   sendSignupVerificationOtpEmail,
   sendWelcomeEmail,
 } from '../services/emailService.ts';
+import {
+  getSuperAdminAlertRecipients,
+  invalidateSuperAdminRecipientCache,
+  maskEmailForLog,
+  notifySuperAdminSecuritySettingChanged,
+  notifySuperAdminSuspiciousLogin,
+  notifySuperAdminUserLogin,
+} from '../services/admin/securityAlertEmailService.ts';
 import {
   addUnsubscribedEmail,
   verifyUnsubscribeToken,
@@ -1174,6 +1181,15 @@ async function syncAndIssuePublicGoogleSession(params: {
     provider: 'google',
   });
   setPublicSessionCookie(req, res, sessionToken);
+  void notifySuperAdminUserLogin({
+    uid: synced.uid,
+    fullName: userRecord?.fullName ?? fullName,
+    email: verified.email,
+    role: synced.role,
+    authMethod: 'Google OAuth',
+    ipAddress: extractClientIp(req),
+    userAgent: req.headers['user-agent'],
+  }).catch(() => undefined);
 
   return {
     suspended: false,
@@ -1441,6 +1457,16 @@ async function handleGoogleOAuthCallback(req: Request, res: Response): Promise<v
         { authMethod: 'google_oauth_code' },
         ipAddress
       );
+      void notifySuperAdminUserLogin({
+        uid: synced.uid,
+        fullName: verified.fullName,
+        email: verified.email,
+        role: synced.role,
+        authMethod: 'Google OAuth (Admin Console)',
+        ipAddress,
+        userAgent: req.headers['user-agent'],
+        isAdminRoute: true,
+      }).catch(() => undefined);
 
       res.send(
         renderOAuthPopupHtml(
@@ -1734,6 +1760,20 @@ publicAuthRouter.post('/firebase-verify', async (req, res) => {
       provider: normalizedProvider,
     });
     setPublicSessionCookie(req, res, sessionToken);
+    void notifySuperAdminUserLogin({
+      uid: synced.uid,
+      fullName: userRecord?.fullName ?? fullName,
+      email,
+      role: synced.role,
+      authMethod:
+        normalizedProvider === 'apple'
+          ? 'Apple Sign-In'
+          : normalizedProvider === 'email'
+            ? 'Email / Firebase'
+            : 'Google Sign-In (Firebase)',
+      ipAddress: extractClientIp(req),
+      userAgent: req.headers['user-agent'],
+    }).catch(() => undefined);
 
     res.json({
       ok: true,
@@ -2068,6 +2108,15 @@ async function syncAndIssueGitHubStyleSession(params: {
     provider: 'github',
   });
   setPublicSessionCookie(params.req, params.res, sessionToken);
+  void notifySuperAdminUserLogin({
+    uid: synced.uid,
+    fullName: userRecord?.fullName ?? fullName,
+    email,
+    role: synced.role,
+    authMethod: 'GitHub OAuth',
+    ipAddress: extractClientIp(params.req),
+    userAgent: params.req.headers['user-agent'],
+  }).catch(() => undefined);
 
   return {
     token: sessionToken,
@@ -2924,6 +2973,15 @@ publicAuthRouter.post('/register', registerIpLimiter, registerDailyLimiter, asyn
       provider: 'email',
     });
     setPublicSessionCookie(req, res, token);
+    void notifySuperAdminUserLogin({
+      uid: synced.uid,
+      fullName: typeof body.fullName === 'string' && body.fullName.trim() ? body.fullName.trim() : email.split('@')[0],
+      email,
+      role: synced.role,
+      authMethod: 'Email Registration',
+      ipAddress,
+      userAgent: req.headers['user-agent'],
+    }).catch(() => undefined);
 
     res.status(201).json({
       ok: true,
@@ -3052,6 +3110,15 @@ publicAuthRouter.post('/register/verify-otp', otpVerifyIpLimiter, async (req, re
       provider: 'email',
     });
     setPublicSessionCookie(req, res, token);
+    void notifySuperAdminUserLogin({
+      uid: updated.userRecord.uid,
+      fullName: updated.userRecord.fullName,
+      email: updated.userRecord.email,
+      role: updated.role,
+      authMethod: 'Email Verification Sign-In',
+      ipAddress: extractClientIp(req),
+      userAgent: req.headers['user-agent'],
+    }).catch(() => undefined);
 
     res.status(200).json({
       ok: true,
@@ -3239,6 +3306,14 @@ publicAuthRouter.post('/login', loginIpLimiter, async (req, res) => {
         ipAddress,
         userAgent: req.headers['user-agent'],
       });
+      void notifySuperAdminSuspiciousLogin({
+        email,
+        reason: 'Repeated failed public login attempts triggered rate limit.',
+        authMethod: 'Email & Password Login',
+        ipAddress,
+        userAgent: req.headers['user-agent'],
+        severity: 'high',
+      }).catch(() => undefined);
       res.status(429).json({
         error: `Majaribio mengi yameshindikana. Jaribu tena baada ya dakika ${Math.ceil(rate.retryAfterSec / 60)}.`,
       });
@@ -3325,6 +3400,15 @@ publicAuthRouter.post('/login', loginIpLimiter, async (req, res) => {
       userAgent: req.headers['user-agent'],
       details: { authMethod: 'email_password' },
     });
+    void notifySuperAdminUserLogin({
+      uid: synced.uid,
+      fullName: userRow?.fullName ?? email.split('@')[0],
+      email,
+      role: synced.role,
+      authMethod: 'Email & Password',
+      ipAddress,
+      userAgent: req.headers['user-agent'],
+    }).catch(() => undefined);
 
     res.json({
       ok: true,
@@ -4233,6 +4317,7 @@ adminAuthRouter.post('/bootstrap', async (req, res) => {
       ipAddress,
     });
 
+    invalidateSuperAdminRecipientCache();
     await recordAuditLog(
       { uid: ownerUid, email: DEFAULT_OWNER_EMAIL, role: 'super_admin' },
       'OWNER_BOOTSTRAP',
@@ -4241,6 +4326,16 @@ adminAuthRouter.post('/bootstrap', async (req, res) => {
       { username, ownerEmail: DEFAULT_OWNER_EMAIL },
       ipAddress
     );
+    void notifySuperAdminUserLogin({
+      uid: ownerUid,
+      fullName: 'Selvix Platform Owner',
+      email: DEFAULT_OWNER_EMAIL,
+      role: 'super_admin',
+      authMethod: 'Owner Bootstrap Sign-In',
+      ipAddress,
+      userAgent: req.headers['user-agent'],
+      isAdminRoute: true,
+    }).catch(() => undefined);
 
     res.status(201).json({
       token,
@@ -4279,6 +4374,14 @@ adminAuthRouter.post('/login', async (req, res) => {
   const rateKey = `${ipAddress}:${username}`;
   const rate = checkLoginRateLimit(rateKey);
   if (!rate.allowed) {
+    void notifySuperAdminSuspiciousLogin({
+      email: username,
+      reason: 'Repeated failed Admin Console login attempts triggered rate limit.',
+      authMethod: 'Admin Console Password',
+      ipAddress,
+      userAgent: req.headers['user-agent'],
+      severity: 'critical',
+    }).catch(() => undefined);
     res.status(429).json({
       error: `Too many failed login attempts. Try again in ${Math.ceil(
         rate.retryAfterSec / 60
@@ -4322,6 +4425,14 @@ adminAuthRouter.post('/login', async (req, res) => {
         { reason: 'Invalid credentials' },
         ipAddress
       );
+      void notifySuperAdminSuspiciousLogin({
+        email: username,
+        reason: 'Failed Admin Console login attempt (invalid password).',
+        authMethod: 'Admin Console Password',
+        ipAddress,
+        userAgent: req.headers['user-agent'],
+        severity: 'high',
+      }).catch(() => undefined);
       res.status(401).json({ error: 'Invalid admin username or password.' });
       return;
     }
@@ -4571,12 +4682,15 @@ adminAuthRouter.post('/login', async (req, res) => {
     });
 
     if (mfaSettings.loginAlertEmailEnabled && ownerEmail) {
-      void sendSecurityLoginAlertEmail({
-        toEmail: ownerEmail,
-        label: 'Selvix Admin Console',
-        authMethod: 'Password Login',
+      void notifySuperAdminUserLogin({
+        uid: ownerUid,
+        fullName: 'Selvix Platform Owner',
+        email: ownerEmail,
+        role: synced.role,
+        authMethod: credRow?.twoFactorEnabled ? 'Admin Password + 2FA' : 'Admin Password Login',
         ipAddress,
-        deviceSummary: `${deviceInfo.browser} / ${deviceInfo.os}`,
+        userAgent,
+        isAdminRoute: true,
       }).catch(() => undefined);
     }
 
@@ -4658,6 +4772,14 @@ adminAuthRouter.post('/firebase-login', async (req, res) => {
         { reason: 'Standard user attempted admin login' },
         ipAddress
       );
+      void notifySuperAdminSuspiciousLogin({
+        email,
+        reason: 'Standard user account attempted to sign in to Admin Console.',
+        authMethod: 'Firebase OAuth (Admin Console)',
+        ipAddress,
+        userAgent: req.headers['user-agent'],
+        severity: 'medium',
+      }).catch(() => undefined);
       res.status(403).json({
         error: 'Access Denied: Your account does not have an Admin, Support, or Super Admin role.',
       });
@@ -4679,6 +4801,16 @@ adminAuthRouter.post('/firebase-login', async (req, res) => {
       { authMethod: 'firebase_oauth' },
       ipAddress
     );
+    void notifySuperAdminUserLogin({
+      uid: synced.uid,
+      fullName: decoded.name || email.split('@')[0],
+      email,
+      role: synced.role,
+      authMethod: 'Firebase OAuth (Admin Console)',
+      ipAddress,
+      userAgent: req.headers['user-agent'],
+      isAdminRoute: true,
+    }).catch(() => undefined);
 
     res.json({
       token,
@@ -4752,6 +4884,14 @@ adminAuthRouter.post('/google-login', async (req, res) => {
         { reason: 'Standard user attempted admin login' },
         ipAddress
       );
+      void notifySuperAdminSuspiciousLogin({
+        email: verified.email,
+        reason: 'Standard user account attempted to sign in to Admin Console.',
+        authMethod: 'Google OAuth (Admin Console)',
+        ipAddress,
+        userAgent: req.headers['user-agent'],
+        severity: 'medium',
+      }).catch(() => undefined);
       res.status(403).json({
         error: 'Access Denied: Your account does not have an Admin, Support, or Super Admin role.',
       });
@@ -4773,6 +4913,16 @@ adminAuthRouter.post('/google-login', async (req, res) => {
       { authMethod: 'google_oauth' },
       ipAddress
     );
+    void notifySuperAdminUserLogin({
+      uid: synced.uid,
+      fullName: verified.fullName,
+      email: verified.email,
+      role: synced.role,
+      authMethod: 'Google OAuth (Admin Console)',
+      ipAddress,
+      userAgent: req.headers['user-agent'],
+      isAdminRoute: true,
+    }).catch(() => undefined);
 
     res.json({
       token,
@@ -5141,12 +5291,15 @@ adminAuthRouter.post('/mfa/verify', adminMfaVerifyLimiter, async (req: Request, 
 
     const mfaDest = await getAdminMfaDestinationsDecrypted();
     if (mfaSettings.loginAlertEmailEnabled && ownerEmail) {
-      void sendSecurityLoginAlertEmail({
-        toEmail: ownerEmail,
-        label: 'Selvix Admin Console',
-        authMethod: `MFA (${(verification.matchedChannels ?? []).join(' + ')})`,
+      void notifySuperAdminUserLogin({
+        uid: ownerUid,
+        fullName: 'Selvix Platform Owner',
+        email: ownerEmail,
+        role,
+        authMethod: `Admin MFA (${(verification.matchedChannels ?? []).join(' + ')})`,
         ipAddress,
-        deviceSummary: `${deviceInfo.browser} / ${deviceInfo.os}`,
+        userAgent,
+        isAdminRoute: true,
       }).catch(() => undefined);
     }
     if (mfaSettings.loginAlertWhatsappEnabled && mfaDest.primaryWhatsapp) {
@@ -5407,6 +5560,15 @@ adminAuthRouter.put(
         },
         adminUser.ipAddress
       );
+      void notifySuperAdminSecuritySettingChanged({
+        actorUid: adminUser.uid,
+        actorEmail: adminUser.email,
+        actorRole: adminUser.role,
+        settingArea: 'Admin MFA & Login Security Settings',
+        summary: `Updated MFA settings (Email OTP: ${updated.emailOtpEnabled ? 'ON' : 'OFF'}, WhatsApp OTP: ${updated.whatsappOtpEnabled ? 'ON' : 'OFF'}, Dual-channel: ${updated.requireBothChannels ? 'ON' : 'OFF'}, Login Alert Email: ${updated.loginAlertEmailEnabled ? 'ON' : 'OFF'}).`,
+        ipAddress: adminUser.ipAddress,
+        userAgent: req.headers['user-agent'],
+      }).catch(() => undefined);
 
       res.status(200).json({ settings: updated, nextsms: await getNextSmsConfigStatus() });
     } catch (err) {
@@ -5477,6 +5639,16 @@ adminAuthRouter.put(
         },
         adminUser.ipAddress
       );
+      void notifySuperAdminSecuritySettingChanged({
+        actorUid: adminUser.uid,
+        actorEmail: adminUser.email,
+        actorRole: adminUser.role,
+        settingArea: 'NextSMS OTP Provider Configuration',
+        summary: `Updated NextSMS configuration (Active channel: ${status.activeOtpChannel}, Test mode: ${status.testMode ? 'ON' : 'OFF'}).`,
+        changedFields: updatedFields,
+        ipAddress: adminUser.ipAddress,
+        userAgent: req.headers['user-agent'],
+      }).catch(() => undefined);
 
       res.status(200).json({ nextsms: status, updatedFields });
     } catch (err) {
@@ -5635,6 +5807,44 @@ adminAuthRouter.get(
     } catch (err) {
       console.error('[OTP Delivery Logs Error]', err);
       res.status(500).json({ error: 'Failed to load OTP delivery logs.' });
+    }
+  }
+);
+
+/**
+ * POST /api/admin/auth/mfa/test-security-alert
+ * Super Admin only: dispatches a real test login security email to the verified
+ * Super Admin email address using Resend and returns delivery status (never secrets).
+ */
+adminAuthRouter.post(
+  '/mfa/test-security-alert',
+  requireAdminAuth,
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res: Response) => {
+    try {
+      const adminUser = req.adminUser!;
+      const recipients = await getSuperAdminAlertRecipients();
+      const result = await notifySuperAdminUserLogin({
+        uid: adminUser.uid,
+        fullName: 'Selvix Platform Owner (Test)',
+        email: adminUser.email,
+        role: adminUser.role,
+        authMethod: 'Test Login Alert Verification',
+        ipAddress: adminUser.ipAddress,
+        userAgent: req.headers['user-agent'],
+        isTest: true,
+      });
+
+      res.status(result.loginAlert.sent ? 200 : 503).json({
+        ok: result.loginAlert.sent,
+        provider: result.loginAlert.provider,
+        recipientMasked: recipients[0] ? maskEmailForLog(recipients[0]) : null,
+        messageId: result.loginAlert.messageId ?? null,
+        error: result.loginAlert.error ?? null,
+      });
+    } catch (err) {
+      console.error('[Test Security Alert Email Error]', err);
+      res.status(500).json({ error: 'Failed to run security alert email test.' });
     }
   }
 );

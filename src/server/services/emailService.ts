@@ -13,6 +13,7 @@ export interface EmailSendResult {
   sent: boolean;
   configured: boolean;
   provider: 'smtp' | 'resend' | 'none';
+  messageId?: string;
   error?: string;
 }
 
@@ -84,22 +85,62 @@ function extractEmailDomain(raw: string): string {
   return atIdx !== -1 ? addr.slice(atIdx + 1).trim().toLowerCase() : '';
 }
 
+function stripWrappingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 function readSmtpConfig(supportEmail: string): SmtpRuntimeConfig | null {
-  const host = process.env.SMTP_HOST?.trim() || '';
-  const user = process.env.SMTP_USER?.trim() || '';
-  const pass = process.env.SMTP_PASS?.trim() || '';
+  const host = stripWrappingQuotes(process.env.SMTP_HOST || '');
+  const user = stripWrappingQuotes(process.env.SMTP_USER || '');
+  const pass = stripWrappingQuotes(process.env.SMTP_PASS || '');
   if (!host || !user || !pass) {
     return null;
   }
-  const rawPort = Number(process.env.SMTP_PORT?.trim() || '465');
+  const rawPort = Number(stripWrappingQuotes(process.env.SMTP_PORT || '465'));
   const port = Number.isFinite(rawPort) && rawPort > 0 ? rawPort : 465;
-  const secureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const secureEnv = stripWrappingQuotes(process.env.SMTP_SECURE || '').toLowerCase();
   const secure =
     secureEnv === 'true' ? true : secureEnv === 'false' ? false : port === 465;
-  const rawFrom = process.env.SMTP_FROM?.trim() || (user.includes('@') ? user : supportEmail);
+  const rawFrom =
+    stripWrappingQuotes(process.env.SMTP_FROM || '') || (user.includes('@') ? user : supportEmail);
   const from = rawFrom.includes('<') ? rawFrom : `Selvix AI Builder <${rawFrom}>`;
 
   return { host, port, secure, user, pass, from };
+}
+
+let smtpAuthCooldown: { fingerprint: string; retryAfter: number; message: string } | null = null;
+const SMTP_AUTH_COOLDOWN_MS = 10 * 60_000;
+
+function computeSmtpFingerprint(smtp: SmtpRuntimeConfig): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${smtp.host}|${smtp.port}|${smtp.user}|${smtp.pass}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+function isSmtpAuthError(err: unknown, message: string): boolean {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const responseCode =
+    err && typeof err === 'object' && 'responseCode' in err
+      ? Number((err as { responseCode?: unknown }).responseCode || 0)
+      : 0;
+  return (
+    code === 'EAUTH' ||
+    responseCode === 535 ||
+    /\b535\b|invalid login|incorrect authentication|authentication failed/i.test(message)
+  );
 }
 
 export async function getEmailDeliveryStatus(): Promise<{
@@ -115,16 +156,24 @@ export async function getEmailDeliveryStatus(): Promise<{
     getDecryptedIntegrationTokens().catch(() => ({ resendKey: '' })),
   ]);
 
-  const smtp = readSmtpConfig(domainCfg.supportEmail);
-  if (smtp) {
-    return { configured: true, provider: 'smtp', fromAddress: smtp.from };
-  }
   if (tokens.resendKey) {
+    const resendFrom =
+      stripWrappingQuotes(process.env.RESEND_FROM_EMAIL || '') ||
+      stripWrappingQuotes(process.env.SMTP_FROM || '') ||
+      domainCfg.supportEmail;
     return {
       configured: true,
       provider: 'resend',
-      fromAddress: `Selvix AI Builder <${domainCfg.supportEmail}>`,
+      fromAddress: resendFrom.includes('<') ? resendFrom : `Selvix AI Builder <${resendFrom}>`,
     };
+  }
+  const smtp = readSmtpConfig(domainCfg.supportEmail);
+  if (smtp) {
+    const fp = computeSmtpFingerprint(smtp);
+    if (!smtpAuthCooldown || smtpAuthCooldown.fingerprint !== fp || Date.now() >= smtpAuthCooldown.retryAfter) {
+      return { configured: true, provider: 'smtp', fromAddress: smtp.from };
+    }
+    return { configured: false, provider: 'smtp', fromAddress: smtp.from };
   }
   return { configured: false, provider: 'none', fromAddress: domainCfg.supportEmail };
 }
@@ -136,6 +185,8 @@ async function deliverEmail(params: {
   html: string;
   unsubscribeUrl?: string;
   isTransactional?: boolean;
+  preferProvider?: 'resend';
+  allowFallback?: boolean;
 }): Promise<EmailSendResult> {
   const to = params.toEmail.trim().toLowerCase();
   if (!to || !to.includes('@')) {
@@ -152,8 +203,105 @@ async function deliverEmail(params: {
   ]);
 
   const includeUnsubscribeHeaders = Boolean(params.unsubscribeUrl) && !params.isTransactional;
+  const resendFromRaw =
+    stripWrappingQuotes(process.env.RESEND_FROM_EMAIL || '') ||
+    stripWrappingQuotes(process.env.SMTP_FROM || '') ||
+    domainCfg.supportEmail;
+  const resendFrom = resendFromRaw.includes('<')
+    ? resendFromRaw
+    : `Selvix AI Builder <${resendFromRaw}>`;
+
+  const tryResend = async (): Promise<EmailSendResult> => {
+    if (!tokens.resendKey) {
+      return {
+        sent: false,
+        configured: false,
+        provider: 'resend',
+        error: 'Resend API key is not configured.',
+      };
+    }
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      let res: Response;
+      try {
+        res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${tokens.resendKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: resendFrom,
+            to: [to],
+            subject: params.subject,
+            text: params.text,
+            html: params.html,
+            ...(includeUnsubscribeHeaders && params.unsubscribeUrl
+              ? {
+                  headers: {
+                    'List-Unsubscribe': `<${params.unsubscribeUrl}>`,
+                    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+                  },
+                }
+              : {}),
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        return {
+          sent: false,
+          configured: true,
+          provider: 'resend',
+          error: `Resend HTTP ${res.status}: ${errBody.slice(0, 180)}`,
+        };
+      }
+      const payload = (await res.json().catch(() => ({}))) as { id?: unknown };
+      const messageId = typeof payload.id === 'string' && payload.id.trim() ? payload.id.trim() : undefined;
+      return { sent: true, configured: true, provider: 'resend', messageId };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Resend delivery failed.';
+      console.error('[Email Resend Error]', message);
+      return { sent: false, configured: true, provider: 'resend', error: message };
+    }
+  };
+
+  // Prefer Resend whenever configured so stale SMTP credentials never cause 535 errors
+  if (tokens.resendKey) {
+    const resendResult = await tryResend();
+    if (resendResult.sent || params.allowFallback === false) {
+      return resendResult;
+    }
+  } else if (params.preferProvider === 'resend' && params.allowFallback === false) {
+    return {
+      sent: false,
+      configured: false,
+      provider: 'resend',
+      error: 'Resend API key is not configured yet.',
+    };
+  }
+
   const smtp = readSmtpConfig(domainCfg.supportEmail);
   if (smtp) {
+    const fingerprint = computeSmtpFingerprint(smtp);
+    if (
+      smtpAuthCooldown &&
+      smtpAuthCooldown.fingerprint === fingerprint &&
+      Date.now() < smtpAuthCooldown.retryAfter
+    ) {
+      return {
+        sent: false,
+        configured: false,
+        provider: 'smtp',
+        error: smtpAuthCooldown.message,
+      };
+    }
+
     try {
       const fromAddr = extractEmailAddress(smtp.from);
       const fromDomain = extractEmailDomain(fromAddr) || domainCfg.studioDomain || 'selvixtech.online';
@@ -178,7 +326,7 @@ async function deliverEmail(params: {
         socketTimeout: 15000,
       });
 
-      await transporter.sendMail({
+      const info = await transporter.sendMail({
         from: smtp.from,
         to,
         ...(envelopeFrom ? { envelope: { from: envelopeFrom, to } } : {}),
@@ -197,56 +345,31 @@ async function deliverEmail(params: {
           : {}),
       });
 
-      return { sent: true, configured: true, provider: 'smtp' };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'SMTP delivery failed.';
-      console.error('[Email SMTP Error]', message);
-      if (!tokens.resendKey) {
-        return { sent: false, configured: true, provider: 'smtp', error: message };
+      if (smtpAuthCooldown?.fingerprint === fingerprint) {
+        smtpAuthCooldown = null;
       }
-    }
-  }
 
-  if (tokens.resendKey) {
-    try {
-      const fromEmail = process.env.SMTP_FROM?.trim() || domainCfg.supportEmail;
-      const from = fromEmail.includes('<') ? fromEmail : `Selvix AI Builder <${fromEmail}>`;
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${tokens.resendKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from,
-          to: [to],
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-          ...(includeUnsubscribeHeaders && params.unsubscribeUrl
-            ? {
-                headers: {
-                  'List-Unsubscribe': `<${params.unsubscribeUrl}>`,
-                  'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-                },
-              }
-            : {}),
-        }),
-      });
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        return {
-          sent: false,
-          configured: true,
-          provider: 'resend',
-          error: `Resend HTTP ${res.status}: ${errBody.slice(0, 180)}`,
-        };
-      }
-      return { sent: true, configured: true, provider: 'resend' };
+      return {
+        sent: true,
+        configured: true,
+        provider: 'smtp',
+        messageId: typeof info.messageId === 'string' ? info.messageId : undefined,
+      };
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Resend delivery failed.';
-      console.error('[Email Resend Error]', message);
-      return { sent: false, configured: true, provider: 'resend', error: message };
+      const rawMessage = err instanceof Error ? err.message : 'SMTP delivery failed.';
+      if (isSmtpAuthError(err, rawMessage)) {
+        const friendly =
+          'SMTP authentication failed (535). Verify SMTP_USER and SMTP_PASS (use an App Password if required) or configure RESEND_API_KEY.';
+        smtpAuthCooldown = {
+          fingerprint,
+          retryAfter: Date.now() + SMTP_AUTH_COOLDOWN_MS,
+          message: friendly,
+        };
+        console.warn('[Email SMTP] Pausing SMTP for 10m after authentication failure (535).');
+        return { sent: false, configured: false, provider: 'smtp', error: friendly };
+      }
+      console.warn('[Email SMTP Warning]', rawMessage);
+      return { sent: false, configured: true, provider: 'smtp', error: rawMessage };
     }
   }
 
@@ -254,7 +377,7 @@ async function deliverEmail(params: {
     sent: false,
     configured: false,
     provider: 'none',
-    error: 'Email SMTP settings are not configured yet.',
+    error: 'Resend API key (or valid SMTP settings) are not configured yet.',
   };
 }
 
@@ -1397,5 +1520,54 @@ export async function sendAdminManualNotificationEmail(params: {
     text,
     html,
     unsubscribeUrl,
+  });
+}
+
+export function escapeEmailHtml(value: string): string {
+  return escapeHtml(value);
+}
+
+export async function sendResendSecurityEmail(params: {
+  toEmail: string;
+  subject: string;
+  preheader: string;
+  heading: string;
+  bodyHtml: string;
+  bodyText: string;
+  allowFallback?: boolean;
+}): Promise<EmailSendResult> {
+  const emailNorm = params.toEmail.trim().toLowerCase();
+  const { domainCfg, branding, studioUrl, unsubscribeUrl } = await resolveMailContext(emailNorm);
+
+  const html = renderSelvixBrandedEmailHtml({
+    preheader: params.preheader,
+    heading: params.heading,
+    recipientEmail: emailNorm,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+    bodyHtml: params.bodyHtml,
+  });
+
+  const text = renderSelvixBrandedEmailText({
+    heading: params.heading,
+    bodyText: params.bodyText,
+    recipientEmail: emailNorm,
+    studioUrl,
+    supportEmail: domainCfg.supportEmail,
+    branding,
+    unsubscribeUrl,
+  });
+
+  return deliverEmail({
+    toEmail: emailNorm,
+    subject: params.subject,
+    text,
+    html,
+    unsubscribeUrl,
+    isTransactional: true,
+    preferProvider: 'resend',
+    allowFallback: params.allowFallback ?? false,
   });
 }

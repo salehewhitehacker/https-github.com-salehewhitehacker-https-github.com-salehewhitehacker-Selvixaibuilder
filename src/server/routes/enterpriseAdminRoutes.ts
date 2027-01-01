@@ -26,6 +26,7 @@ import {
   getAdminAssistantStatus,
 } from '../services/admin/aiAdminAssistantService.ts';
 import { recordAuditLog } from '../services/admin/auditService.ts';
+import { notifySuperAdminRoleChanged } from '../services/admin/securityAlertEmailService.ts';
 import {
   checkPublicDnsTxtRecord,
   createMetadataBackupLog,
@@ -537,6 +538,16 @@ enterpriseAdminRouter.put(
         { enterpriseRole },
         user.ipAddress
       );
+      void notifySuperAdminRoleChanged({
+        actorEmail: user.email,
+        actorRole: user.role,
+        targetEmail: targetUid,
+        targetUid,
+        previousRole: 'previous_profile',
+        newRole: enterpriseRole,
+        scope: 'enterprise_rbac',
+        ipAddress: user.ipAddress,
+      }).catch(() => undefined);
       res.json({ ok: true, userUid: targetUid, enterpriseRole });
     } catch (err) {
       console.error('[RBAC Update Error]', err);
@@ -594,6 +605,16 @@ enterpriseAdminRouter.put(
         { permissions: allowed },
         user.ipAddress
       );
+      void notifySuperAdminRoleChanged({
+        actorEmail: user.email,
+        actorRole: user.role,
+        targetEmail: targetUid,
+        targetUid,
+        previousRole: 'custom_override',
+        newRole: allowed.length > 0 ? allowed.join(', ') : 'none',
+        scope: 'custom_permissions',
+        ipAddress: user.ipAddress,
+      }).catch(() => undefined);
       res.json({ ok: true, userUid: targetUid, permissions: allowed });
     } catch (err) {
       console.error('[Custom Permissions Update Error]', err);

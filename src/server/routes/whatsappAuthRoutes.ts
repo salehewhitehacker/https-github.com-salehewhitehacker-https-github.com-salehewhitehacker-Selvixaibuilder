@@ -11,6 +11,10 @@ import { extractClientIp, syncUserWithDefaultRole } from '../middleware/adminAut
 import { createRateLimiter } from '../middleware/rateLimiter.ts';
 import { recordSecurityEvent } from '../services/admin/enterpriseTelemetryService.ts';
 import { ensureWelcomeNotificationForUser } from '../services/admin/notificationService.ts';
+import {
+  notifySuperAdminSuspiciousLogin,
+  notifySuperAdminUserLogin,
+} from '../services/admin/securityAlertEmailService.ts';
 import { issuePublicSessionToken } from '../services/publicSessionService.ts';
 import {
   isAnyNextSmsOtpConfigured,
@@ -354,6 +358,15 @@ whatsappAuthRouter.post(
         userAgent,
         details: { channel: 'whatsapp_otp_verified', maskedPhone },
       });
+      void notifySuperAdminUserLogin({
+        uid: synced.uid,
+        fullName: userRow?.fullName || metaFullName,
+        email: metaEmail,
+        role: 'user',
+        authMethod: 'WhatsApp OTP Registration',
+        ipAddress,
+        userAgent,
+      }).catch(() => undefined);
 
       res.status(201).json({
         ok: true,
@@ -594,6 +607,14 @@ whatsappAuthRouter.post(
           userAgent,
           details: { channel: 'whatsapp_login_blocked_admin_role', maskedPhone },
         });
+        void notifySuperAdminSuspiciousLogin({
+          email: accountLookup.userRow.email,
+          reason: 'Blocked attempt to log in to a privileged account via public WhatsApp OTP.',
+          authMethod: 'WhatsApp OTP (Public)',
+          ipAddress,
+          userAgent,
+          severity: 'high',
+        }).catch(() => undefined);
         res.status(403).json({
           error: 'Akaunti hii haiwezi kuingia kupitia ukurasa wa umma.',
         });
@@ -618,6 +639,15 @@ whatsappAuthRouter.post(
         userAgent,
         details: { channel: 'whatsapp_otp', maskedPhone },
       });
+      void notifySuperAdminUserLogin({
+        uid: userRow.uid,
+        fullName: userRow.fullName,
+        email: userRow.email,
+        role: accountLookup.role,
+        authMethod: 'WhatsApp OTP',
+        ipAddress,
+        userAgent,
+      }).catch(() => undefined);
 
       // Best-effort login alert via active NextSMS channel (SMS or WhatsApp)
       void sendNextSmsSecurityAlert({

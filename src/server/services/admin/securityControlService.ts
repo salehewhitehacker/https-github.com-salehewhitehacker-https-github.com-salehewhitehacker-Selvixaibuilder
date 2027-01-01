@@ -11,6 +11,7 @@ import {
 } from '../../../db/schema.ts';
 import type { PlatformRole } from '../../../shared/types/models.ts';
 import { recordAuditLog } from './auditService.ts';
+import { notifySuperAdminEmergencyLockdown } from './securityAlertEmailService.ts';
 
 // ---------------------------------------------------------------------------
 // 1. Safe Custom Permission System (Non-Escalating Allowlist)
@@ -428,6 +429,14 @@ export async function setEmergencyLockdown(params: {
     ipAddress: params.actor.ipAddress,
     details: { reason: cleanReason || null, revokedSessions },
   });
+  void notifySuperAdminEmergencyLockdown({
+    enabled: params.enabled,
+    actorEmail: params.actor.email,
+    actorRole: params.actor.role,
+    reason: cleanReason,
+    revokedSessions,
+    ipAddress: params.actor.ipAddress,
+  }).catch(() => undefined);
 
   const state = await getSecurityLockdownState(true);
   return { state, revokedSessions };

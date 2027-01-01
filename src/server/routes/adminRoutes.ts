@@ -41,6 +41,11 @@ import {
   invalidateUserStatusCache,
   revokePrivilegedSessionsForUser,
 } from '../services/admin/securityControlService.ts';
+import {
+  invalidateSuperAdminRecipientCache,
+  notifySuperAdminRoleChanged,
+  notifySuperAdminSecuritySettingChanged,
+} from '../services/admin/securityAlertEmailService.ts';
 import { maskEmailAddress } from '../services/nextsmsService.ts';
 import {
   createAdminNotification,
@@ -563,6 +568,22 @@ adminRouter.patch(
         },
         actor.ipAddress
       );
+      if (result.previousRole === 'super_admin' || nextRole === 'super_admin') {
+        invalidateSuperAdminRecipientCache();
+      }
+      if (result.previousRole !== nextRole) {
+        void notifySuperAdminRoleChanged({
+          actorEmail: actor.email,
+          actorRole: actor.role,
+          targetEmail: result.email,
+          targetUid,
+          previousRole: result.previousRole,
+          newRole: nextRole,
+          scope: 'platform_role',
+          ipAddress: actor.ipAddress,
+          revokedSessions,
+        }).catch(() => undefined);
+      }
 
       res.json({ ok: true, role: nextRole, revokedSessions });
     } catch (err) {
@@ -2658,6 +2679,15 @@ adminRouter.patch(
         },
         actor.ipAddress
       );
+      void notifySuperAdminSecuritySettingChanged({
+        actorUid: actor.uid,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        settingArea: 'API Vault & Integrations Configuration',
+        summary: `Updated platform integration credentials (Resend configured: ${integrations.hasResendKey ? 'YES' : 'NO'}, Primary domain: ${integrations.primaryDomain || 'default'}).`,
+        ipAddress: actor.ipAddress,
+        userAgent: req.headers['user-agent'],
+      }).catch(() => undefined);
 
       res.json({ ok: true, integrations });
     } catch (err) {
