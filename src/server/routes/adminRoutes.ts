@@ -138,6 +138,7 @@ import {
 } from '../services/admin/emailPlatformConfigService.ts';
 import {
   getEmailDeliveryStatus,
+  resolveResendFromAddress,
   sendAdminManualNotificationEmail,
   sendPaymentReceiptEmail,
 } from '../services/emailService.ts';
@@ -2841,14 +2842,39 @@ adminRouter.post(
         const response = await fetch('https://api.resend.com/domains', {
           headers: { Authorization: `Bearer ${tokens.resendKey}` },
         });
-        const data = (await response.json().catch(() => ({}))) as { message?: string };
+        const data = (await response.json().catch(() => ({}))) as {
+          message?: string;
+          data?: Array<{ name?: string; status?: string }>;
+        };
         if (!response.ok) {
           res.status(502).json({ ok: false, error: data.message || `Resend rejected key (${response.status}).` });
           return;
         }
+        const verifiedDomains = Array.isArray(data.data)
+          ? data.data.filter((d) => d.status?.toLowerCase() === 'verified').map((d) => d.name)
+          : [];
+        const resolved = await resolveResendFromAddress(tokens.resendKey, 'support@selvixtech.online', true);
         const latencyMs = Date.now() - started;
-        await recordAuditLog(actor, 'INTEGRATION_API_TESTED', 'gateway', 'resend', { latencyMs, ok: true }, actor.ipAddress);
-        res.json({ ok: true, provider: 'resend', latencyMs, detail: 'Resend email API key verified' });
+        await recordAuditLog(
+          actor,
+          'INTEGRATION_API_TESTED',
+          'gateway',
+          'resend',
+          { latencyMs, ok: true, verifiedDomainCount: verifiedDomains.length, autoCorrected: resolved.autoCorrected },
+          actor.ipAddress
+        );
+        res.json({
+          ok: true,
+          provider: 'resend',
+          latencyMs,
+          fromAddress: resolved.from,
+          verifiedDomains,
+          autoCorrected: resolved.autoCorrected,
+          detail:
+            verifiedDomains.length > 0
+              ? `Resend verified (${verifiedDomains.join(', ')}) · sending as ${resolved.from}`
+              : 'Resend API key verified, but no verified sending domain found yet in Resend Dashboard.',
+        });
         return;
       }
 

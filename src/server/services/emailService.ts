@@ -143,6 +143,199 @@ function isSmtpAuthError(err: unknown, message: string): boolean {
   );
 }
 
+const FREE_PERSONAL_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'ymail.com',
+  'hotmail.com',
+  'outlook.com',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+  'me.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com',
+]);
+
+const SIMPLE_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const SIMPLE_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
+
+export function normalizeResendFromAddress(
+  rawCandidate: string | undefined | null,
+  fallbackSupportEmail: string
+): string {
+  const fallbackAddr = SIMPLE_EMAIL_RE.test(extractEmailAddress(fallbackSupportEmail))
+    ? extractEmailAddress(fallbackSupportEmail)
+    : 'support@selvixtech.online';
+
+  let cleaned = stripWrappingQuotes(rawCandidate || '');
+  cleaned = cleaned.replace(/^(?:RESEND_FROM_EMAIL|SMTP_FROM)\s*=\s*/i, '').trim();
+  cleaned = stripWrappingQuotes(cleaned).replace(/[,;]+$/, '').trim();
+
+  if (!cleaned) {
+    return `Selvix AI Builder <${fallbackAddr}>`;
+  }
+
+  // Case 1: "Display Name <user@domain.com>" (even if trailing '>' was dropped)
+  const angleMatch = cleaned.match(/^([^<>]*)<([^<>]+)>?$/);
+  if (angleMatch) {
+    const displayName = angleMatch[1].trim().replace(/^["']|["']$/g, '') || 'Selvix AI Builder';
+    const addr = angleMatch[2].trim().toLowerCase();
+    if (SIMPLE_EMAIL_RE.test(addr)) {
+      return `${displayName} <${addr}>`;
+    }
+  }
+
+  // Case 2: plain email address
+  if (SIMPLE_EMAIL_RE.test(cleaned.toLowerCase())) {
+    return `Selvix AI Builder <${cleaned.toLowerCase()}>`;
+  }
+
+  // Case 3: accidental URL or bare domain (e.g. "https://selvixtech.online" or "selvixtech.online")
+  let possibleHost = cleaned.toLowerCase();
+  if (/^https?:\/\//i.test(possibleHost)) {
+    try {
+      possibleHost = new URL(possibleHost).hostname.toLowerCase();
+    } catch {
+      possibleHost = '';
+    }
+  } else {
+    possibleHost = possibleHost.split('/')[0].split('?')[0].trim();
+  }
+  if (possibleHost.startsWith('www.')) {
+    possibleHost = possibleHost.slice(4);
+  }
+  if (possibleHost && SIMPLE_DOMAIN_RE.test(possibleHost) && !FREE_PERSONAL_EMAIL_DOMAINS.has(possibleHost)) {
+    return `Selvix AI Builder <support@${possibleHost}>`;
+  }
+
+  return `Selvix AI Builder <${fallbackAddr}>`;
+}
+
+function domainMatchesVerified(senderDomain: string, verifiedDomains: string[]): boolean {
+  const d = senderDomain.trim().toLowerCase();
+  if (!d) return false;
+  return verifiedDomains.some((v) => {
+    const vd = v.trim().toLowerCase();
+    return d === vd || d.endsWith(`.${vd}`);
+  });
+}
+
+let verifiedResendDomainsCache: {
+  keyHash: string;
+  domains: string[];
+  expiresAt: number;
+} | null = null;
+const lastResendFromNote = new Set<string>();
+
+export async function fetchVerifiedResendDomains(
+  resendKey: string,
+  forceRefresh = false
+): Promise<string[]> {
+  if (!resendKey) return [];
+  const keyHash = crypto.createHash('sha256').update(resendKey).digest('hex').slice(0, 12);
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    verifiedResendDomainsCache &&
+    verifiedResendDomainsCache.keyHash === keyHash &&
+    verifiedResendDomainsCache.expiresAt > now
+  ) {
+    return verifiedResendDomainsCache.domains;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    let res: Response;
+    try {
+      res = await fetch('https://api.resend.com/domains', {
+        headers: { Authorization: `Bearer ${resendKey}` },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (!res.ok) {
+      return verifiedResendDomainsCache?.keyHash === keyHash ? verifiedResendDomainsCache.domains : [];
+    }
+    const body = (await res.json().catch(() => ({}))) as {
+      data?: Array<{ name?: unknown; status?: unknown }>;
+    };
+    const verified = Array.isArray(body.data)
+      ? body.data
+          .filter(
+            (d) =>
+              typeof d?.name === 'string' &&
+              typeof d?.status === 'string' &&
+              d.status.toLowerCase() === 'verified'
+          )
+          .map((d) => String(d.name).trim().toLowerCase())
+          .filter((d) => SIMPLE_DOMAIN_RE.test(d))
+      : [];
+
+    verifiedResendDomainsCache = {
+      keyHash,
+      domains: verified,
+      expiresAt: now + 10 * 60_000,
+    };
+    return verified;
+  } catch {
+    return [];
+  }
+}
+
+export async function resolveResendFromAddress(
+  resendKey: string,
+  supportEmail: string,
+  forceRefresh = false
+): Promise<{ from: string; verifiedDomains: string[]; autoCorrected: boolean }> {
+  const rawEnv = process.env.RESEND_FROM_EMAIL || process.env.SMTP_FROM || '';
+  const normalized = normalizeResendFromAddress(rawEnv, supportEmail);
+  const candidateAddr = extractEmailAddress(normalized);
+  const candidateDomain = extractEmailDomain(candidateAddr);
+  const candidateDisplayMatch = normalized.match(/^([^<>]+)</);
+  const displayName = candidateDisplayMatch?.[1]?.trim() || 'Selvix AI Builder';
+
+  const isPersonal = FREE_PERSONAL_EMAIL_DOMAINS.has(candidateDomain);
+  const shouldCheckDomains = Boolean(resendKey) && (forceRefresh || isPersonal || candidateDomain.length > 0);
+  const verifiedDomains = shouldCheckDomains
+    ? await fetchVerifiedResendDomains(resendKey, forceRefresh)
+    : [];
+
+  if (verifiedDomains.length > 0) {
+    if (!isPersonal && domainMatchesVerified(candidateDomain, verifiedDomains)) {
+      return { from: normalized, verifiedDomains, autoCorrected: false };
+    }
+    // Prefer selvixtech.online if verified, otherwise use the first verified domain
+    const preferredDomain =
+      verifiedDomains.find((d) => d === 'selvixtech.online') ||
+      verifiedDomains.find((d) => d.endsWith('selvixtech.online')) ||
+      verifiedDomains[0];
+    const correctedAddr = `support@${preferredDomain}`;
+    const correctedFrom = `${displayName} <${correctedAddr}>`;
+    const noteKey = `${candidateDomain}->${preferredDomain}`;
+    if (!lastResendFromNote.has(noteKey)) {
+      lastResendFromNote.add(noteKey);
+      console.info(
+        `[Email Resend] Using verified sending domain "${preferredDomain}" instead of unverified/invalid sender domain "${candidateDomain || 'empty'}".`
+      );
+    }
+    return { from: correctedFrom, verifiedDomains, autoCorrected: true };
+  }
+
+  return { from: normalized, verifiedDomains, autoCorrected: false };
+}
+
+function isResendSenderDomainError(status: number, errBody: string): boolean {
+  if (status !== 403 && status !== 422 && status !== 400) return false;
+  return /domain is not verified|invalid.{0,10}from|not allowed to send|only send testing emails|verify a domain/i.test(
+    errBody
+  );
+}
+
 export async function getEmailDeliveryStatus(): Promise<{
   configured: boolean;
   provider: 'smtp' | 'resend' | 'none';
@@ -157,14 +350,11 @@ export async function getEmailDeliveryStatus(): Promise<{
   ]);
 
   if (tokens.resendKey) {
-    const resendFrom =
-      stripWrappingQuotes(process.env.RESEND_FROM_EMAIL || '') ||
-      stripWrappingQuotes(process.env.SMTP_FROM || '') ||
-      domainCfg.supportEmail;
+    const resolved = await resolveResendFromAddress(tokens.resendKey, domainCfg.supportEmail);
     return {
       configured: true,
       provider: 'resend',
-      fromAddress: resendFrom.includes('<') ? resendFrom : `Selvix AI Builder <${resendFrom}>`,
+      fromAddress: resolved.from,
     };
   }
   const smtp = readSmtpConfig(domainCfg.supportEmail);
@@ -203,13 +393,39 @@ async function deliverEmail(params: {
   ]);
 
   const includeUnsubscribeHeaders = Boolean(params.unsubscribeUrl) && !params.isTransactional;
-  const resendFromRaw =
-    stripWrappingQuotes(process.env.RESEND_FROM_EMAIL || '') ||
-    stripWrappingQuotes(process.env.SMTP_FROM || '') ||
-    domainCfg.supportEmail;
-  const resendFrom = resendFromRaw.includes('<')
-    ? resendFromRaw
-    : `Selvix AI Builder <${resendFromRaw}>`;
+
+  const postToResend = async (fromAddress: string) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tokens.resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [to],
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+          ...(includeUnsubscribeHeaders && params.unsubscribeUrl
+            ? {
+                headers: {
+                  'List-Unsubscribe': `<${params.unsubscribeUrl}>`,
+                  'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+                },
+              }
+            : {}),
+        }),
+        signal: controller.signal,
+      });
+      return res;
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
 
   const tryResend = async (): Promise<EmailSendResult> => {
     if (!tokens.resendKey) {
@@ -221,45 +437,38 @@ async function deliverEmail(params: {
       };
     }
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      let res: Response;
-      try {
-        res = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${tokens.resendKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: resendFrom,
-            to: [to],
-            subject: params.subject,
-            text: params.text,
-            html: params.html,
-            ...(includeUnsubscribeHeaders && params.unsubscribeUrl
-              ? {
-                  headers: {
-                    'List-Unsubscribe': `<${params.unsubscribeUrl}>`,
-                    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-                  },
-                }
-              : {}),
-          }),
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeout);
-      }
+      let resolved = await resolveResendFromAddress(tokens.resendKey, domainCfg.supportEmail);
+      let res = await postToResend(resolved.from);
 
       if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        return {
-          sent: false,
-          configured: true,
-          provider: 'resend',
-          error: `Resend HTTP ${res.status}: ${errBody.slice(0, 180)}`,
-        };
+        let errBody = await res.text().catch(() => '');
+        // If Resend rejected the `from` address or domain, refresh verified domains and retry once
+        if (isResendSenderDomainError(res.status, errBody)) {
+          const refreshed = await resolveResendFromAddress(
+            tokens.resendKey,
+            domainCfg.supportEmail,
+            true
+          );
+          if (refreshed.from !== resolved.from) {
+            resolved = refreshed;
+            res = await postToResend(resolved.from);
+            if (!res.ok) {
+              errBody = await res.text().catch(() => '');
+            }
+          }
+        }
+        if (!res.ok) {
+          const verifiedHint =
+            resolved.verifiedDomains.length > 0
+              ? ` (verified domains: ${resolved.verifiedDomains.join(', ')})`
+              : ' (verify your sending domain in Resend Dashboard)';
+          return {
+            sent: false,
+            configured: true,
+            provider: 'resend',
+            error: `Resend HTTP ${res.status}: ${errBody.slice(0, 180)}${isResendSenderDomainError(res.status, errBody) ? verifiedHint : ''}`,
+          };
+        }
       }
       const payload = (await res.json().catch(() => ({}))) as { id?: unknown };
       const messageId = typeof payload.id === 'string' && payload.id.trim() ? payload.id.trim() : undefined;
