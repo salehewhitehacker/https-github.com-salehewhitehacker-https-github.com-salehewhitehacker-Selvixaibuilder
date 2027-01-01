@@ -20,6 +20,11 @@ import { MaintenanceModeError, MissingApiKeyError } from '../services/ai/geminiC
 import { generateStudioImages } from '../services/ai/imageStudioService.ts';
 import { qualifyAndRewardReferral } from '../services/admin/referralService.ts';
 import { getEffectiveGeminiRuntimeConfig } from '../services/admin/platformCatalogService.ts';
+import {
+  checkAiDailyQuota,
+  recordSecurityAlert,
+  screenPromptForInjection,
+} from '../services/admin/securityControlService.ts';
 import type {
   AIBuildRequest,
   AvailableAIProvidersResponseDTO,
@@ -132,8 +137,30 @@ const requireAiAuth = async (
 
 aiRouter.post('/generate', aiRateLimiter, aiDailyIpLimiter, requireAiAuth, validateAIBuildRequest, async (req, res) => {
   try {
-    const caller = res.locals.aiCaller as { uid: string };
+    const caller = res.locals.aiCaller as { uid: string; email?: string };
+    const quota = await checkAiDailyQuota(caller.uid);
+    if (!quota.allowed) {
+      res.status(429).json({
+        error: quota.reason || 'Daily AI generation limit reached.',
+        code: 'DAILY_QUOTA_EXCEEDED',
+      });
+      return;
+    }
+
     const payload: AIBuildRequest = { ...(req.body as AIBuildRequest), userId: caller.uid };
+    const screening = screenPromptForInjection(payload.prompt);
+    if (screening.flagged) {
+      void recordSecurityAlert({
+        userUid: caller.uid,
+        email: caller.email || null,
+        eventType: 'prompt_injection_attempt',
+        severity: 'high',
+        riskScore: screening.riskScore,
+        ipAddress: extractClientIp(req),
+        details: { signals: screening.signals, projectId: payload.projectId || null },
+      });
+    }
+
     const result = await runAIBuilder(payload);
     const deviceFp = typeof req.headers['x-device-fp'] === 'string' ? req.headers['x-device-fp'] : null;
     qualifyAndRewardReferral(caller.uid, extractClientIp(req), deviceFp).catch((err) => {
@@ -238,8 +265,30 @@ function attachJobToSse(
 
 // Real-time Server-Sent Events (SSE) execution stream backed by detached background jobs
 aiRouter.post('/generate/stream', aiRateLimiter, aiDailyIpLimiter, requireAiAuth, validateAIBuildRequest, async (req, res) => {
-  const caller = res.locals.aiCaller as { uid: string };
+  const caller = res.locals.aiCaller as { uid: string; email?: string };
+  const quota = await checkAiDailyQuota(caller.uid);
+  if (!quota.allowed) {
+    res.status(429).json({
+      error: quota.reason || 'Daily AI generation limit reached.',
+      code: 'DAILY_QUOTA_EXCEEDED',
+    });
+    return;
+  }
+
   const payload: AIBuildRequest = { ...(req.body as AIBuildRequest), userId: caller.uid };
+  const screening = screenPromptForInjection(payload.prompt);
+  if (screening.flagged) {
+    void recordSecurityAlert({
+      userUid: caller.uid,
+      email: caller.email || null,
+      eventType: 'prompt_injection_attempt',
+      severity: 'high',
+      riskScore: screening.riskScore,
+      ipAddress: extractClientIp(req),
+      details: { signals: screening.signals, projectId: payload.projectId || null },
+    });
+  }
+
   const deviceFp = typeof req.headers['x-device-fp'] === 'string' ? req.headers['x-device-fp'] : null;
 
   const job = startDetachedAIBuildJob({

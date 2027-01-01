@@ -51,6 +51,8 @@ export async function recordAuditLog(
     | 'feature_flag'
     | 'backup'
     | 'security_event'
+    | 'security_state'
+    | 'admin_session'
     | 'rbac',
   targetId: string,
   details: Record<string, unknown>,

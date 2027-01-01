@@ -37,6 +37,10 @@ import {
 import { getAdminPlatformAnalytics } from '../services/admin/analyticsService.ts';
 import { recordAuditLog } from '../services/admin/auditService.ts';
 import { encryptSecret } from '../services/admin/cryptoSecurity.ts';
+import {
+  invalidateUserStatusCache,
+  revokePrivilegedSessionsForUser,
+} from '../services/admin/securityControlService.ts';
 import { maskEmailAddress } from '../services/nextsmsService.ts';
 import {
   createAdminNotification,
@@ -187,7 +191,7 @@ function slugifyTemplateId(name: string): string {
 /**
  * GET /api/admin/overview
  */
-adminRouter.get('/overview', async (req: AdminRequest, res) => {
+adminRouter.get('/overview', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     await ensurePlatformCatalogSeeded();
     const actor = req.adminUser!;
@@ -232,7 +236,7 @@ adminRouter.get('/overview', async (req: AdminRequest, res) => {
 /**
  * GET /api/admin/users
  */
-adminRouter.get('/users', async (req: AdminRequest, res) => {
+adminRouter.get('/users', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const list: AdminUserRecord[] = await withRlsContext(actor.uid, actor.role, async (tx) => {
@@ -304,7 +308,7 @@ adminRouter.post(
         return;
       }
 
-      if (actor.role !== 'super_admin' && (requestedRole === 'super_admin' || requestedRole === 'admin')) {
+      if (actor.role !== 'super_admin' && requestedRole !== 'user') {
         await recordAuditLog(
           actor,
           'PRIVILEGE_ESCALATION_BLOCKED',
@@ -314,7 +318,7 @@ adminRouter.post(
           actor.ipAddress
         );
         res.status(403).json({
-          error: 'Forbidden: Only Super Admin can create Admin or Super Admin accounts.',
+          error: 'Forbidden: Only Super Admin can create privileged accounts (support, admin, super_admin).',
         });
         return;
       }
@@ -374,7 +378,7 @@ adminRouter.post(
  * PATCH /api/admin/users/:uid/credits
  * Add, subtract, or set exact credits for any user.
  */
-adminRouter.patch('/users/:uid/credits', async (req: AdminRequest, res) => {
+adminRouter.patch('/users/:uid/credits', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const targetUid = req.params.uid;
@@ -458,7 +462,7 @@ adminRouter.patch('/users/:uid/credits', async (req: AdminRequest, res) => {
  */
 adminRouter.patch(
   '/users/:uid/role',
-  requireAdminRole(['super_admin', 'admin']),
+  requireAdminRole(['super_admin']),
   async (req: AdminRequest, res) => {
     try {
       const actor = req.adminUser!;
@@ -470,7 +474,7 @@ adminRouter.patch(
         return;
       }
 
-      if (actor.role !== 'super_admin' && (nextRole === 'super_admin' || nextRole === 'admin')) {
+      if (actor.role !== 'super_admin') {
         await recordAuditLog(
           actor,
           'PRIVILEGE_ESCALATION_BLOCKED',
@@ -480,7 +484,7 @@ adminRouter.patch(
           actor.ipAddress
         );
         res.status(403).json({
-          error: 'Forbidden: Only Super Admin can assign Admin or Super Admin roles.',
+          error: 'Forbidden: Only Super Admin can assign or modify user roles.',
         });
         return;
       }
@@ -542,16 +546,25 @@ adminRouter.patch(
         return;
       }
 
+      // Immediately revoke obsolete privileged sessions & invalidate cached auth status on role change
+      const revokedSessions =
+        result.previousRole !== nextRole ? await revokePrivilegedSessionsForUser(targetUid) : 0;
+
       await recordAuditLog(
         actor,
         'USER_ROLE_CHANGED',
         'user',
         targetUid,
-        { email: result.email, previousRole: result.previousRole, newRole: nextRole },
+        {
+          email: result.email,
+          previousRole: result.previousRole,
+          newRole: nextRole,
+          revokedSessions,
+        },
         actor.ipAddress
       );
 
-      res.json({ ok: true, role: nextRole });
+      res.json({ ok: true, role: nextRole, revokedSessions });
     } catch (err) {
       console.error('[Admin Role Change Error]', err);
       res.status(500).json({ error: 'Failed to update user role.' });
@@ -577,17 +590,52 @@ adminRouter.patch(
       }
 
       const updated = await withRlsContext(actor.uid, actor.role, async (tx) => {
-        const rows = await tx
-          .update(users)
-          .set({ status })
-          .where(eq(users.uid, targetUid))
-          .returning();
-        return rows[0] ?? null;
+        const targetRows = await tx.select().from(users).where(eq(users.uid, targetUid)).limit(1);
+        const target = targetRows[0];
+        if (!target) return { notFound: true as const };
+
+        if (actor.role !== 'super_admin') {
+          const roleRows = await tx
+            .select({ role: userRoles.role })
+            .from(userRoles)
+            .where(eq(userRoles.userId, target.id))
+            .limit(1);
+          const targetRole = roleRows[0]?.role ?? 'user';
+          if (targetRole === 'super_admin' || targetRole === 'admin') {
+            return { forbidden: true as const };
+          }
+        }
+
+        let rows;
+        try {
+          rows = await tx
+            .update(users)
+            .set({ status, ...(status === 'suspended' ? { sessionRevokedAt: new Date() } : {}) })
+            .where(eq(users.id, target.id))
+            .returning();
+        } catch {
+          rows = await tx
+            .update(users)
+            .set({ status })
+            .where(eq(users.id, target.id))
+            .returning();
+        }
+        return { ok: true as const, user: rows[0] };
       });
 
-      if (!updated) {
+      if ('notFound' in updated) {
         res.status(404).json({ error: 'User not found.' });
         return;
+      }
+      if ('forbidden' in updated) {
+        res.status(403).json({ error: 'Forbidden: Only Super Admin can modify administrator account status.' });
+        return;
+      }
+
+      if (status === 'suspended') {
+        await revokePrivilegedSessionsForUser(targetUid);
+      } else {
+        invalidateUserStatusCache(targetUid);
       }
 
       await recordAuditLog(
@@ -595,7 +643,7 @@ adminRouter.patch(
         'USER_STATUS_CHANGED',
         'user',
         targetUid,
-        { email: updated.email, status },
+        { email: updated.user.email, status },
         actor.ipAddress
       );
 
@@ -661,6 +709,8 @@ adminRouter.delete(
         res.status(403).json({ error: 'Only a Super Admin can delete administrator accounts.' });
         return;
       }
+
+      await revokePrivilegedSessionsForUser(targetUid);
 
       await recordAuditLog(
         actor,
@@ -751,6 +801,10 @@ adminRouter.post(
           skippedUids,
         };
       });
+
+      for (const delUid of result.deletedUids) {
+        await revokePrivilegedSessionsForUser(delUid);
+      }
 
       await recordAuditLog(
         actor,
@@ -1315,7 +1369,7 @@ adminRouter.patch(
 /**
  * AI API Configuration (View masked key/status, Update models/limits/key override, Test live Gemini)
  */
-adminRouter.get('/ai-config', async (req: AdminRequest, res) => {
+adminRouter.get('/ai-config', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const summary = await getSafeAIConfigSummary(actor.uid, actor.role);
@@ -1631,7 +1685,7 @@ adminRouter.post(
 /**
  * Immutable Audit Logs Viewer
  */
-adminRouter.get('/audit-logs', async (req: AdminRequest, res) => {
+adminRouter.get('/audit-logs', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const logs = await withRlsContext(actor.uid, actor.role, async (tx) => {
@@ -1704,7 +1758,7 @@ adminRouter.get('/audit-logs', async (req: AdminRequest, res) => {
  * GET /api/admin/analytics
  * Server-enforced Admin Analytics across users, projects, AI usage, MRR, and referrals.
  */
-adminRouter.get('/analytics', async (req: AdminRequest, res) => {
+adminRouter.get('/analytics', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const rawRange = typeof req.query.range === 'string' ? req.query.range : '30d';
@@ -1723,7 +1777,7 @@ adminRouter.get('/analytics', async (req: AdminRequest, res) => {
  * GET /api/admin/referrals
  * View referral reward offer settings and referral conversion/fraud history.
  */
-adminRouter.get('/referrals', async (req: AdminRequest, res) => {
+adminRouter.get('/referrals', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const data = await getAllReferralsAdmin(actor.uid, actor.role);
@@ -1902,7 +1956,7 @@ adminRouter.patch(
  * GET /api/admin/projects
  * Lists all user workspace projects (drafts & published) with per-project watermark status.
  */
-adminRouter.get('/projects', async (req: AdminRequest, res) => {
+adminRouter.get('/projects', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const result: AdminProjectRecord[] = await withRlsContext(actor.uid, actor.role, async (tx) => {
@@ -2222,7 +2276,7 @@ adminRouter.post(
  * GET /api/admin/deployments
  * Subdomains & Projects Monitor with dynamic hosting base domain and code inspection.
  */
-adminRouter.get('/deployments', async (req: AdminRequest, res) => {
+adminRouter.get('/deployments', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const domainCfg = await getEffectiveDomainConfig();
@@ -2346,7 +2400,7 @@ adminRouter.patch(
  * GET /api/admin/integrations
  * Masked view of Payment Gateways & Native Selvix Hosting Infrastructure (VPS / Docker / Nginx / Cloudflare).
  */
-adminRouter.get('/integrations', async (req: AdminRequest, res) => {
+adminRouter.get('/integrations', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const integrations = await getSafeIntegrationsSummary(actor.uid, actor.role);
@@ -2788,7 +2842,7 @@ adminRouter.post(
 /**
  * GET /api/admin/transactions
  */
-adminRouter.get('/transactions', async (req: AdminRequest, res) => {
+adminRouter.get('/transactions', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const actor = req.adminUser!;
     const data = await withRlsContext(actor.uid, actor.role, async (tx) => {
@@ -2996,7 +3050,7 @@ adminRouter.patch(
  * GET /api/admin/domains
  * Returns current configurable Studio & Published Projects domain settings + dynamic DNS instructions.
  */
-adminRouter.get('/domains', async (_req: AdminRequest, res) => {
+adminRouter.get('/domains', requireAdminRole(['super_admin', 'admin']), async (_req: AdminRequest, res) => {
   try {
     await ensurePlatformCatalogSeeded();
     const data = await getAdminDomainManagementData();

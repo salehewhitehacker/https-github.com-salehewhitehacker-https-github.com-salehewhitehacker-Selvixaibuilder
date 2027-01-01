@@ -10,6 +10,8 @@ import {
 } from '../services/admin/analyticsService.ts';
 
 import { detectCountry } from '../services/geo/countryDetection.ts';
+import { isUserAdminRole } from '../middleware/adminAuth.ts';
+import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 
 export const analyticsRouter = Router();
 
@@ -126,6 +128,21 @@ analyticsRouter.get('/overview', async (req, res) => {
         : 'platform';
     const from = typeof req.query.from === 'string' ? req.query.from : undefined;
     const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+
+    if (ownerUid !== 'platform' || projectId !== 'all') {
+      const caller = await resolveAuthenticatedPublicUser(req);
+      if (!caller) {
+        res.status(401).json({ error: 'Unauthorized: Sign in to view workspace analytics.' });
+        return;
+      }
+      if (caller.uid !== ownerUid) {
+        const isAdmin = await isUserAdminRole(caller.uid);
+        if (!isAdmin) {
+          res.status(403).json({ error: 'Forbidden: You do not have access to this workspace analytics.' });
+          return;
+        }
+      }
+    }
 
     const overview = await getWorkspaceAnalytics({
       ownerUid,

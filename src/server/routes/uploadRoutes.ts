@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { createRateLimiter } from '../middleware/rateLimiter.ts';
+import { resolveAuthenticatedPublicUser } from '../services/publicSessionService.ts';
 import {
   checkUploadPermission,
   processAndScanUpload,
   type RawUploadFile,
 } from '../services/uploads/uploadSecurityService.ts';
-import type { AttachmentCategory, CollaboratorRole } from '../../shared/types/models.ts';
+import type { AttachmentCategory } from '../../shared/types/models.ts';
 
 export const uploadRouter = Router();
 
@@ -24,9 +25,13 @@ const VALID_CATEGORIES = new Set<AttachmentCategory>([
 
 uploadRouter.post('/process', uploadRateLimiter, async (req, res) => {
   try {
+    const caller = await resolveAuthenticatedPublicUser(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Unauthorized: Please sign in before uploading files.' });
+      return;
+    }
+
     const body = req.body as {
-      userId?: string;
-      userRole?: CollaboratorRole;
       files?: Array<{
         name?: string;
         category?: AttachmentCategory;
@@ -40,8 +45,8 @@ uploadRouter.post('/process', uploadRateLimiter, async (req, res) => {
       return;
     }
 
-    const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
-    const permission = checkUploadPermission(userId, body.userRole);
+    const userId = caller.uid;
+    const permission = checkUploadPermission(userId, 'owner');
     if (!permission.allowed) {
       res.status(403).json({ error: permission.reason });
       return;

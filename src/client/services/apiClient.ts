@@ -68,41 +68,49 @@ export function uploadAndScanAttachments(
   onProgress?: (percent: number) => void
 ): Promise<UploadedVerifiedFile[]> {
   return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/uploads/process');
-    xhr.setRequestHeader('Content-Type', 'application/json');
-
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && onProgress) {
-        const pct = Math.min(92, Math.round((event.loaded / event.total) * 90));
-        onProgress(pct);
-      }
-    };
-
-    xhr.onload = () => {
-      onProgress?.(100);
-      try {
-        const parsed = JSON.parse(xhr.responseText || '{}') as {
-          files?: UploadedVerifiedFile[];
-          error?: string;
-        };
-        if (xhr.status >= 200 && xhr.status < 300 && Array.isArray(parsed.files)) {
-          resolve(parsed.files);
-        } else {
-          reject(
-            new Error(parsed.error || `Upload security check failed (${xhr.status}).`)
-          );
+    void getPublicAuthBearerHeader()
+      .then((authHeaders) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/uploads/process');
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Content-Type', 'application/json');
+        if (authHeaders.Authorization) {
+          xhr.setRequestHeader('Authorization', authHeaders.Authorization);
         }
-      } catch {
-        reject(new Error('Invalid server response while scanning uploaded files.'));
-      }
-    };
 
-    xhr.onerror = () => {
-      reject(new Error('Network error while uploading files for security scanning.'));
-    };
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable && onProgress) {
+            const pct = Math.min(92, Math.round((event.loaded / event.total) * 90));
+            onProgress(pct);
+          }
+        };
 
-    xhr.send(JSON.stringify(params));
+        xhr.onload = () => {
+          onProgress?.(100);
+          try {
+            const parsed = JSON.parse(xhr.responseText || '{}') as {
+              files?: UploadedVerifiedFile[];
+              error?: string;
+            };
+            if (xhr.status >= 200 && xhr.status < 300 && Array.isArray(parsed.files)) {
+              resolve(parsed.files);
+            } else {
+              reject(
+                new Error(parsed.error || `Upload security check failed (${xhr.status}).`)
+              );
+            }
+          } catch {
+            reject(new Error('Invalid server response while scanning uploaded files.'));
+          }
+        };
+
+        xhr.onerror = () => {
+          reject(new Error('Network error while uploading files for security scanning.'));
+        };
+
+        xhr.send(JSON.stringify(params));
+      })
+      .catch(() => reject(new Error('Please sign in before uploading files.')));
   });
 }
 

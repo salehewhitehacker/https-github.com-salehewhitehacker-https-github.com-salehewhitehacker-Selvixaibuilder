@@ -378,7 +378,63 @@ export function fetchSecurityCenterData(token: string) {
     }>;
     rbacMatrix: Record<string, { label: string; description: string; permissions: string[] }>;
     adminTeam: Array<{ uid: string; email: string; fullName: string; baseRole: string; enterpriseRole: string }>;
+    lockdown?: {
+      lockdownEnabled: boolean;
+      lockdownReason: string;
+      lockdownStartedBy: string | null;
+      lockdownStartedAt: string | null;
+      updatedAt: string | null;
+    };
+    delegatablePermissions?: Array<{
+      key: string;
+      label: string;
+      description: string;
+    }>;
+    customPermissionsByUid?: Record<string, string[]>;
   }>(token, '/security-center');
+}
+
+export function toggleEmergencyLockdownApi(
+  token: string,
+  payload: { enabled: boolean; reason?: string }
+) {
+  return enterpriseFetch<{
+    ok: boolean;
+    lockdown: {
+      lockdownEnabled: boolean;
+      lockdownReason: string;
+      lockdownStartedBy: string | null;
+      lockdownStartedAt: string | null;
+      updatedAt: string | null;
+    };
+    revokedSessions: number;
+  }>(token, '/security/lockdown', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function saveCustomPermissionsApi(
+  token: string,
+  uid: string,
+  permissions: string[]
+) {
+  return enterpriseFetch<{ ok: boolean; userUid: string; permissions: string[] }>(
+    token,
+    `/rbac/${encodeURIComponent(uid)}/permissions`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ permissions }),
+    }
+  );
+}
+
+export function revokeAdminSessionByIdApi(token: string, sessionId: number) {
+  return enterpriseFetch<{ ok: boolean; sessionId: number }>(
+    token,
+    `/sessions/${sessionId}/revoke`,
+    { method: 'POST' }
+  );
 }
 
 export function resolveSecurityEventApi(token: string, id: number) {

@@ -36,6 +36,7 @@ export const users = pgTable(
     status: text('status').notNull().default('active'),
     watermarkOverride: text('watermark_override').notNull().default('auto'), // auto | force_on | force_off
     templatesEnabled: boolean('templates_enabled').notNull().default(false),
+    sessionRevokedAt: timestamp('session_revoked_at'),
     lastActiveAt: timestamp('last_active_at').defaultNow(),
     createdAt: timestamp('created_at').defaultNow(),
   },
@@ -53,7 +54,7 @@ export const users = pgTable(
     pgPolicy('users_update_policy', {
       for: 'update',
       to: 'public',
-      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap'])`,
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap'])`,
     }),
   ]
 );
@@ -80,12 +81,12 @@ export const userRoles = pgTable(
     pgPolicy('selvix_user_roles_insert_policy', {
       for: 'insert',
       to: 'public',
-      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth','owner_bootstrap'])`,
     }),
     pgPolicy('selvix_user_roles_update_policy', {
       for: 'update',
       to: 'public',
-      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','system_auth','owner_bootstrap'])`,
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth','owner_bootstrap'])`,
     }),
     pgPolicy('selvix_user_roles_delete_policy', {
       for: 'delete',
@@ -112,8 +113,8 @@ export const adminCredentials = pgTable(
     pgPolicy('admin_creds_all_policy', {
       for: 'all',
       to: 'public',
-      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap'])`,
-      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap'])`,
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth','owner_bootstrap'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth','owner_bootstrap'])`,
     }),
   ]
 );
@@ -132,11 +133,16 @@ export const adminSessions = pgTable(
     createdAt: timestamp('created_at').defaultNow(),
   },
   () => [
+    pgPolicy('admin_sessions_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth','owner_bootstrap'])) OR (user_uid = current_setting('app.current_uid', true))`,
+    }),
     pgPolicy('admin_sessions_all_policy', {
       for: 'all',
       to: 'public',
-      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap'])`,
-      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','owner_bootstrap'])`,
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth','owner_bootstrap'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth','owner_bootstrap'])`,
     }),
   ]
 );
@@ -1219,12 +1225,12 @@ export const supportTicketMessages = pgTable(
     pgPolicy('support_ticket_messages_select_policy', {
       for: 'select',
       to: 'public',
-      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user'])`,
+      using: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])) OR EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = ticket_id AND t.user_uid = current_setting('app.current_uid', true))`,
     }),
     pgPolicy('support_ticket_messages_insert_policy', {
       for: 'insert',
       to: 'public',
-      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth','user'])`,
+      withCheck: sql`(current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])) OR (sender_uid = current_setting('app.current_uid', true) AND EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = ticket_id AND t.user_uid = current_setting('app.current_uid', true)))`,
     }),
   ]
 );
@@ -1369,6 +1375,7 @@ export const enterpriseRoleProfiles = pgTable(
   {
     userUid: text('user_uid').primaryKey(),
     enterpriseRole: text('enterprise_role').notNull().default('read_only_analyst'), // super_admin | system_admin | support_admin | finance_admin | read_only_analyst
+    customPermissionsJson: jsonb('custom_permissions_json').$type<string[]>().notNull().default([]),
     assignedBy: text('assigned_by').notNull().default('system'),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
@@ -1379,6 +1386,31 @@ export const enterpriseRoleProfiles = pgTable(
       using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])`,
     }),
     pgPolicy('enterprise_role_profiles_write_policy', {
+      for: 'all',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+      withCheck: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,
+    }),
+  ]
+);
+
+export const platformSecurityState = pgTable(
+  'platform_security_state',
+  {
+    id: text('id').primaryKey(), // 'default'
+    lockdownEnabled: boolean('lockdown_enabled').notNull().default(false),
+    lockdownReason: text('lockdown_reason').notNull().default(''),
+    lockdownStartedBy: text('lockdown_started_by'),
+    lockdownStartedAt: timestamp('lockdown_started_at'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  () => [
+    pgPolicy('platform_security_state_select_policy', {
+      for: 'select',
+      to: 'public',
+      using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','admin','support','system_auth'])`,
+    }),
+    pgPolicy('platform_security_state_write_policy', {
       for: 'all',
       to: 'public',
       using: sql`current_setting('app.current_role', true) = ANY (ARRAY['super_admin','system_auth'])`,

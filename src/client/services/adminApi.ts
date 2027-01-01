@@ -1,3 +1,4 @@
+import { getPublicAuthBearerHeader } from './sessionTokenStore.ts';
 import type {
   AIConfigSummary,
   AdminAnalyticsDTO,
@@ -91,9 +92,11 @@ export async function syncWorkspaceUser(params: {
   workspaceName?: string;
   region?: string;
 }): Promise<{ ok: boolean; role: PlatformRole }> {
+  const authHeaders = await getPublicAuthBearerHeader();
   const res = await fetch('/api/auth/sync', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...authHeaders },
     body: JSON.stringify(params),
   });
   const data = await res.json().catch(() => ({}));

@@ -684,17 +684,27 @@ function renderOAuthPopupHtml(
 publicAuthRouter.post('/sync', async (req, res) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
+    const ipAddress = extractClientIp(req);
+
+    // Always verify the caller's actual authenticated identity before syncing any account.
+    const caller = await resolveAuthenticatedPublicUser(req);
+    if (!caller) {
+      res.status(401).json({
+        error: 'Unauthorized: Valid session or Firebase ID token is required to sync account.',
+      });
+      return;
+    }
+
     if ('role' in body && body.role !== undefined && body.role !== 'user') {
-      const ipAddress = extractClientIp(req);
       await recordAuditLog(
         {
-          uid: typeof body.uid === 'string' ? body.uid : 'unknown',
-          email: typeof body.email === 'string' ? body.email : 'unknown',
+          uid: caller.uid,
+          email: caller.email || (typeof body.email === 'string' ? body.email : 'unknown'),
           role: 'system_auth',
         },
         'PRIVILEGE_ESCALATION_BLOCKED',
         'auth',
-        String(body.email ?? 'public_sync'),
+        caller.email || caller.uid,
         { attemptedRole: body.role },
         ipAddress
       );
@@ -704,15 +714,18 @@ publicAuthRouter.post('/sync', async (req, res) => {
       return;
     }
 
-    const uid = typeof body.uid === 'string' ? body.uid.trim() : '';
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    // Derive authoritative identity from the verified token/session — never trust spoofed body uid/email.
+    const uid = caller.uid;
+    const email = (caller.email || (typeof body.email === 'string' ? body.email : ''))
+      .trim()
+      .toLowerCase();
     const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
     const workspaceName =
       typeof body.workspaceName === 'string' ? body.workspaceName.trim() : undefined;
     const region = typeof body.region === 'string' ? body.region.trim() : undefined;
 
     if (!uid || !email || !email.includes('@')) {
-      res.status(400).json({ error: 'Valid uid and email are required.' });
+      res.status(400).json({ error: 'Valid authenticated uid and email are required.' });
       return;
     }
 
@@ -4124,9 +4137,9 @@ adminAuthRouter.post('/bootstrap', async (req, res) => {
         ? body.ownerEmail.trim().toLowerCase()
         : DEFAULT_OWNER_EMAIL;
 
-    if (username.length < 3 || password.length < 5) {
+    if (username.length < 3 || password.length < 10) {
       res.status(400).json({
-        error: 'Username must be at least 3 characters and password at least 5 characters.',
+        error: 'Username must be at least 3 characters and password at least 10 characters.',
       });
       return;
     }

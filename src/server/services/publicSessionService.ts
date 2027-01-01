@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { Request } from 'express';
 import { adminAuth } from '../../lib/firebase-admin.ts';
+import { isPublicSessionValidForUser } from './admin/securityControlService.ts';
 
 const EPHEMERAL_PUBLIC_HMAC_KEY = crypto.randomBytes(32);
 
@@ -170,6 +171,8 @@ export async function resolveAuthenticatedPublicUser(
     if (token) {
       const publicPayload = verifyPublicSessionToken(token);
       if (publicPayload) {
+        const valid = await isPublicSessionValidForUser(publicPayload.uid, publicPayload.iat);
+        if (!valid) return null;
         return {
           uid: publicPayload.uid,
           email: publicPayload.email,
@@ -179,6 +182,9 @@ export async function resolveAuthenticatedPublicUser(
       try {
         const decoded = await adminAuth.verifyIdToken(token);
         if (decoded.uid) {
+          const iatMs = typeof decoded.auth_time === 'number' ? decoded.auth_time * 1000 : undefined;
+          const valid = await isPublicSessionValidForUser(decoded.uid, iatMs);
+          if (!valid) return null;
           return {
             uid: decoded.uid,
             email: (decoded.email ?? '').trim().toLowerCase(),
@@ -195,6 +201,8 @@ export async function resolveAuthenticatedPublicUser(
   if (cookieToken) {
     const payload = verifyPublicSessionToken(cookieToken);
     if (payload) {
+      const valid = await isPublicSessionValidForUser(payload.uid, payload.iat);
+      if (!valid) return null;
       return {
         uid: payload.uid,
         email: payload.email,

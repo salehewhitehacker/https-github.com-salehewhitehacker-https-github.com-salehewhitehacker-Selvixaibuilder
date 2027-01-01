@@ -2962,13 +2962,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     { id: 'nextsms', label: 'NextSMS & WhatsApp OTP', icon: MessageSquare },
   ];
 
-  const filteredNavItems = navSearch.trim()
-    ? navItems.filter((item) => item.label.toLowerCase().includes(navSearch.trim().toLowerCase()))
-    : navItems;
-  const activeNavLabel = navItems.find((i) => i.id === activeTab)?.label ?? 'Dashboard';
-
   const isSuperAdmin = adminUser.role === 'super_admin';
   const canEditCatalog = adminUser.role === 'super_admin' || adminUser.role === 'admin';
+
+  const roleAllowedNavItems = navItems.filter((item) => {
+    if (isSuperAdmin) return true;
+    if (adminUser.role === 'support') {
+      return ['support-center', 'ai-assistant'].includes(item.id);
+    }
+    // admin: hide strictly Super Admin-only secret/security controls
+    return !['api-vault', 'nextsms', 'security-ops'].includes(item.id);
+  });
+
+  const filteredNavItems = navSearch.trim()
+    ? roleAllowedNavItems.filter((item) => item.label.toLowerCase().includes(navSearch.trim().toLowerCase()))
+    : roleAllowedNavItems;
+  const activeNavLabel = navItems.find((i) => i.id === activeTab)?.label ?? 'Dashboard';
 
   return (
     <div className="min-h-screen w-full flex flex-col bg-slate-50 dark:bg-[#070E21] text-slate-900 dark:text-slate-100">

@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm';
 import { checkDatabaseHealth, createPool, withRlsContext } from '../../db/index.ts';
 import {
   adminAlertStates,
+  adminSessions,
   discountCoupons,
   enterpriseRoleProfiles,
   platformAnnouncements,
@@ -44,11 +45,39 @@ import {
   revokeUserAdminSessions,
   updateAiBudgetSettings,
 } from '../services/admin/enterpriseIntelligenceService.ts';
+import {
+  DELEGATABLE_CUSTOM_PERMISSIONS,
+  type DelegatablePermissionKey,
+  getSecurityLockdownState,
+  getUserCustomPermissions,
+  hasEffectivePermission,
+  invalidateUserStatusCache,
+  sanitizeCustomPermissions,
+  setEmergencyLockdown,
+} from '../services/admin/securityControlService.ts';
 
 export const enterpriseAdminRouter = Router();
 
 enterpriseAdminRouter.use(requireAdminAuth);
 enterpriseAdminRouter.use(requireAdminRole(['super_admin', 'admin', 'support']));
+
+function requirePermission(permission: DelegatablePermissionKey) {
+  return async (req: AdminRequest, res: Response, next: NextFunction): Promise<void> => {
+    const user = req.adminUser;
+    if (!user) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const allowed = await hasEffectivePermission(user.uid, user.role, permission);
+    if (!allowed) {
+      res.status(403).json({
+        error: `Forbidden: Your account does not have the "${permission}" permission.`,
+      });
+      return;
+    }
+    next();
+  };
+}
 
 function requireEnterpriseWrite(allowedRoles: EnterpriseRoleKey[]) {
   return async (req: AdminRequest, res: Response, next: NextFunction): Promise<void> => {
@@ -80,7 +109,7 @@ function normalizeTimeframe(raw: unknown): ExecutiveTimeframe {
 }
 
 // 1. Executive Dashboard
-enterpriseAdminRouter.get('/executive', async (req: AdminRequest, res) => {
+enterpriseAdminRouter.get('/executive', requirePermission('view_analytics'), async (req: AdminRequest, res) => {
   try {
     const user = req.adminUser!;
     const timeframe = normalizeTimeframe(req.query.timeframe);
@@ -123,7 +152,7 @@ enterpriseAdminRouter.post(
 );
 
 // 2. Advanced User Intelligence Center
-enterpriseAdminRouter.get('/users-intelligence', async (req: AdminRequest, res) => {
+enterpriseAdminRouter.get('/users-intelligence', requirePermission('view_users'), async (req: AdminRequest, res) => {
   try {
     const user = req.adminUser!;
     const data = await getUserIntelligenceList(user.uid, user.role, {
@@ -143,7 +172,7 @@ enterpriseAdminRouter.get('/users-intelligence', async (req: AdminRequest, res) 
   }
 });
 
-enterpriseAdminRouter.get('/users-intelligence/:uid', async (req: AdminRequest, res) => {
+enterpriseAdminRouter.get('/users-intelligence/:uid', requirePermission('view_users'), async (req: AdminRequest, res) => {
   try {
     const user = req.adminUser!;
     const targetUid = String(req.params.uid || '').trim();
@@ -192,7 +221,7 @@ enterpriseAdminRouter.post(
 );
 
 // 3. Global User Analytics & Map
-enterpriseAdminRouter.get('/global-map', async (req: AdminRequest, res) => {
+enterpriseAdminRouter.get('/global-map', requirePermission('view_analytics'), async (req: AdminRequest, res) => {
   try {
     const user = req.adminUser!;
     const data = await getGlobalUserDistribution(user.uid, user.role);
@@ -292,7 +321,7 @@ enterpriseAdminRouter.get('/map-tiles/:layer/:z/:y/:x', async (req: AdminRequest
 });
 
 // 4 & 5. AI Operations & Cost Intelligence
-enterpriseAdminRouter.get('/ai-ops', async (req: AdminRequest, res) => {
+enterpriseAdminRouter.get('/ai-ops', requirePermission('view_ai_ops'), async (req: AdminRequest, res) => {
   try {
     const user = req.adminUser!;
     const data = await getAiOpsAndCostData(user.uid, user.role);
@@ -342,17 +371,105 @@ enterpriseAdminRouter.put(
   }
 );
 
-// 8 & 15. Security Operations Center & RBAC
-enterpriseAdminRouter.get('/security-center', async (req: AdminRequest, res) => {
+// 8 & 15. Security Operations Center, Emergency Lockdown & RBAC
+enterpriseAdminRouter.get('/security-center', requireAdminRole(['super_admin', 'admin']), async (req: AdminRequest, res) => {
   try {
     const user = req.adminUser!;
-    const data = await getSecurityCenterData(user.uid, user.role);
-    res.json({ ok: true, ...data });
+    const [data, lockdown, customPermsEntries] = await Promise.all([
+      getSecurityCenterData(user.uid, user.role),
+      getSecurityLockdownState(),
+      Promise.resolve([] as Array<{ uid: string; permissions: string[] }>),
+    ]);
+    const customPermissionsByUid: Record<string, string[]> = {};
+    for (const member of data.adminTeam ?? []) {
+      customPermissionsByUid[member.uid] = await getUserCustomPermissions(member.uid);
+    }
+    void customPermsEntries;
+    res.json({
+      ok: true,
+      ...data,
+      lockdown,
+      delegatablePermissions: DELEGATABLE_CUSTOM_PERMISSIONS,
+      customPermissionsByUid,
+    });
   } catch (err) {
     console.error('[Security Center Error]', err);
     res.status(500).json({ error: 'Failed to load security operations data.' });
   }
 });
+
+// Owner-Controlled Emergency Lockdown
+enterpriseAdminRouter.get('/security/lockdown', requireAdminRole(['super_admin', 'admin']), async (_req: AdminRequest, res) => {
+  const lockdown = await getSecurityLockdownState(true);
+  res.json({ ok: true, lockdown });
+});
+
+enterpriseAdminRouter.post(
+  '/security/lockdown',
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const user = req.adminUser!;
+      const enabled = Boolean(req.body?.enabled);
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 400) : '';
+      const result = await setEmergencyLockdown({
+        enabled,
+        reason,
+        actor: {
+          uid: user.uid,
+          email: user.email,
+          role: user.role,
+          ipAddress: user.ipAddress,
+        },
+      });
+      res.json({ ok: true, lockdown: result.state, revokedSessions: result.revokedSessions });
+    } catch (err) {
+      console.error('[Emergency Lockdown Error]', err);
+      res.status(500).json({ error: 'Failed to update Emergency Lockdown state.' });
+    }
+  }
+);
+
+// Revoke a single active admin session (Super Admin only)
+enterpriseAdminRouter.post(
+  '/sessions/:id/revoke',
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const user = req.adminUser!;
+      const sessionId = Number(req.params.id);
+      if (!Number.isInteger(sessionId) || sessionId <= 0) {
+        res.status(400).json({ error: 'Valid session ID required.' });
+        return;
+      }
+      const revoked = await withRlsContext('system', 'system_auth', async (tx) => {
+        const rows = await tx
+          .update(adminSessions)
+          .set({ revokedAt: new Date() })
+          .where(eq(adminSessions.id, sessionId))
+          .returning({ id: adminSessions.id, userUid: adminSessions.userUid });
+        return rows[0] ?? null;
+      });
+      if (!revoked) {
+        res.status(404).json({ error: 'Session not found.' });
+        return;
+      }
+      invalidateUserStatusCache(revoked.userUid);
+      await recordAuditLog(
+        { uid: user.uid, email: user.email, role: user.role },
+        'enterprise.session_revoked',
+        'admin_session',
+        String(sessionId),
+        { targetUid: revoked.userUid },
+        user.ipAddress
+      );
+      res.json({ ok: true, sessionId });
+    } catch (err) {
+      console.error('[Revoke Admin Session Error]', err);
+      res.status(500).json({ error: 'Failed to revoke session.' });
+    }
+  }
+);
 
 enterpriseAdminRouter.patch(
   '/security-events/:id/resolve',
@@ -396,6 +513,12 @@ enterpriseAdminRouter.put(
         res.status(400).json({ error: 'Valid target UID and enterpriseRole are required.' });
         return;
       }
+      if (enterpriseRole === 'super_admin') {
+        res.status(403).json({
+          error: 'Forbidden: Use core Super Admin role promotion for full ownership elevation.',
+        });
+        return;
+      }
       await withRlsContext(user.uid, user.role, async (tx) => {
         await tx
           .insert(enterpriseRoleProfiles)
@@ -421,8 +544,71 @@ enterpriseAdminRouter.put(
   }
 );
 
+// Super Admin-only Custom Permissions (strictly non-escalating allowlist)
+enterpriseAdminRouter.put(
+  '/rbac/:uid/permissions',
+  requireAdminRole(['super_admin']),
+  async (req: AdminRequest, res) => {
+    try {
+      const user = req.adminUser!;
+      const targetUid = String(req.params.uid || '').trim();
+      if (!targetUid) {
+        res.status(400).json({ error: 'Target UID is required.' });
+        return;
+      }
+      const { allowed, rejected } = sanitizeCustomPermissions(req.body?.permissions);
+      if (rejected.length > 0) {
+        await recordAuditLog(
+          { uid: user.uid, email: user.email, role: user.role },
+          'enterprise.custom_permissions_rejected',
+          'rbac',
+          targetUid,
+          { rejected },
+          user.ipAddress
+        );
+        res.status(400).json({
+          error: `Core security permissions cannot be delegated via custom overrides: ${rejected.join(', ')}`,
+          rejected,
+        });
+        return;
+      }
+      await withRlsContext(user.uid, user.role, async (tx) => {
+        await tx
+          .insert(enterpriseRoleProfiles)
+          .values({
+            userUid: targetUid,
+            enterpriseRole: 'support_admin',
+            customPermissionsJson: allowed,
+            assignedBy: user.email,
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: enterpriseRoleProfiles.userUid,
+            set: {
+              customPermissionsJson: allowed,
+              assignedBy: user.email,
+              updatedAt: new Date(),
+            },
+          });
+      });
+      await recordAuditLog(
+        { uid: user.uid, email: user.email, role: user.role },
+        'enterprise.custom_permissions_updated',
+        'rbac',
+        targetUid,
+        { permissions: allowed },
+        user.ipAddress
+      );
+      res.json({ ok: true, userUid: targetUid, permissions: allowed });
+    } catch (err) {
+      console.error('[Custom Permissions Update Error]', err);
+      res.status(500).json({ error: 'Failed to update custom permissions.' });
+    }
+  }
+);
+
 // 9, 13 & 14. Server Health, Backups, Announcements, Feature Flags
-enterpriseAdminRouter.get('/system-health', async (req: AdminRequest, res) => {
+enterpriseAdminRouter.get('/system-health', requirePermission('view_system_health'), async (req: AdminRequest, res) => {
   try {
     const user = req.adminUser!;
     const data = await getServerAndBackupHealth(user.uid, user.role);
@@ -652,7 +838,7 @@ enterpriseAdminRouter.post(
 );
 
 // 7. Discount Codes & Coupons
-enterpriseAdminRouter.get('/coupons', async (req: AdminRequest, res) => {
+enterpriseAdminRouter.get('/coupons', requirePermission('manage_coupons'), async (req: AdminRequest, res) => {
   try {
     const user = req.adminUser!;
     const coupons = await listCoupons(user.uid, user.role);
@@ -775,7 +961,7 @@ enterpriseAdminRouter.post('/ssl/check-txt', async (req: AdminRequest, res) => {
 });
 
 // Read-only deployment & database migration monitoring report (zero secrets exposed)
-enterpriseAdminRouter.get('/deployment-status', async (_req: AdminRequest, res) => {
+enterpriseAdminRouter.get('/deployment-status', requirePermission('view_system_health'), async (_req: AdminRequest, res) => {
   try {
     const reportDir = path.resolve(process.cwd(), 'deployments');
     const latestPath = path.join(reportDir, 'latest.json');

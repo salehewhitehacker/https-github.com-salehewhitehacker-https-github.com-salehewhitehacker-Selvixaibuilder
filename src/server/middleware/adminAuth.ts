@@ -5,6 +5,10 @@ import { withRlsContext } from '../../db/index.ts';
 import { adminSessions, userRoles, users } from '../../db/schema.ts';
 import type { PlatformRole } from '../../shared/types/models.ts';
 import { generateSessionToken, hashSessionToken } from '../services/admin/cryptoSecurity.ts';
+import {
+  getSecurityLockdownState,
+  recordSecurityAlert,
+} from '../services/admin/securityControlService.ts';
 
 export const DEFAULT_OWNER_EMAIL = (
   process.env.PLATFORM_OWNER_EMAIL?.trim() || 'selvixtechnology@gmail.com'
@@ -375,6 +379,28 @@ export async function requireAdminAuth(
     });
 
     if (sessionLookup) {
+      // Enforce Owner-Controlled Emergency Lockdown for non-super-admin sessions
+      if (sessionLookup.role !== 'super_admin') {
+        const lockdown = await getSecurityLockdownState();
+        if (lockdown.lockdownEnabled) {
+          await recordSecurityAlert({
+            userUid: sessionLookup.uid,
+            email: sessionLookup.email,
+            eventType: 'lockdown_blocked_access',
+            severity: 'high',
+            riskScore: 70,
+            ipAddress,
+            details: { path: req.originalUrl, method: req.method, role: sessionLookup.role },
+          });
+          res.status(423).json({
+            error: lockdown.lockdownReason
+              ? `Platform is in Emergency Lockdown: ${lockdown.lockdownReason}`
+              : 'Platform is currently in Emergency Lockdown. Only the Super Admin can access administrative controls.',
+            lockdownEnabled: true,
+          });
+          return;
+        }
+      }
       req.adminUser = { ...sessionLookup, ipAddress };
       next();
       return;
@@ -394,6 +420,42 @@ export async function requireAdminAuth(
       fullName: decoded.name || email.split('@')[0],
       allowOwnerBootstrap: false,
     });
+
+    // Reject suspended accounts even on Firebase bearer auth
+    const isActive = await withRlsContext('system', 'system_auth', async (tx) => {
+      const rows = await tx
+        .select({ status: users.status })
+        .from(users)
+        .where(eq(users.uid, decoded.uid))
+        .limit(1);
+      return rows[0]?.status !== 'suspended';
+    });
+    if (!isActive) {
+      res.status(403).json({ error: 'Forbidden: Account is suspended.' });
+      return;
+    }
+
+    if (synced.role !== 'super_admin') {
+      const lockdown = await getSecurityLockdownState();
+      if (lockdown.lockdownEnabled) {
+        await recordSecurityAlert({
+          userUid: decoded.uid,
+          email,
+          eventType: 'lockdown_blocked_access',
+          severity: 'high',
+          riskScore: 70,
+          ipAddress,
+          details: { path: req.originalUrl, method: req.method, role: synced.role },
+        });
+        res.status(423).json({
+          error: lockdown.lockdownReason
+            ? `Platform is in Emergency Lockdown: ${lockdown.lockdownReason}`
+            : 'Platform is currently in Emergency Lockdown. Only the Super Admin can access administrative controls.',
+          lockdownEnabled: true,
+        });
+        return;
+      }
+    }
 
     req.adminUser = {
       uid: decoded.uid,
@@ -417,6 +479,20 @@ export function requireAdminRole(allowedRoles: PlatformRole[]) {
     }
 
     if (!allowedRoles.includes(req.adminUser.role)) {
+      void recordSecurityAlert({
+        userUid: req.adminUser.uid,
+        email: req.adminUser.email,
+        eventType: 'unauthorized_role_access',
+        severity: 'high',
+        riskScore: 75,
+        ipAddress: req.adminUser.ipAddress,
+        details: {
+          method: req.method,
+          path: req.originalUrl,
+          role: req.adminUser.role,
+          allowedRoles,
+        },
+      });
       res.status(403).json({
         error: `Forbidden: Role "${req.adminUser.role}" does not have permission for this administrative resource.`,
       });

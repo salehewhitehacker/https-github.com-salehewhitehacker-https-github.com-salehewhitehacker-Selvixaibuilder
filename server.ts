@@ -85,6 +85,60 @@ async function startServer() {
     });
   }
 
+  // Global CSRF origin guard for cookie-authenticated state-changing API requests.
+  // Bearer-token requests and signed provider webhooks pass through unaffected.
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const method = req.method.toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+      next();
+      return;
+    }
+    const p = req.path || '';
+    if (
+      p === '/payments/palmpesa/callback' ||
+      p.startsWith('/webhooks/nextsms')
+    ) {
+      next();
+      return;
+    }
+    const hasBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
+    const hasSessionCookie = Boolean(req.headers.cookie?.includes('svx_pub_sess='));
+    if (hasBearer || !hasSessionCookie) {
+      next();
+      return;
+    }
+
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const refererHeader = typeof req.headers.referer === 'string' ? req.headers.referer.trim() : '';
+
+    const candidateUrl = originHeader || refererHeader;
+    if (candidateUrl && expectedHost) {
+      try {
+        const parsedHost = new URL(candidateUrl).host.toLowerCase();
+        if (parsedHost === expectedHost) {
+          next();
+          return;
+        }
+        res.status(403).json({ error: 'Forbidden: Cross-origin cookie request rejected.' });
+        return;
+      } catch {
+        res.status(403).json({ error: 'Forbidden: Invalid Origin header.' });
+        return;
+      }
+    }
+
+    // Missing both Origin and Referer on cookie-authenticated mutation: require explicit non-simple header
+    if (req.headers['x-requested-with'] === 'XMLHttpRequest' || req.headers['x-selvix-csrf'] === '1') {
+      next();
+      return;
+    }
+    res.status(403).json({ error: 'Forbidden: Missing Origin verification for cookie-authenticated mutation.' });
+  });
+
   const multimodalJsonParser = express.json({ limit: '30mb' });
   app.use('/api/uploads', multimodalJsonParser, uploadRouter);
   app.use('/api/ai', multimodalJsonParser, aiRouter);
